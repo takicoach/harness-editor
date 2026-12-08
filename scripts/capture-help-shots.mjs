@@ -69,7 +69,8 @@ async function openProject(page) {
   const migrate = page.getByRole('button', { name: '編集を始める', exact: true });
   if (await migrate.isVisible()) await migrate.click();
   await page.locator('.native-timeline-panel').waitFor({ timeout: 60000 });
-  await page.getByRole('group', { name: 'モード', exact: true }).getByRole('button', { name: '編集', exact: true }).click();
+  // 案件は仕上げタブで開く（記録の無い案件は仕上げで開く。0.9.0 から編集タブは既定で出す）。新しく使い始める人と同じ仕上げタブで撮る。
+  await expect(page.getByRole('group', { name: 'モード', exact: true }).getByRole('button', { name: '仕上げ', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.native-save-state')).not.toContainText('処理中', { timeout: 30000 });
   // 挿入画像のある1.5秒でも描画を確認する。3秒だけでは壊れた画像を見逃す。
   await page.getByRole('slider', { name: 'シークバー' }).fill('90');
@@ -85,6 +86,62 @@ async function openProject(page) {
   for (let i = 0; i < 6; i++) await page.getByRole('separator', { name: '設定パネルのサイズ' }).press('ArrowLeft');
   for (let i = 0; i < 7; i++) await page.getByRole('separator', { name: 'タイムラインパネルのサイズ' }).press('ArrowUp');
 }
+
+/**
+ * トラック配置の図鑑の画像（track-*）。プロモードを入れた人の編集タブ（トラック配置）を全画面で撮る（2026-11-29 段 6）。
+ * 撮る前に記録を置く: プロモード入・トラック配置・案内の帯は見た扱い。
+ */
+async function openTrackEditor(page) {
+  await page.setViewportSize({ width: 1470, height: 980 });
+  await page.addInitScript(() => {
+    localStorage.setItem('sme-edit-style-v1', '{"v":1,"style":"track","pro":true}');
+    localStorage.setItem('sme-pro-mode-intro-v1', '{"v":1,"shown":true}');
+    localStorage.setItem('sme-edit-style-intro-v1', '{"v":1,"shown":true}');
+  });
+  // 試料の案件は旧い形式から移した案件で、移したクリップは速度を変えられない（旧案件の挿入方式）。新しく使い始める人と同じく、
+  // ホームの「動画を作成する」で試料の動画から作った案件で撮る。作るのは最初の 1 回だけで、以後はその案件を開く。
+  await home(page);
+  if (!trackProjectMade) {
+    await page.locator('[data-testid=home-create-file]').setInputFiles(demoClip);
+    await page.locator('.home-create-dialog').waitFor();
+    await page.locator('.home-create-name').fill(TRACK_PROJECT);
+    await page.getByTestId('home-create-copy').check();
+    await page.locator('.home-create-dialog').getByRole('button', { name: '作成' }).click();
+    trackProjectMade = true;
+  } else await page.locator('.home-card', { hasText: TRACK_PROJECT }).click();
+  await page.waitForURL(/\?project=/, { timeout: 180000 });
+  await page.locator('.native-timeline-panel').waitFor({ timeout: 60000 });
+  await page.getByRole('group', { name: 'モード', exact: true }).getByRole('button', { name: '編集', exact: true }).click();
+  await expect(page.locator('main.native-workspace')).toHaveAttribute('data-panel-layout', 'track');
+  await expect(page.locator('.native-save-state')).not.toContainText('処理中', { timeout: 30000 });
+  // トラック配置は素材プレビューにもシークバーがある。プログラムモニターの方で 3 秒へ送る。
+  await page.getByRole('region', { name: 'プログラムモニター', exact: true }).getByRole('slider', { name: 'シークバー' }).fill('180');
+}
+const TRACK_PROJECT = 'サンプル作品C';
+let trackProjectMade = false;
+// 作った案件の動画は「sample-video.mp4」、音声は「sample-video.mp4 原音」。動画は「原音」を含まない方。
+const trackClip = (page, name) => name === 'video'
+  ? page.locator('[data-native-clip-id]', { hasText: 'sample-video', hasNotText: '原音' }).first()
+  : page.locator('[data-native-clip-id]', { hasText: name }).first();
+async function clickTrackClip(page, name, options = {}) {
+  const target = trackClip(page, name);
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error(`クリップ ${name} が見えません`);
+  // page.mouse.click は修飾キーの指定を受け付けない（黙って無視する）。キーを押し下げてから押す。
+  const { modifiers = [], ...rest } = options;
+  for (const key of modifiers) await page.keyboard.down(key);
+  await page.mouse.click(box.x + Math.min(box.width / 2, 60), box.y + Math.min(12, box.height / 2), rest);
+  for (const key of modifiers) await page.keyboard.up(key);
+}
+async function pickTrackTool(page, slot, name) {
+  const tools = page.getByRole('radiogroup', { name: '工具', exact: true });
+  const current = tools.getByRole('radio', { name, exact: true });
+  if (await current.count()) { await current.click(); return; }
+  await tools.locator(`[data-tool-slot="${slot}"]`).click({ button: 'right' });
+  await page.getByRole('menu', { name: '関連する道具', exact: true }).getByRole('menuitemradio', { name, exact: true }).click();
+}
+const fullPage = page => ({ clip: { x: 0, y: 0, ...page.viewportSize() } });
 
 async function clipAround(page, locators, pad = 16) {
   const boxes = [];
@@ -116,14 +173,18 @@ const SHOTS = {
     await page.locator('.home-create-name').fill('サンプル作品C');
     return page.locator('.home-create-dialog');
   },
+  async 'track-import'(page) {
+    await home(page);
+    return page.getByRole('region', { name: 'Track から読み込む', exact: true });
+  },
   async mcp(page) {
-    await openProject(page); await page.locator('.native-ai-band').click();
+    await openProject(page); await page.locator('.native-activity-ai').click();
     await page.getByRole('button', { name: 'インストール', exact: true }).waitFor();
-    return clipAround(page, [page.locator('.native-ai-band'), page.locator('.clt-tools'), page.locator('.clt .hint')]);
+    return clipAround(page, [page.locator('.native-activity-ai'), page.locator('.clt-tools'), page.locator('.clt .hint')]);
   },
   async 'ai-tab'(page) {
     await openProject(page);
-    return clipAround(page, [page.locator('.native-ai-band'), page.locator('.native-column-head').last()]);
+    return clipAround(page, [page.locator('.native-activity-bar'), page.locator('.native-dock-title')]);
   },
   async 'ai-modes'(page) {
     await openProject(page); await page.getByRole('button', { name: 'AIの作業', exact: true }).click();
@@ -157,14 +218,98 @@ const SHOTS = {
   },
   async save(page) {
     await openProject(page);
-    return clipAround(page, [page.locator('.native-header-actions')]);
+    return clipAround(page, [page.locator('.native-header-left')]); // 保存は題名の横（添削 F2）
   },
   async render(page) {
     await openProject(page); await page.getByRole('button', { name: '書き出し', exact: true }).click();
     return page.getByRole('region', { name: '動画の書き出し' });
   },
+  async 'track-context'(page) {
+    await openTrackEditor(page); await clickTrackClip(page, 'video', { button: 'right' });
+    await page.getByRole('menu').getByRole('menuitem', { name: '速度と長さを変更', exact: true }).waitFor();
+    return fullPage(page);
+  },
+  async 'track-speed'(page) {
+    await openTrackEditor(page); await clickTrackClip(page, 'video', { button: 'right' });
+    const item = page.getByRole('menu').getByRole('menuitem', { name: '速度と長さを変更', exact: true });
+    await expect(item).toBeEnabled();
+    await item.evaluate(button => button.focus({ preventScroll: true })); await page.keyboard.press('Enter');
+    const speed = page.getByRole('dialog', { name: 'クリップの速度と長さ', exact: true });
+    await speed.getByRole('textbox', { name: '速度（%）', exact: true }).fill('125');
+    await speed.getByRole('checkbox', { name: '逆再生', exact: true }).check();
+    return fullPage(page);
+  },
+
+
+  async 'track-panels'(page) {
+    await openTrackEditor(page);
+    await page.getByRole('tab', { name: 'エフェクト', exact: true }).click();
+    await page.getByRole('tab', { name: 'ミキサー', exact: true }).click();
+    await page.getByRole('tabpanel', { name: 'ミキサー', exact: true }).waitFor();
+    return fullPage(page);
+  },
+
+  async 'track-color'(page) {
+    await openTrackEditor(page); await clickTrackClip(page, 'video');
+    await page.getByRole('tab', { name: '調整', exact: true }).click();
+    const curves = page.getByRole('group', { name: '色のカーブ' });
+    if (!await curves.isVisible()) await page.getByText('カーブ', { exact: true }).first().click();
+    await curves.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await expect(curves.getByRole('img', { name: '明るさのカーブ' })).toBeVisible();
+    return fullPage(page);
+  },
+  async 'track-workspace'(page) {
+    await openTrackEditor(page); await page.getByRole('button',{name:'その他',exact:true}).click();await page.getByRole('menuitem',{name:'作業画面',exact:true}).click();await page.getByRole('menuitem',{name:'作業画面を管理…',exact:true}).click();
+    await page.getByRole('dialog', { name: '作業画面', exact: true }).waitFor();
+    return fullPage(page);
+  },
+  async 'track-volume'(page) {
+    await openTrackEditor(page);
+    // 点を足すと音量の線は区間に分かれるので、線で探したクリップは ID で指し直す。
+    const audioId = await page.locator('[data-native-clip-id]').filter({ has: page.locator('.native-ptl-volume[data-volume-grab]') }).first().getAttribute('data-native-clip-id');
+    const audio = page.locator(`[data-native-clip-id="${audioId}"]`);
+    await audio.click();
+    const volume = audio.locator('.native-ptl-volume[data-volume-grab]');
+    const box = await volume.boundingBox();
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await volume.click({ modifiers: [mod], position: { x: Math.floor(box.width / 4), y: 4 } });
+    const points = audio.getByRole('button', { name: /音量の点/ });
+    await expect(points).toHaveCount(1);
+    const segment = audio.locator('.native-ptl-volume-segment').last(), segmentBox = await segment.boundingBox();
+    await segment.click({ modifiers: [mod], position: { x: Math.floor(segmentBox.width / 3), y: 4 } });
+    await expect(points).toHaveCount(2);
+    const second = await points.last().boundingBox();
+    await page.mouse.move(second.x + second.width / 2, second.y + second.height / 2); await page.mouse.down();
+    await page.mouse.move(second.x + second.width / 2, second.y + second.height / 2 + 14, { steps: 6 }); await page.mouse.up();
+    await expect(page.locator('.native-save-state')).not.toContainText('処理中', { timeout: 30000 });
+    return fullPage(page);
+  },
+  async 'track-compound'(page) {
+    // 映像と連動する原音は 1 組として数える。まとめるには別のクリップが 2 つ要るので、「＋ 追加」でテロップを置き、動画とテロップを選ぶ。
+    await openTrackEditor(page);
+    await page.locator('.native-timeline-toolbar').getByRole('button', { name: '追加', exact: true }).click();
+    await page.getByRole('menu', { name: '追加', exact: true }).getByRole('menuitem', { name: 'テロップ', exact: true }).click();
+    const telop = page.locator('[data-native-clip-id]', { hasText: 'テキスト' }).first();
+    await expect(telop).toBeVisible();
+    await expect(page.locator('.native-save-state')).not.toContainText('処理中', { timeout: 30000 });
+    await page.keyboard.press('Escape');
+    await clickTrackClip(page, 'video'); await clickTrackClip(page, 'テキスト', { modifiers: ['Shift'] });
+    await clickTrackClip(page, 'テキスト', { button: 'right' });
+    await expect(page.getByRole('menu').getByRole('menuitem', { name: 'まとめクリップにする', exact: true })).toBeEnabled();
+    return fullPage(page);
+  },
+
+  async 'track-masks'(page) {
+    await openTrackEditor(page); await clickTrackClip(page, 'video');
+    await pickTrackTool(page, 'mask', '楕円で切り抜く');
+    const stage = await page.locator('.native-preview-stage').boundingBox();
+    await page.mouse.move(stage.x + stage.width * .2, stage.y + stage.height * .2); await page.mouse.down();
+    await page.mouse.move(stage.x + stage.width * .8, stage.y + stage.height * .8, { steps: 10 }); await page.mouse.up();
+    await expect(page.locator('.native-save-state')).not.toContainText('処理中', { timeout: 30000 });
+    return fullPage(page);
+  },
   async layout(page) {
-    await openProject(page); await page.getByRole('button', { name: '設定', exact: true }).click();
+    await openProject(page); await page.getByRole('button',{name:'その他',exact:true}).click();await page.getByRole('menuitem',{name:'設定',exact:true}).click();
     return page.getByRole('dialog', { name: '設定', exact: true });
   },
 };
@@ -186,20 +331,39 @@ async function main() {
     server = await createServer({ root: REPO, cacheDir: join(work, 'vite-cache'), server: { host: '127.0.0.1', port: 0, open: false } });
     await server.listen();
     base = `http://127.0.0.1:${server.httpServer.address().port}`;
-    browser = await chromium.launch();
+    browser = await chromium.launch({ headless: true, executablePath: process.env.HARNESS_CHROMIUM });
     for (const id of targets) {
       console.log(`▶ 収録中: ${id}`);
       const context = await browser.newContext({ viewport: { width: 1600, height: 1100 }, deviceScaleFactor: 1 });
       // 現行検出器はPATH以外も探すため、PATHを隠す旧手順では実CLIが起動してしまう。
       await context.route('**/api/ai/tools*', route => route.fulfill({ json: {
-        tools: ['claude', 'codex'].map(id => ({ id, label: id === 'claude' ? 'Claude' : 'Codex',
+        tools: ['claude', 'codex', 'antigravity'].map(id => ({ id, label: { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }[id],
           installed: false, versionOk: false, installable: id === 'claude', path: null, source: null, status: 'missing' })),
         current: null, notes: [],
       } }));
       await context.route('**/api/pty/**', route => route.abort());
+      // 「AI の準備」（初回の全画面・ホームの入口・AI タブの案内）が読む状態を固定する。この Mac に入っている道具や
+      // ログインの状態が画像に写らないように、また本物の道具を調べに行かないように、両方まだ入っていない状態で返す。
+      await context.route('**/api/setup/status', route => route.fulfill({ json: {
+        items: [
+          { id: 'node', label: 'Node.js', state: 'ok', detail: null, installable: false },
+          { id: 'ffmpeg', label: 'ffmpeg', state: 'ok', detail: null, installable: false },
+          { id: 'chrome', label: 'Chrome（書き出し用）', state: 'ok', detail: null, installable: true },
+          { id: 'cli', label: 'harness-editor コマンド', state: 'ok', detail: null, installable: false },
+          { id: 'claude', label: 'Claude Code', state: 'missing', detail: null, installable: true, login: 'unknown' },
+          { id: 'codex', label: 'Codex', state: 'missing', detail: null, installable: true, login: 'unknown' },
+          { id: 'antigravity', label: 'Antigravity', state: 'missing', detail: null, installable: false, login: 'unknown' },
+        ],
+        ready: false,
+      } }));
+      await context.route('**/api/setup/run', route => route.abort());
+      await context.route('**/api/setup/login*', route => route.abort());
       await context.addInitScript(() => {
         localStorage.setItem('sme-theme', 'dark');
         localStorage.setItem('sme-tutorial-done', new Date().toISOString());
+        // 初回の「AI の準備」の全画面（計画 B2b）を出さない（SME_TUTORIAL=0 でも出ないが、記録でも止める）。
+        localStorage.setItem('harness-ai-setup-seen-v1', '{"v":1,"seen":true}');
+        localStorage.setItem('harness-onboarding-done-v1', '{"v":1,"done":true}');
       });
       const page = await context.newPage(); page.setDefaultTimeout(30000);
       const errors = []; page.on('pageerror', error => errors.push(error.message));

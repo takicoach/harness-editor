@@ -1,7 +1,7 @@
 import {type CutArchiveEntry,type SequenceDocument,type SequenceClip} from './model';
 import {addTime,ceilTime,divideTime,multiplyTime,subtractTime} from './time';
 import {cutBoundaryAt} from './cutArchive';
-import {inspectNativeSourceGaps} from './sourceGapRecovery';
+import {inspectNativeSourceGaps,sourceFlowId} from './sourceGapRecovery';
 import {SequenceError} from './errors';
 
 export interface AdoptSourceGapCommand {type:'adopt-source-gap';candidateId:string;ownerClipId:string;atFrame?:number}
@@ -28,13 +28,14 @@ export function adoptSourceGap(document:SequenceDocument,command:AdoptSourceGapC
   const clips:SequenceClip[]=choice.mediaOwnerIds.map(ownerId=>{
     const owner=document.clips.find(clip=>clip.id===ownerId);
     if(!owner||(owner.content.kind!=='video'&&owner.content.kind!=='audio'))return fail('設定を引き継ぐ素材が見つかりません');
-    const content=owner.content;
-    const media=candidate.media.find(item=>item.continuationGroupId===owner.continuationGroupId&&item.assetId===content.assetId&&item.streamIndex===content.streamIndex);
+    const content=owner.content,flow=sourceFlowId(owner);
+    const media=candidate.media.find(item=>item.continuationGroupId===flow&&item.assetId===content.assetId&&item.streamIndex===content.streamIndex);
     if(!media)return fail('元映像と使用箇所の対応を確認できません');
     const delta=multiplyTime(divideTime(subtractTime(media.source.start,owner.content.sourceIn),owner.content.rate),document.fps);
     const duration=ceilTime(multiplyTime(divideTime(subtractTime(media.source.end,media.source.start),owner.content.rate),document.fps));
     if(duration!==choice.durationFrames)return fail('映像と原音の復元する長さが一致しません');
-    const clip=structuredClone(owner);clip.id=fresh('source-gap-clip');clip.startFrame=0;clip.durationFrames=duration;
+    const clip=structuredClone(owner);// 設計 §3.3: 持ち主に名前が無くても、記録クリップには流れの名前を書く（戻すと素材から作った記録の経路で名前が残る）。
+    clip.id=fresh('source-gap-clip');clip.startFrame=0;clip.durationFrames=duration;clip.continuationGroupId=flow;
     clip.clock.offset=addTime(owner.clock.offset,multiplyTime(delta,owner.clock.rate));
     if(clip.content.kind==='video'||clip.content.kind==='audio')clip.content.sourceIn=structuredClone(media.source.start);
     if(clip.visual?.keyframeClock&&owner.visual?.keyframeClock)

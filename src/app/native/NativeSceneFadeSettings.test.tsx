@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { trackLayoutInstalled } from './trackPlacement';
 import {createRef} from 'react';
 import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
@@ -145,6 +146,32 @@ it('routes timeline edge and connection buttons to settings without seeking, dra
   }
   expect(chosen.mock.calls.map(c=>c[0])).toEqual([{kind:'head'},{kind:'tail'},{kind:'join',trackId:'v',outClipId:'v0',inClipId:'v1'}]);
   expect(seek).not.toHaveBeenCalled();expect(command).not.toHaveBeenCalled();expect(selected).not.toHaveBeenCalled();
+});
+it('passes each Harness fade button its left edge (--tone-x) so the glass name column clips it like the rest of the time axis',()=>{
+  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+  // 2cac90c3 の名前欄の下の切り取り（toneScrollClip.ts）は --tone-x を持つ要素だけに効く。端と接合部の ▼ は持っておらず、横に送ると名前欄（83%）の下に透けていた。
+  const doc:SequenceDocument={schemaVersion:2,id:'timeline',name:'timeline',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:60,background:'#000000',assets:[],tracks:[{id:'v',name:'映像',kind:'visual',enabled:true}],clips:[0,1].map(i=>({id:`v${i}`,name:`映像${i}`,trackId:'v',startFrame:i*30,durationFrames:30,clock:{offset:r(0),rate:r(1),duration:r(30)},content:{kind:'video',assetId:'source',streamIndex:0,sourceIn:r(0),rate:r(1)}})),transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};
+  const view=render(<NativeTimeline document={doc} projectId="p" waveform="standard" frame={0} selected={[]} range={null} tool="select" zoom={2} snap onSelect={()=>{}} onRange={()=>{}} onSeek={()=>{}} onCommand={async()=>true} onDrop={()=>{}} onSceneFade={()=>{}}/>);
+  const x=(name:string)=>(view.getByRole('button',{name}) as HTMLElement).style.getPropertyValue('--tone-x');
+  expect(x('動画の最初のフェードを設定')).toBe('132px');
+  expect(x('動画の最後のフェードを設定')).toBe(`${132+60*2}px`);
+  expect(x('映像 · 映像0 → 映像1（30fr） のフェードを設定')).toBe(`${132+30*2}px`);
+});
+it.skipIf(!trackLayoutInstalled)('leaves narrow clip bodies selectable next to a fade join in Track editing mode',()=>{
+  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+  const doc:SequenceDocument={schemaVersion:2,id:'timeline',name:'timeline',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:600,background:'#000000',assets:[],tracks:[{id:'v',name:'映像',kind:'visual',enabled:true}],clips:[0,1,2,3,4].map(i=>{
+    const start=i<2?i*30:60+(i-2)*180,duration=i<2?30:180;
+    return {id:`v${i}`,name:`映像${i}`,trackId:'v',startFrame:start,durationFrames:duration,clock:{offset:r(0),rate:r(1),duration:r(duration)},content:{kind:'video',assetId:'source',streamIndex:0,sourceIn:r(0),rate:r(1)}};
+  }),transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};
+  const timeline=(zoom:number,mode:string)=><NativeTimeline document={doc} projectId="p" waveform="standard" frame={0} selected={[]} range={null} tool="select" zoom={zoom} snap chrome="track" mode={mode} onSelect={()=>{}} onRange={()=>{}} onSeek={()=>{}} onCommand={async()=>true} onDrop={()=>{}} onSceneFade={()=>{}}/>;
+  const name='映像 · 映像0 → 映像1（30fr） のフェードを設定';
+  const view=render(timeline(.75,'edit'));
+  expect(view.queryByRole('button',{name})).toBeNull();
+  expect(view.getByRole('button',{name:'映像 · 映像2 → 映像3（240fr） のフェードを設定'})).toBeTruthy();
+  view.rerender(timeline(2,'edit'));
+  expect(view.getByRole('button',{name})).toBeTruthy();
+  view.rerender(timeline(.75,'finish'));
+  expect(view.getByRole('button',{name})).toBeTruthy();
 });
 it('shows scene-fade settings throughout finishing mode regardless of selection, and only for the project or a scene-fade clip in editing mode',()=>{
   const doc:SequenceDocument={schemaVersion:2,id:'doc',name:'kind',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:90,background:'#000000',

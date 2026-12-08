@@ -12,6 +12,9 @@ import {buildEmptyDocument} from './createDocuments';
 import {validateSequenceDocument} from '../../core/sequence/validate';
 import {isUninitializedSequence} from '../../core/sequence/mainAppend';
 import {mainTracks} from '../../core/sequence/mainTrack';
+import {buildAppendToMain} from '../../core/sequence/mainAppend';
+import {fixture} from '../../core/sequence/fixtures';
+import {applySequenceCommand} from '../../core/sequence/commands';
 
 let root='',server:Server|undefined;
 afterEach(async()=>{if(server){server.closeAllConnections();await new Promise<void>(done=>server!.close(()=>done()));server=undefined;}if(root)await rm(root,{recursive:true,force:true});});
@@ -34,5 +37,14 @@ it('POST /api/create-project-empty opens as a native session and the legacy form
   expect(created.status).toBe(200);const {id}=await created.json() as {id:string};
   const session=await fetch(`${origin}/api/sequence/session?id=${encodeURIComponent(id)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   expect(session.status).toBe(200);expect((await session.json()).document.sequenceEndFrame).toBe(0);
+  const fixed=await fetch(`${origin}/api/create-project-empty?native=1&name=vertical&size=1080x1920&rate=25`,{method:'POST'});
+  expect(fixed.status).toBe(200);
+  const {id:fixedId}=await fixed.json() as {id:string};
+  const document=new SequenceStore(join(root,fixedId)).load()!.document;
+  expect(document).toMatchObject({sequenceFormatFixed:true,resolution:{width:1080,height:1920},fps:{num:25,den:1},clips:[]});
+  const append=buildAppendToMain(document,fixture().assets.slice(0,1),()=>crypto.randomUUID());
+  if('error' in append)throw new Error(append.error);
+  expect(applySequenceCommand(document,append.command)).toMatchObject({resolution:document.resolution,fps:document.fps});
+  expect((await fetch(`${origin}/api/create-project-empty?native=1&name=invalid&size=1080x1920&rate=999`,{method:'POST'})).status).toBe(400);
   expect((await fetch(`${origin}/api/create-project-empty?name=x`,{method:'POST'})).status).toBe(410);
 });

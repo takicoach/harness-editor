@@ -55,6 +55,14 @@ export interface MotionBase {
   rotation: number;
 }
 
+export function hasMotionEffect(motion?: Motion): motion is Motion {
+  if (!motion) return false;
+  if (motion.keys?.length || Object.values(motion.from ?? {}).some(v => v !== undefined) ||
+      Object.values(motion.to ?? {}).some(v => v !== undefined)) return true;
+  if (motion.preset === 'custom' || motion.preset === 'keyframes') return false;
+  return motion.preset === 'fadeIn' || motion.intensity === undefined || motion.intensity > 0;
+}
+
 export const DEFAULT_INTENSITY = 0.5;
 
 /** ズームの最大変化率（intensity=1 で scale が 1.8 倍）。 */

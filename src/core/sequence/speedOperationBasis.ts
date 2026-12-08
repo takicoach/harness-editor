@@ -1,7 +1,8 @@
 import {captureSpeedTiming,timingReservedIds,validateSpeedTiming,rebindSpeedTiming} from './speedTimingBasis';
 import {SequenceError} from './errors';
 import type {SequenceDocument,NativeSpeedOperationBasis} from './model';
-import {captionLedgers,speedReservedIds,upgradeNativeSpeedMetadata,refreshCaptionBaselines} from './speedCaptionLedger';
+import {captionInputDigest,captionLedgers,speedReservedIds,upgradeNativeSpeedMetadata,refreshCaptionBaselines} from './speedCaptionLedger';
+import {ownershipIdsInUse} from './rippleOwnershipContext';
 const fail=(message:string):never=>{throw new SequenceError('INVALID_DOCUMENT',message);};
 export function operationBasis(doc:SequenceDocument):NativeSpeedOperationBasis|undefined{return doc.clips.find(c=>c.speed?.operationBasis)?.speed?.operationBasis;}
 export function operationCarrier(doc:SequenceDocument){return doc.clips.find(c=>c.speed?.kind==='main'&&c.speed.order===0)??doc.clips.find(c=>c.speed?.kind==='independent-audio');}
@@ -22,22 +23,41 @@ export function upgradeNativeSpeedOperations(doc:SequenceDocument):SequenceDocum
  if(operationBasis(doc))return doc;
  const next=structuredClone(upgradeNativeSpeedMetadata(doc));next.speed!.projectionPolicy='split-rate-v1';
  const used=new Set([...speedReservedIds(next),...ids(next),...next.assets.map(a=>a.id),...next.tracks.map(t=>t.id),...next.transitions.map(t=>t.id),...next.clips.flatMap(c=>[c.linkGroupId,c.continuationGroupId].filter((id):id is string=>!!id))]);let counter=0;
- const timing=captureSpeedTiming(next,()=>{let id:string;do{id=`speed-fade-${++counter}`;}while(used.has(id));used.add(id);return id;});
+ const ownershipIds=ownershipIdsInUse(doc);
+ const timing=captureSpeedTiming(next,()=>{let id:string;do{id=`speed-fade-${++counter}`;}while(used.has(id)||ownershipIds?.has(id));used.add(id);ownershipIds?.issueMaterial(id);return id;});
  operationCarrier(next)!.speed!.operationBasis={version:1,order:[...ids(next)],...(timing?{timing}:{})};
  const b=operationBasis(next)!;for(const record of timing?.clips??[]){const index=b.order.indexOf(record.original.id);b.order.splice(index+1,0,...record.parts.slice(1).map(p=>p.renderId));}
  refreshCaptionBaselines(next);return next;
 }
 /** Ordinary editing owns only its changed topology, not a new speed baseline. */
-export function rebindOperationBasis(before:SequenceDocument,next:SequenceDocument):SequenceDocument {
- const old=operationBasis(before);if(!old||before===next)return next;
+export function rebindOperationBasis(before:SequenceDocument,next:SequenceDocument,finalizeCompletion?:(candidate:SequenceDocument)=>SequenceDocument,preserveTrackIds:readonly string[]=[]):SequenceDocument {
+ const old=operationBasis(before);if(!old||before===next)return finalizeCompletion?finalizeCompletion(next):next;
+ const preserved=new Set(preserveTrackIds);
+ const ownershipIds=ownershipIdsInUse(before);
  const used=new Set([...speedReservedIds(before),...speedReservedIds(next),...ids(before),...ids(next),...next.assets.map(a=>a.id),...next.tracks.map(t=>t.id),...next.transitions.map(t=>t.id),...next.clips.flatMap(c=>[c.linkGroupId,c.continuationGroupId].filter((id):id is string=>!!id))]);let counter=0;
- const timing=rebindSpeedTiming(before,next,old.timing??{baselines:[],clips:[],fades:[]},()=>{let id:string;do{id=`speed-fade-${++counter}`;}while(used.has(id));used.add(id);return id;});
- for(const c of next.clips)if(c.speed)delete c.speed.operationBasis;
- const carrier=operationCarrier(next);if(!carrier?.speed)return next;
- carrier.speed.operationBasis={version:1,order:[],...(timing?{timing}:{})};
- const allowed=ids(next),live=new Set(next.clips.map(c=>c.id)),queue=next.clips.map(c=>c.id),order:string[]=[];
- for(const id of old.order){if(!allowed.has(id))continue;if(live.has(id)){const replacement=queue.shift();if(replacement)order.push(replacement);}else order.push(id);}
- order.push(...queue);for(const id of allowed)if(!order.includes(id))order.push(id);
- carrier.speed.operationBasis.order=order;
- return next;
+ const bind=(timing:NativeSpeedOperationBasis['timing'])=>{
+  const carrier=operationCarrier(next);if(!carrier?.speed)return;
+  const basis:NativeSpeedOperationBasis={version:1,order:[],...(timing?{timing}:{})};
+  const allowed=new Set([...next.clips.map(c=>c.id),...captionLedgers(next).flatMap(l=>l.parts.map(p=>p.reservedRenderId)),...timingReservedIds(timing)]),live=new Set(next.clips.map(c=>c.id)),queue=next.clips.map(c=>c.id),order:string[]=[];
+  for(const id of old.order){if(!allowed.has(id))continue;if(live.has(id)){const replacement=queue.shift();if(replacement)order.push(replacement);}else order.push(id);}
+  order.push(...queue);for(const id of allowed)if(!order.includes(id))order.push(id);
+  basis.order=order;
+  for(const c of next.clips)if(c.speed?.operationBasis&&preserved.has(c.trackId)&&(c!==carrier||captionInputDigest(c.speed.operationBasis)!==captionInputDigest(basis)))throw new SequenceError('PROTECTED_DEPENDENCY','時間編集しない段の速度操作基準の更新が必要です',[c.id]);
+  for(const c of next.clips)if(c.speed&&!preserved.has(c.trackId))delete c.speed.operationBasis;
+  if(!preserved.has(carrier.trackId))carrier.speed.operationBasis=basis;
+  else if(!carrier.speed.operationBasis)throw new SequenceError('PROTECTED_DEPENDENCY','時間編集しない段への速度操作基準の移動が必要です',[carrier.id]);
+ };
+ if(finalizeCompletion){
+  // Reconnect topology before completion inspects the candidate. Keep this root
+  // identity: rebuild's fragment map is keyed by it, including split fade IDs.
+  bind(old.timing);
+  const completed=finalizeCompletion(next);
+  if(completed!==next){
+   // The callback returns the whole document, including optional root deletions.
+   for(const key of Object.keys(next))if(!Object.hasOwn(completed,key))Reflect.deleteProperty(next,key);
+   Object.assign(next,completed);
+  }
+ }
+ const timing=rebindSpeedTiming(before,next,old.timing??{baselines:[],clips:[],fades:[]},()=>{let id:string;do{id=`speed-fade-${++counter}`;}while(used.has(id)||ownershipIds?.has(id));used.add(id);ownershipIds?.issueMaterial(id);return id;});
+ bind(timing);return next;
 }

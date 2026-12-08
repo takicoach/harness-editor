@@ -8,11 +8,16 @@ it('畳むボタンは文字の矢印を使わない',()=>{
   expect(workspace).not.toContain('>›<');
   expect(workspace).not.toContain('>▶<');
 });
-it('左は Icon＋「畳む」、右は Icon だけ（AI 帯の行に置く）。名前と aria-expanded は変えない',()=>{
+// F11（2026-11-30 の添削）: 左は工具の高さ（24px）のアイコンだけ。右欄の開閉は右端の縦タブ（O7、2026-12-01）が受け持ち、畳むボタンを置かない。
+it('左は Icon だけ（文字なし）。名前は吹き出しと aria-label、aria-expanded は変えない',()=>{
   expect(workspace).toContain('aria-label="左パネルを畳む"');
-  expect(workspace).toContain('aria-label="右パネルを畳む"');
-  expect(workspace).toMatch(/native-column-collapse"[\s\S]*?aria-label="左パネルを畳む"[\s\S]*?>\s*<Icon name="chevron-left" strokeWidth=\{2\.75\} \/>畳む/);
-  expect(workspace).toMatch(/native-column-collapse"[\s\S]*?aria-label="右パネルを畳む"[\s\S]*?>\s*<Icon name="chevron-right" strokeWidth=\{2\.75\} \/>\s*<\/button>/);
+  expect(workspace).not.toContain('aria-label="右パネルを畳む"');
+  expect(workspace).toMatch(/native-column-collapse"[^\n]*?aria-label="左パネルを畳む" data-tip="左パネルを畳む"[^\n]*?>\s*<Icon name="chevron-left" size=\{14\} strokeWidth=\{2\.75\} \/><\/button>/);
+});
+it('左の畳むボタンはタブの前（左上の角）。右欄の上は名前＋件数の見出し',()=>{
+  expect(workspace).toMatch(/aria-label="左パネルを畳む"[^\n]*\n\s*<NativeLeftPanelTabs/);
+  expect(workspace).toContain('className="native-dock-title"');
+  expect(workspace).toContain('<NativeActivityBar');
 });
 /**
  * `<NativeProjectList …>` の開始タグだけを切り出す。ファイル全文に `onCollapse` が無いことを
@@ -44,16 +49,12 @@ it('左パネルの畳むボタンは 1 つだけ（NativeProjectList へは渡�
 });
 it('レールはタブの一覧（アイコン）を受け取り、縦書きラベルを渡さない',()=>{
   expect(workspace).toContain('items={LEFT_RAIL_ITEMS}');
-  expect(workspace).toContain('items={RIGHT_RAIL_ITEMS}');
   expect(workspace).not.toMatch(/NativeColumnRail[^\n]*label=/);
 });
-it('右カラムのタブ列は畳むボタンと同じ行に置かない（F5）',()=>{
-  expect(workspace).toMatch(/native-dock-head[\s\S]{0,600}native-column-collapse/);
-  expect(workspace).not.toMatch(/native-dock-tabs[\s\S]{0,300}native-column-collapse/);
-});
-it('畳むボタンは native-header-icon の固定正方形（width/height:var(--btn-h)）を上書きし、アイコン＋文字を収める幅を持つ',()=>{
+it('畳むボタンと畳んだレールの開くボタンは同じ形（24px 角・アイコンだけ）',()=>{
   const css=readFileSync('src/app/native/native-restoration.css','utf8');
-  const rule=css.match(/\.native-column-collapse\.native-header-icon\s*\{([^}]*)\}/);
+  const rule=css.match(/\.native-column-collapse,\s*\.native-column-rail-open\s*\{([^}]*)\}/);
   expect(rule).not.toBeNull();
-  expect(rule![1]).toMatch(/width\s*:\s*auto/);
+  expect(rule![1]).toMatch(/width\s*:\s*var\(--btn-h-tool,24px\)/);
+  expect(rule![1]).toMatch(/height\s*:\s*var\(--btn-h-tool,24px\)/);
 });

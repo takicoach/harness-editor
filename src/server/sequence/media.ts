@@ -11,6 +11,7 @@ import { SharedPreparations } from './sharedPreparation';
 import {lanePriority,withFfmpegSlot,type FfmpegLane,type FfmpegPriority} from './ffmpegGate';
 import {openSequenceAsset,registeredSequenceAssets} from './assets';
 import {isSequenceReferenceFile} from './references';
+import {fileIdentity} from './sharedDigest';
 import { inspectImageStream, readImageHead, readImageHeadFromHandle, type ImageInspection } from './imageProbe';
 import { IMAGE_EXTENSIONS } from '../../shared/createMedia';
 
@@ -25,20 +26,24 @@ export async function cacheDirectory(projectDirectory: string, kind: string): Pr
   let directory = await realpath(projectDirectory);
   for (const segment of ['.harness', 'cache', kind]) {
     directory = join(directory, segment);
-    await mkdir(directory, { recursive: true });
+    // 1 段ずつ、親を作らずに作る。案件フォルダが解決の直後に消された（ゴミ箱へ移した・試験の後片付け）時に、
+    // recursive だと消えた案件の場所へ .harness/cache/<kind> の骨を作り直してしまう（2026-10-15 の e2e で実際に残った）。
+    try { await mkdir(directory); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     const info = await lstat(directory);
     if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('素材キャッシュの保存先が不正です');
   }
   return directory;
 }
 /** The caller owns inputFd until this promise settles, including child close on abort. */
-export function run(binary: string, args: string[], signal?: AbortSignal, inputFd?:number, maxStdoutBytes = 8 * 1024 * 1024): Promise<string> {
+export function run(binary: string, args: string[], signal?: AbortSignal, inputFd?:number, maxStdoutBytes = 8 * 1024 * 1024,
+  onStdout?: (text: string) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe',...(inputFd===undefined?[]:[inputFd])], signal });
     let stdout = '', stderr = '', failure:Error|undefined;
     child.stdout!.setEncoding('utf8'); child.stderr!.setEncoding('utf8');
     child.stdout!.on('data', (text: string) => {
+      if (onStdout) { onStdout(text); return; }
       stdout += text;
       if (stdout.length > maxStdoutBytes) { failure??=new Error('素材情報の応答が大きすぎます');child.kill(); }
     });
@@ -50,7 +55,7 @@ export function run(binary: string, args: string[], signal?: AbortSignal, inputF
 
 /** Publish only verified work; failed post-publish verification retires our own
  * inodes so restoring the original source cannot hit a poisoned PCM cache. */
-export async function publishSequenceAudio(temporary:string,destination:string,metadata:unknown,verify:()=>Promise<void>,signal:AbortSignal):Promise<void>{
+export async function publishSequenceAudio(temporary:string,destination:string,metadata:unknown,verify:()=>Promise<void>,signal:AbortSignal):Promise<Stats>{
   const metaTemporary=temporary+'.json';
   const owned:Array<{path:string;dev:number;ino:number}>=[];
   try{
@@ -60,6 +65,11 @@ export async function publishSequenceAudio(temporary:string,destination:string,m
     await rename(temporary,destination);owned.push({path:destination,dev:pcm.dev,ino:pcm.ino});
     await rename(metaTemporary,destination+'.json');owned.push({path:destination+'.json',dev:meta.dev,ino:meta.ino});
     await verify();signal.throwIfAborted();
+    const published = await lstat(destination);
+    if (!published.isFile() || published.dev !== pcm.dev || published.ino !== pcm.ino ||
+        published.size !== pcm.size || published.mtimeMs !== pcm.mtimeMs)
+      throw new SavedAudioChanged('音声キャッシュが公開中に変更されました');
+    return published;
   }catch(error){
     for(const file of owned){
       try{const info=await lstat(file.path);if(info.dev===file.dev&&info.ino===file.ino)await unlink(file.path);}
@@ -70,8 +80,8 @@ export async function publishSequenceAudio(temporary:string,destination:string,m
 }
 function ratio(value: unknown): Rational | undefined {
   if (typeof value !== 'string' || !/^\d+\/\d+$/.test(value)) return undefined;
-  const [num, den] = value.split('/').map(Number);
-  return den && num ? rational(num, den) : undefined;
+  const [num = 0, den = 0] = value.split('/').map(Number);
+  return Number.isSafeInteger(num) && Number.isSafeInteger(den) && num > 0 && den > 0 ? rational(num, den) : undefined;
 }
 export interface ProbeStream {
   index: number; codec_type: string; codec_name: string; duration?: string; duration_ts?: number;
@@ -113,9 +123,11 @@ export function mediaStreamsFromProbe(data: ProbeResult): { streams: MediaStream
     if (compareTime(duration, rational(0)) <= 0) throw new Error('素材の長さを確認できません');
     const common: MediaStream = { index: stream.index, kind: stream.codec_type, codec: stream.codec_name, duration };
     if (stream.codec_type === 'video') {
-      const frameRate = ratio(stream.avg_frame_rate) ?? ratio(stream.r_frame_rate);
+      const nominalFrameRate = ratio(stream.r_frame_rate);
+      const frameRate = ratio(stream.avg_frame_rate) ?? nominalFrameRate;
       if (!frameRate || !stream.width || !stream.height) throw new Error('映像の寸法またはfpsを確認できません');
       streams.push({ ...common, width: stream.width, height: stream.height, frameRate,
+        ...(nominalFrameRate && compareTime(nominalFrameRate, frameRate) !== 0 ? { nominalFrameRate } : {}),
         rotation: stream.side_data_list?.find(s => typeof s.rotation === 'number')?.rotation ?? 0,
         ...(ratio(stream.sample_aspect_ratio?.replace(':', '/')) ? { sampleAspectRatio: ratio(stream.sample_aspect_ratio?.replace(':', '/')) } : {}),
         color: { primaries: stream.color_primaries ?? 'unknown', transfer: stream.color_transfer ?? 'unknown', matrix: stream.color_space ?? 'unknown',
@@ -205,7 +217,8 @@ export function ffprobeReadsFd(bin: string): Promise<boolean> {
  * 画像の調査の失敗は「画像を読み取れません」にそろえる。中止はそのまま中止として返す。
  */
 async function ffprobeJson(input: string | FileHandle, image: boolean, signal?: AbortSignal): Promise<ProbeResult> {
-  const probe = resolveFfprobeBin(); if (!probe.ok) throw new Error(probe.message);
+  // ffmpeg が無い失敗には印（code: ffmpeg-not-found）を付ける。受け渡し先の編集ソフトの読み込みはこれを素材ごとの失敗ではなく環境の失敗として扱う
+  const probe = resolveFfprobeBin(); if (!probe.ok) throw Object.assign(new Error(probe.message), { code: probe.code });
   const pinned = typeof input !== 'string';
   if (pinned && !await ffprobeReadsFd(probe.bin).catch(() => true)) throw new Error(FFPROBE_FD_UNSUPPORTED);
   const args = ['-v', 'error', ...(pinned ? ['-fd', '3'] : []), ...(image ? ['-count_frames'] : []), '-show_streams', '-show_format', '-of', 'json', pinned ? 'fd:' : input];
@@ -227,11 +240,30 @@ async function probedContent(data: ProbeResult, image: boolean, file: string, re
   return { kind: 'media', streams, attachedPictureIndexes };
 }
 
-export interface PreparedAudioFile { file: string; sampleRate: number; channels: 2; sampleCount: number; rate: Rational }
+export interface PreparedAudioFile {
+  file: string; sampleRate: number; channels: 2; sampleCount: number; rate: Rational;
+  /** Identity at preparation time. The cache metadata on disk does not contain this. */
+  cacheIdentity?: string;
+}
 // Separate result contract: window PCM is not ready for the legacy mixer.
 export { prepareSequenceSourceWindowAudio } from './sourceWindowAudio';
 export type { SourceWindowAudioRequest, PreparedSourceWindowAudio } from './sourceWindowAudio';
 const preparations = new SharedPreparations<PreparedAudioFile>();
+const sourceProgress = new Map<string, Set<() => void>>();
+
+function audioProgress(key: string): (text: string) => void {
+  let tail = '', furthest = 0;
+  return text => {
+    const lines = (tail + text).split('\n');
+    tail = lines.pop()!.slice(-256);
+    for (const line of lines) {
+      const micros = /^out_time_us=(\d+)\r?$/.exec(line);
+      if (!micros || Number(micros[1]) <= furthest) continue;
+      furthest = Number(micros[1]);
+      for (const notify of sourceProgress.get(key) ?? []) notify();
+    }
+  };
+}
 /** 1倍の作り方（元の素材 → 48kHz・2ch の f32le）。変えると、波形・無音の判定・再生が共有する既存の1倍の保存がすべて作り直しになる。 */
 const SOURCE_PCM_VERSION = 'pcm-v1-48000-stereo';
 /**
@@ -240,8 +272,10 @@ const SOURCE_PCM_VERSION = 'pcm-v1-48000-stereo';
  * 元の素材から早回ししていた版（pcm-v1）の保存とは混ぜない。
  */
 const STRETCHED_PCM_VERSION = 'pcm-v2-stretched-from-1x-48000-stereo';
+/** 呼び手固有の空き容量判定。共有する PCM の作成には渡さない。 */
+type BeforeColdAudioDecode = (directory: string, pcmBytes: bigint) => Promise<void>;
 /** 保存の名前を決める組。中身の指紋が同じでも、大きさ・更新時刻（参照素材は大きさだけ）が変われば別の保存にする。 */
-interface AudioSource { projectDirectory: string; asset: SequenceAsset; streamIndex: number; size: number; mtimeMs: number; directory: string }
+interface AudioSource { projectDirectory: string; asset: SequenceAsset; streamIndex: number; size: number; mtimeMs: number; directory: string; ffmpegBin?: string }
 function audioCachePath(source: AudioSource, rate: Rational): { key: string; destination: string } {
   const version = compareTime(rate, rational(1)) === 0 ? SOURCE_PCM_VERSION : STRETCHED_PCM_VERSION;
   const key = createHash('sha256').update(JSON.stringify([source.asset.fingerprint, source.streamIndex, rate, source.size, source.mtimeMs, version])).digest('hex');
@@ -322,7 +356,8 @@ async function savedAudio(destination: string, rate: Rational): Promise<Prepared
     const saved = await lstat(destination);
     if (saved.isSymbolicLink() || !saved.isFile()) throw new Error('音声キャッシュが通常のファイルではありません');
     if (saved.size === metadata.sampleCount * 8 && Number.isSafeInteger(metadata.sampleCount) && metadata.sampleCount > 0
-      && metadata.sampleRate === 48000 && metadata.channels === 2 && isRational(metadata.rate) && compareTime(metadata.rate, rate) === 0) return { ...metadata, file: destination };
+      && metadata.sampleRate === 48000 && metadata.channels === 2 && isRational(metadata.rate) && compareTime(metadata.rate, rate) === 0)
+      return { ...metadata, file: destination, cacheIdentity:fileIdentity(saved) };
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
   return undefined;
 }
@@ -339,45 +374,73 @@ function tempoFilters(rate: Rational): string[] {
 }
 
 /** Pure gain/fade/ducking remain in the shared mixer; this only prepares source PCM. */
-export async function prepareSequenceAudio(projectDirectory: string, asset: SequenceAsset, streamIndex: number, rate: Rational, signal?: AbortSignal, priority: FfmpegPriority = 'audio'): Promise<PreparedAudioFile> {
+export async function prepareSequenceAudio(projectDirectory: string, asset: SequenceAsset, streamIndex: number, rate: Rational, signal?: AbortSignal,
+  priority: FfmpegPriority = 'audio', ffmpegBin?: string, onProgress?: () => void, beforeColdDecode?: BeforeColdAudioDecode): Promise<PreparedAudioFile> {
   signal?.throwIfAborted();
-  if (!asset.streams.some(s => s.index === streamIndex && s.kind === 'audio') || compareTime(rate, rational(0)) <= 0) throw new Error('音声ストリームまたは速度が不正です');
+  const stream = asset.streams.find(s => s.index === streamIndex && s.kind === 'audio');
+  if (!stream || compareTime(rate, rational(0)) <= 0) throw new Error('音声ストリームまたは速度が不正です');
   const normalized = rational(rate.num, rate.den), filters = compareTime(normalized, rational(1)) === 0 ? undefined : tempoFilters(normalized);
   // 呼び手ごとの照合: 元の素材が今も保存時の中身（指紋）のままであること。保存の名前はこの指紋で決まるので、1倍の保存もこの中身から作ったものに限られる。
-  const caller=await openSequenceAsset(projectDirectory,asset,signal);
+  const caller = await openSequenceAsset(projectDirectory, asset, signal);
   try {
-  const info = await caller.handle.stat();
-  const directory = await cacheDirectory(projectDirectory, 'audio');
-  // 案件ごとにプロセス内で1回だけ、最初の準備の前に古い版の倍速の保存を片付ける（失敗しても準備は止めない）。
-  await retireSourceStretchedAudio(projectDirectory, directory);
-  const source: AudioSource = { projectDirectory, asset, streamIndex, size: info.size, mtimeMs: isSequenceReferenceFile(asset.file) ? 0 : info.mtimeMs, directory };
-  const result = filters ? await prepareStretchedAudio(source, normalized, filters, signal, priority) : await prepareSourceAudio(source, signal, priority);
-  await caller.verify();signal?.throwIfAborted();return result;
-  }finally{await caller.close();}
+    const info = await caller.handle.stat();
+    const directory = await cacheDirectory(projectDirectory, 'audio');
+    // 案件ごとにプロセス内で1回だけ、最初の準備の前に古い版の倍速の保存を片付ける（失敗しても準備は止めない）。
+    await retireSourceStretchedAudio(projectDirectory, directory);
+    const source: AudioSource = { projectDirectory, asset, streamIndex, size: info.size, mtimeMs: isSequenceReferenceFile(asset.file) ? 0 : info.mtimeMs, directory, ffmpegBin };
+    const one = rational(1);
+    if (beforeColdDecode && !await savedAudio(audioCachePath(source, one).destination, one)
+        && !preparations.has(sourcePreparationKey(source, false))) {
+      signal?.throwIfAborted();
+      const den = BigInt(stream.duration.den), samples = (BigInt(stream.duration.num) * 48000n + den - 1n) / den;
+      await beforeColdDecode(directory, samples * 8n + 4096n);
+    }
+    const result = filters ? await prepareStretchedAudio(source, normalized, filters, signal, priority)
+      : await observeSourceAudio(source, signal, priority, onProgress);
+    await caller.verify();
+    signal?.throwIfAborted();
+    return result;
+  } finally { await caller.close(); }
 }
 
 /** 1倍: 元の素材から作る（作り方・保存の名前は修正前のまま）。 */
 function sourcePreparationKey(source: AudioSource, rebuild: boolean): string { return audioCachePath(source, rational(1)).destination + (rebuild ? '#rebuild' : ''); }
+async function observeSourceAudio(source: AudioSource, signal: AbortSignal | undefined, priority: FfmpegPriority,
+  onProgress: (() => void) | undefined): Promise<PreparedAudioFile> {
+  if (!onProgress) return prepareSourceAudio(source, signal, priority);
+  const key = sourcePreparationKey(source, false), listeners = sourceProgress.get(key) ?? new Set();
+  sourceProgress.set(key, listeners);
+  const notify = () => onProgress();
+  listeners.add(notify);
+  try { return await prepareSourceAudio(source, signal, priority); }
+  finally {
+    listeners.delete(notify);
+    if (listeners.size === 0) sourceProgress.delete(key);
+  }
+}
 /** rebuild: 保存済みの1倍を使わずに元の素材から作り直し、新しい保存で置き換える（読んでいる間に変わった1倍を再利用しないため）。 */
 function prepareSourceAudio(source: AudioSource, signal: AbortSignal | undefined, priority: FfmpegPriority, rebuild = false): Promise<PreparedAudioFile> {
   const one = rational(1), { key, destination } = audioCachePath(source, one);
-  return preparations.get(sourcePreparationKey(source, rebuild), async (preparationSignal, lane) => {
+  const preparationKey = sourcePreparationKey(source, rebuild);
+  return preparations.get(preparationKey, async (preparationSignal, lane) => {
     preparationSignal.throwIfAborted();
     // Shared work owns a separate lease: cancelling its first caller cannot close this FD.
     const lease = await openSequenceAsset(source.projectDirectory, source.asset, preparationSignal);
     try {
       const saved = rebuild ? undefined : await savedAudio(destination, one);
       if (saved) { await lease.verify(); return saved; }
-      const ffmpeg = resolveFfmpegBin(); if (!ffmpeg.ok) throw new Error(ffmpeg.message);
+      const ffmpeg = source.ffmpegBin ? { ok:true as const, bin:source.ffmpegBin } : resolveFfmpegBin();
+      if (!ffmpeg.ok) throw new Error(ffmpeg.message);
       const temporary = join(source.directory, `${key}.${randomUUID()}.tmp`);
       try {
-        await withFfmpegSlot(lane, preparationSignal, () => run(ffmpeg.bin, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-fd', '3', '-i', 'fd:', '-map', `0:${source.streamIndex}`, '-vn',
-          '-ac', '2', '-ar', '48000', '-f', 'f32le', temporary], preparationSignal, lease.handle.fd));
+        await withFfmpegSlot(lane, preparationSignal, () => run(ffmpeg.bin, ['-hide_banner', '-loglevel', 'error', '-nostdin',
+          '-progress', 'pipe:1', '-fd', '3', '-i', 'fd:', '-map', `0:${source.streamIndex}`, '-vn',
+          '-ac', '2', '-ar', '48000', '-f', 'f32le', temporary], preparationSignal, lease.handle.fd, undefined, audioProgress(preparationKey)));
         const size = (await stat(temporary)).size;
         if (size === 0 || size % 8 !== 0) throw new Error('準備した音声PCMの長さが不正です');
         const result: PreparedAudioFile = { file: destination, sampleRate: 48000, channels: 2, sampleCount: size / 8, rate: one };
-        await publishSequenceAudio(temporary, destination, result, () => lease.verify(), preparationSignal);
-        return result;
+        const published = await publishSequenceAudio(temporary, destination, result, () => lease.verify(), preparationSignal);
+        return { ...result, cacheIdentity:fileIdentity(published) };
       } finally { await unlink(temporary).catch(() => undefined); }
     } finally { await lease.close(); }
   }, signal, priority);
@@ -412,18 +475,27 @@ function prepareStretchedAudio(source: AudioSource, rate: Rational, filters: str
 
 class SavedAudioChanged extends Error {}
 interface SavedAudioLease { handle: FileHandle; identity: string; verify(): Promise<void>; close(): Promise<void> }
-/** 1倍の保存をリンクをたどらずに開き、準備の結果どおりの通常のファイル（同じ長さ・今もその名前のファイル）かを確かめる。verify は読み終えた後も中身が同じか（識別・大きさ・更新時刻）。 */
-async function openSavedAudio(base: PreparedAudioFile): Promise<SavedAudioLease> {
-  const changed = (error?: unknown) => new SavedAudioChanged('1倍の音声キャッシュが変更されました', { cause: error });
+/** リンクをたどらずに開き、用意した音声の識別・長さと照合する。読み終わったら同じ名前で今も使えるか確かめる。 */
+export async function openSavedAudio(base: PreparedAudioFile): Promise<SavedAudioLease> {
+  const changed = (error?: unknown) => new SavedAudioChanged('音声キャッシュが変更されました', { cause: error });
   const vanished = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT' ? changed(error) : error;
   let handle: FileHandle;
   try { handle = await open(base.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch (error) { throw vanished(error); }
   try {
-    const identity = (info: Stats) => JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs]);
-    const opened = await handle.stat(), named = await lstat(base.file).catch(error => { throw vanished(error); });
-    if (!opened.isFile() || opened.size !== base.sampleCount * 8 || named.dev !== opened.dev || named.ino !== opened.ino) throw changed();
-    return { handle, identity: identity(opened), close: () => handle.close(),
-      verify: async () => { if (identity(await handle.stat()) !== identity(opened)) throw changed(); } };
+    const opened = await handle.stat(), identity = fileIdentity(opened);
+    const verifyName = async () => {
+      const named = await lstat(base.file).catch(error => { throw vanished(error); });
+      if (!named.isFile() || fileIdentity(named) !== identity) throw changed();
+    };
+    if (!opened.isFile() || opened.size !== base.sampleCount * 8 ||
+        (base.cacheIdentity !== undefined && base.cacheIdentity !== identity)) throw changed();
+    await verifyName();
+    let closed = false;
+    return { handle, identity, close: async () => { if (!closed) { closed = true; await handle.close(); } },
+      verify: async () => {
+        if (fileIdentity(await handle.stat()) !== identity) throw changed();
+        await verifyName();
+      } };
   } catch (error) { await handle.close(); throw error; }
 }
 async function stretchSavedAudio(base: PreparedAudioFile, source: AudioSource, key: string, destination: string, rate: Rational, filters: string[], lane: FfmpegLane, signal: AbortSignal): Promise<PreparedAudioFile> {
@@ -454,7 +526,7 @@ async function stretchSavedAudio(base: PreparedAudioFile, source: AudioSource, k
     }
     if (size === 0 || size % 8 !== 0) throw new Error('準備した音声PCMの長さが不正です');
     const result: PreparedAudioFile = { file: destination, sampleRate: 48000, channels: 2, sampleCount: size / 8, rate };
-    await publishSequenceAudio(temporary, destination, result, () => saved.verify(), signal);
-    return result;
+    const published = await publishSequenceAudio(temporary, destination, result, () => saved.verify(), signal);
+    return { ...result, cacheIdentity:fileIdentity(published) };
   } finally { await saved.close(); await unlink(temporary).catch(() => undefined); }
 }

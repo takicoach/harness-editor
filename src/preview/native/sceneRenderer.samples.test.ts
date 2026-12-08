@@ -7,7 +7,8 @@ import {rational as r,timeNumber} from '../../core/sequence/time';
 import {DEFAULT_MAIN_LAYOUT} from '../../core/mainLayout';
 
 // Fake decoders whose frame identity follows the requested source time (60 samples per second).
-vi.mock('./compositor',()=>({NativeCompositor:class {render(){}dispose(){}}}));
+const gpuDraw=vi.hoisted(()=>vi.fn());
+vi.mock('./compositor',()=>({NativeCompositor:class {render(...args:unknown[]){gpuDraw(...args);}dispose(){}}}));
 vi.mock('./mp4FrameSource',async importOriginal=>{
   const actual=await importOriginal<typeof import('./mp4FrameSource')>();
   class FakeSource {
@@ -33,13 +34,15 @@ function documentFixture():SequenceDocument {
     ]} as unknown as SequenceDocument;
 }
 let value:NativeSceneRenderer;
+let mount:HTMLDivElement;
 beforeEach(()=>{
   Object.defineProperty(document,'fonts',{configurable:true,value:{ready:Promise.resolve()}});
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(new Proxy({}, {get:()=>()=>{}}) as CanvasRenderingContext2D);
-  const mount=document.createElement('div');document.body.append(mount);
+  mount=document.createElement('div');document.body.append(mount);
+  gpuDraw.mockClear();
   value=new NativeSceneRenderer(mount,'samples-project');
 });
-afterEach(()=>{value.dispose();vi.restoreAllMocks();});
+afterEach(()=>{value.dispose();mount.remove();vi.restoreAllMocks();});
 
 it('records which source sample each video layer of the drawn frame used',async()=>{
   const plan=new ScenePlan(documentFixture());
@@ -55,4 +58,27 @@ it('records which source sample each video layer of the drawn frame used',async(
   // A frame without video has no samples (not the previous frame's).
   await value.render(plan,4);
   expect(value.frameSamples()).toEqual([]);
+});
+
+it('uses quarter-size video buffers and coordinates but reports the original geometry',async()=>{
+  const rasterDraw=vi.fn(),scale=vi.fn();
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(new Proxy({},{
+    get:(_target,key)=>key==='drawImage'?rasterDraw:key==='scale'?scale:()=>{},
+  }) as CanvasRenderingContext2D);
+  const plan=new ScenePlan(documentFixture());
+  await value.render(plan,0);
+  const full=value.geometry();
+  expect(full?.resolution).toEqual({width:320,height:180});
+  gpuDraw.mockClear();
+
+  await value.render(plan,0,false,()=>true,.25);
+  const canvas=mount.firstElementChild?.shadowRoot?.querySelector('canvas');
+  expect([canvas?.width,canvas?.height]).toEqual([80,45]);
+  expect(gpuDraw).toHaveBeenCalledWith([expect.objectContaining({width:80,height:45})],[0,0,0],0);
+  expect(scale).toHaveBeenCalledWith(.25,.25);
+  expect(rasterDraw).toHaveBeenCalledWith(expect.objectContaining({width:80,height:45}),0,0,320,180);
+  expect(value.geometry()).toEqual(full);
+
+  await value.render(plan,0);
+  expect([canvas?.width,canvas?.height]).toEqual([320,180]);
 });

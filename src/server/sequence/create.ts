@@ -7,15 +7,34 @@ import { importSequenceAssetDetailed, type RegisteredSequenceAsset } from './ass
 import { registerSequenceReferenceDetailed } from './references';
 import { SequenceStore } from './store';
 import { buildAudioDocument, buildEmptyDocument, buildImageDocument, buildVideoDocument, type ImagePlacement } from './createDocuments';
+import type { EmptySequenceFormat } from '../../shared/emptySequenceFormat';
 import { imageLimitMessage, MAX_CREATE_IMAGES } from '../../shared/createMedia';
 import type { SequenceDocument } from '../../core/sequence/model';
 import type { ImageDisplaySize } from './imageProbe';
+import { prepareNativeTextStyleAssets } from './textStyles';
+
+/**
+ * 新しい作品に、テロップスタイル（同梱の全種）を最初から入れる。利用者が「用意する」を押した時と同じ処理を呼ぶ。
+ * 用意に失敗しても作品は作る（未用意のまま開き、ボタンで入れられる）。中止だけは呼び手へ返す。
+ */
+async function withTextStyles(directory: string, document: SequenceDocument, signal: AbortSignal | undefined): Promise<SequenceDocument> {
+  try {
+    const prepared = await prepareNativeTextStyleAssets(directory, document);
+    signal?.throwIfAborted();
+    const known = new Set(document.assets.map(asset => asset.id));
+    return { ...document, assets: [...document.assets, ...prepared.filter(asset => !known.has(asset.id))] };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.warn('[sme] テロップスタイルを用意できませんでした（案件は作りました。あとで「テロップスタイルを用意する」で入れられます）', error);
+    return document;
+  }
+}
 
 /**
  * 作成のフォルダを1つ確保し、文書を1回だけ保存して確定する。途中で失敗・中止したら、
  * この要求が作った未確定のフォルダだけを消す（確定後の失敗や、入れ替わったフォルダは残す）。
  */
-async function createInOwnedDirectory(root: string, rawName: string, precheck: (parent: string, id: string) => void, signal: AbortSignal | undefined,
+export async function createInOwnedDirectory(root: string, rawName: string, precheck: (parent: string, id: string) => void, signal: AbortSignal | undefined,
   build: (directory: string, id: string) => Promise<SequenceDocument>): Promise<{ id: string }> {
   const parent = await realpath(root), id = sanitizeProjectName(rawName);
   precheck(parent, id); signal?.throwIfAborted();
@@ -23,7 +42,7 @@ async function createInOwnedDirectory(root: string, rawName: string, precheck: (
   try { await mkdir(directory); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new HttpError(409, '同じ名前のプロジェクトがすでにあります'); throw error; }
   const owned = await lstat(directory);
   try {
-    const document = await build(directory, id);
+    const document = await withTextStyles(directory, await build(directory, id), signal);
     signal?.throwIfAborted();
     new SequenceStore(directory).save({ document, expectedSavedRevision: null, executionId: randomUUID() });
     return { id };
@@ -94,6 +113,6 @@ export async function createSequenceImageProject(root: string, input: { name: st
 }
 
 /** 素材なしの作品。名前の検査だけで作り、文書を1回だけ保存して確定する（設計 第A段）。 */
-export async function createEmptySequenceProject(root: string, input: { name: string }, signal?: AbortSignal): Promise<{ id: string }> {
-  return createInOwnedDirectory(root, input.name, (parent, id) => { precheckProjectName(parent, id); }, signal, async (_directory, id) => buildEmptyDocument(id));
+export async function createEmptySequenceProject(root: string, input: { name: string; format?:EmptySequenceFormat }, signal?: AbortSignal): Promise<{ id: string }> {
+  return createInOwnedDirectory(root, input.name, (parent, id) => { precheckProjectName(parent, id); }, signal, async (_directory, id) => buildEmptyDocument(id,undefined,input.format));
 }

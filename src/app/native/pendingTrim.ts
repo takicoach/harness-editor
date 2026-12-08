@@ -6,8 +6,8 @@ export interface PendingTrim {sessionId:string|undefined;documentId:string;revis
   /** 素材側のずれ（開始端を動かしたぶん）。波形・コマ絵の位置合わせに使う。 */
   sourceOffsetFrames:number;
   /** 「詰める」で送った時の計画。確定までの間も説明の帯（詰める範囲・1 本に戻す・押し出し）を出し続ける。 */
-  plan?:RippleTrimPlan}
-export function pendingTrimFrom(input:{sessionId:string|undefined;document:SequenceDocument;clip:SequenceClip;edge:'start'|'end';frame:number;ripple:boolean;plan:RippleTrimPlan|undefined}):PendingTrim|null{
+  plan?:RippleTrimPlan;scopeKey?:string}
+export function pendingTrimFrom(input:{sessionId:string|undefined;document:SequenceDocument;clip:SequenceClip;edge:'start'|'end';frame:number;ripple:boolean;plan:RippleTrimPlan|undefined;scopeKey?:string}):PendingTrim|null{
   const {clip,edge}=input,start=clip.startFrame,end=clipEnd(clip),plan=input.ripple?input.plan:undefined;
   // 開始端の結合は左隣の先頭で止まる（RIPPLE_JOIN_START_NOTICE）。それより左へ引いた分を描くと確定で跳ぶ。
   const landing=edge==='start'&&plan?.kind==='join'?input.document.clips.find(c=>c.id===plan.leftId)?.startFrame:undefined;
@@ -16,9 +16,9 @@ export function pendingTrimFrom(input:{sessionId:string|undefined;document:Seque
   const closes=plan?.kind==='close';
   const startFrame=edge==='start'&&!closes?frame:start,endFrame=edge==='end'?frame:closes?end-(frame-start):end;
   if(!Number.isSafeInteger(startFrame)||!Number.isSafeInteger(endFrame)||endFrame<=startFrame)return null;
-  return {sessionId:input.sessionId,documentId:input.document.id,revision:input.document.revision,clipId:clip.id,startFrame,durationFrames:endFrame-startFrame,sourceOffsetFrames:edge==='start'?frame-start:0,...(plan?{plan}:{})};
+  return {sessionId:input.sessionId,documentId:input.document.id,revision:input.document.revision,clipId:clip.id,startFrame,durationFrames:endFrame-startFrame,...(input.scopeKey===undefined?{}:{scopeKey:input.scopeKey}),sourceOffsetFrames:edge==='start'?frame-start:0,...(plan?{plan}:{})};
 }
 /** 作った時の文書にだけ効く。版・文書・セッションが変われば（確定・取り消し・AI 編集・外部の再読込）、届いた文書が正。 */
-export function livePendingTrim(pending:PendingTrim|null,document:SequenceDocument,sessionId:string|undefined):PendingTrim|null{
-  return pending&&pending.documentId===document.id&&pending.revision===document.revision&&pending.sessionId===sessionId&&document.clips.some(clip=>clip.id===pending.clipId)?pending:null;
+export function livePendingTrim(pending:PendingTrim|null,document:SequenceDocument,sessionId:string|undefined,scopeKey?:string):PendingTrim|null{
+  return pending&&pending.scopeKey===scopeKey&&pending.documentId===document.id&&pending.revision===document.revision&&pending.sessionId===sessionId&&document.clips.some(clip=>clip.id===pending.clipId)?pending:null;
 }

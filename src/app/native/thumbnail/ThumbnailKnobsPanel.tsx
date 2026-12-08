@@ -5,7 +5,7 @@ import { ThumbnailColorKnob, ThumbnailNumberKnob } from './ThumbnailKnob';
 import { ThumbnailPageKnobs } from './ThumbnailPageKnobs';
 import type { ThumbnailEditor } from './useThumbnailEditor';
 
-/** 右のつまみ（常設・畳める）。上に「選択中」の札、選んだ物のつまみ、下に「サムネ全体」。畳んだ細い列には closedTop（「AI に頼む」の入口）だけを残す。 */
+/** 右のつまみ（常設・畳める）。上に「選択中」の札、選んだ物のつまみ、下に「サムネ全体」。畳んだ細い列には開くボタンと closedTop だけを残す（「AI に頼む」の入口は上の帯へ移した。添削 F3）。 */
 export function ThumbnailKnobsPanel({ editor, open, onOpen, top, closedTop }: { editor: ThumbnailEditor; open: boolean; onOpen(open: boolean): void; top?: ReactNode; closedTop?: ReactNode }) {
   const layer = editor.selected.length === 1 ? editor.page.layers.find(item => item.id === editor.selected[0]) : undefined;
   if (!open) return <aside className="native-thumbnail-knobs" aria-label="つまみ">

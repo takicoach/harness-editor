@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipHandleWidth, clipHandleStyle, MIN_HANDLE_CLIP_WIDTH_PX } from './clipHandles';
+import { clipHandleWidth, clipHandleStyle, clipHandleHitWidth, MIN_HANDLE_CLIP_WIDTH_PX } from './clipHandles';
 
 describe('clipHandleWidth（監査 interaction-4）', () => {
   it('極小クリップ（4px）ではつまみを描かない', () => {
@@ -61,5 +61,15 @@ describe('clipHandleStyle（null＝描かない）', () => {
     const w = clipHandleWidth(4, 10);
     expect(clipHandleStyle(w, 'start')).toEqual({ display: 'none' });
     expect(clipHandleStyle(w, 'end')).toEqual({ display: 'none' });
+  });
+});
+
+describe('clipHandleHitWidth（F16: 押せる範囲 24px）', () => {
+  it('広いクリップでは 24px、本体の 1/3 を残す幅で頭打ち、つまみを描かないクリップでは null', () => {
+    expect(clipHandleHitWidth(200)).toBe(24);
+    expect(clipHandleHitWidth(72)).toBe(24);
+    expect(clipHandleHitWidth(45)).toBe(15);
+    expect(clipHandleHitWidth(MIN_HANDLE_CLIP_WIDTH_PX - 1)).toBeNull();
+    expect(clipHandleHitWidth(Number.NaN)).toBeNull();
   });
 });

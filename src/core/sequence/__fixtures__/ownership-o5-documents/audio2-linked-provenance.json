@@ -1,0 +1,183 @@
+{
+  "baseline": "4b623a4bff249f4f6b3f9589423e5c8c55641dc8",
+  "sourceHashes": {
+    "src/core/sequence/validate.ts": "076c8cf405a5fa4a0b602e0558292c5c753fb937377d5938fef0c5dbc2087ca8",
+    "src/core/sequence/rippleCompletion.ts": "137562f03e36727cc937ec09230c48fea2f79bc0eb9637b660d7a31797e1ebda",
+    "src/core/sequence/commands.ts": "34a5e3cbb444488a3da3100f9b4cb14165c6774a3dc0341d2171ae0ff6ee9658",
+    "src/core/sequence/editNoteRelocation.ts": "b9fa2fbfcd7dc344314acb11682478b44bd31105ed9d38d783db30b10cc2e9ce",
+    "src/core/sequence/time.ts": "0f51e0c820d1b231c7543225734909a3edd335a50cdb1acf97debc3a362ea417",
+    "src/core/sequence/errors.ts": "e6a3d407bf019b867fb09ed015887de54250bcb4709cc009dcd7bfb668d13164",
+    "src/core/sequence/model.ts": "f485ceb8dda11d1090a1a9820b21a772f813bacc57a1d4e8bf0a35f45b176093",
+    "src/core/types.ts": "b9d76231298353030c0bea8bc8b4015bfb6cb24c4bc80ceb54a07bb2e8d9055f",
+    "src/core/motion.ts": "ff71a1dbbd7bd76523611d11a34c449a4a2c2fdf24cbd5cc6334fd79bd882ae9",
+    "src/core/timelinePlacement.ts": "7732bf8f32cf8c280bb9208784bceefdabd2ce849fbb3d4ecdb87f320a801cd4",
+    "src/core/speedProject.ts": "920d8dc23eb455297bde224fd611a5e8e1aa33cc77de44de5f569b7a26d3eefa",
+    "src/core/speedEngine.ts": "5ad6046ea3ddbe141ebeb014fa28e3a8d4eacf87d2ea636b477b993d92cd07db",
+    "src/core/sceneCollapse.ts": "5468ac4aaf250e687ad265f9b23ed35b3241fe55b6e823ab47709093bec049d7",
+    "src/core/transitionEngine.ts": "715d94cccb848b534d7b5b8a1176ac7892afc8e77b664c5836e99143e23ccd81",
+    "src/core/joinEngine.ts": "e9f27000b65ca66eaa8d762322a4a58b26110573a058a7ca8b64f678f37bed60",
+    "src/core/cutEngine.ts": "569c776f570e57ddb9e62e35bc0c85e343bc5560c4cf32e740276038bdde7561",
+    "src/core/telopEngine.ts": "5fcbea7c2f433b915f952728308a1fff909a60af3764ec824f4863ee280ed4dc",
+    "src/core/cutOrder.ts": "0717e336bc9b8108385059ebf38f91ee2aa70a6cd3db06d3cff05dca211625f4",
+    "src/core/telopAnimation.ts": "49a3d6ce13a280494787e14eb4d312faba8e4a9b97b9939e34027b37ad2519ff",
+    "src/core/scriptAlignment.ts": "70430c7282bb6aaea17d7dce009dc3a079d1a4d1818a76aca60da3ad9bec6280",
+    "src/core/mainAudio.ts": "050f4466ae88237fd16ea1a9de469705b615c11d69f1e6d2cba008503dbc3201",
+    "src/core/colorGrade.ts": "dd3c77bb67814d7e17be884eb6fc19ef33f0e2c5e3987cf4267b7bdac040a189",
+    "src/core/layoutKeyframes.ts": "f32d2e9776a3f0b1ff9a2526ab00384c87a962614c16ea0c3ae6f7045f667d9e",
+    "src/core/mainLayout.ts": "d8c0fa512b3c577c58e9c58ff2eda9b560a7e7d1f560c52bf625c3ad1216242d",
+    "src/core/sequence/mainTrack.ts": "44ff7055ba6e8fc28c76179e33f1a70d77f5e14a6f1753ba850759dec110a8f5",
+    "src/core/sequence/editNotes.ts": "30fc5196a97322fca4739fae2f518f1c26eed2ece0c93b11df362d27979dd4e8",
+    "src/core/sequence/rippleTrim.ts": "1ba0edca1b973fb2c49d9d41957f9f2ad1f68e17ccaf5f9bd8e0c772b6bd5eb6",
+    "src/core/sequence/rippleScope.ts": "6f8a84f35f8d101f94ba934f311ac292e0007aa35d86532da4a78c7736c15db7",
+    "src/core/sequence/speedCaptionLedger.ts": "4b7b9d97a14d18ff6487bbc63a93430e17e60f0e11ef5f09b81ff53f2460d2e6",
+    "src/core/sequence/speedBasisProjection.ts": "b9aff18888c8dae3b6b5f9947d894a1c7fb28c78674f09a76c75b92bb4af8c5d",
+    "src/core/sequence/speedTopologyProjection.ts": "373b65e28853117aa3fbdad9416d98ea712cd3041ff5e3792422914548ff415d",
+    "src/core/sequence/speedTimeMap.ts": "f1f95c2bd8c2a108b7a652d04e77f300c573740ce201ba9010cf95742b12ab9a",
+    "src/core/sequence/speedProjection.ts": "a89410ca3b97989df004fc66112292b5ea9665e32626d56c4a3f204cf812e805",
+    "src/core/sequence/speedVariableProjection.ts": "3f24993ee93179ce8a7e02d94675d8f3d1380e9d2dc8709cbb92fc2b52c958fe",
+    "src/core/sequence/speedMetadata.ts": "ea35fc0ef4a888c0fb31f778cb5028bbd9c0f96f120cd58b2597d7ef29845fe8",
+    "src/core/sequence/speedOperationBasis.ts": "576a77e1c3e9350df7bab3c7add42d6c4cbd3a9dfa9761d50924f35bf4daa49c",
+    "src/core/sequence/speedTimingBasis.ts": "35547be045da2974779b9994bcd794d072fd0193f0d6629ad16f00cabc52a66d",
+    "src/core/sequence/legacyCaptionContinuations.ts": "f5603ee11305867558cec689c643475d72f78a4c42fa0f15126e712c826e8e3d",
+    "src/shared/silenceCut.ts": "d42bf3bfad750b5c9e1e3c2e4c12233cb52e4f6bbff479de7024ef979be5f384",
+    "src/core/sequence/cutArchive.ts": "0fd1d4f228dc9a5635b1ad298adeef07240957347b0759b7f6430b004d5db46f",
+    "src/core/sequence/swapUsage.ts": "d6134aae639c9e9c3c6d2c5fbda4f4114746fac6e5622b25c2a0017404dad558",
+    "src/core/sequence/legacyAudioContinuity.ts": "7941cfa0579c04066427c16d922fee3fe476f180769358a3d72de7a206575293",
+    "src/core/sequence/cutInsertionPlan.ts": "13afea0096f8aa0cdbc838cfe5a0fd081155918370bb3f49a5f704fa3770a968",
+    "src/core/sequence/cutSpeedProjection.ts": "09f69d7b7a7e9c117aaae8398a7cfc85185077df74a328fcddf433b57b73b16c",
+    "src/core/sequence/insertOwnSpeed.ts": "be21618d7a762b4550e18957d1b3fa79837a44bec17f2360185bbb29b0061ba0",
+    "src/core/sequence/speedCommandValidation.ts": "0afe6372e6a36908966c15f998e0bf4d3cdc87d45237a4e37127b91d434caffa",
+    "src/core/sequence/speedCommands.ts": "0e7dcdefe5aa3c73c9ee39b75b986ec9614c6fc5bc0d09304636e56bf8027908",
+    "src/core/sequence/cutBoundarySpeed.ts": "79a37363ce42afbc481d4a60523efe5059fb91ab2c46160d2d148864ee093cb2",
+    "src/core/sequence/speedMediaProjection.ts": "54bc8271f82085e3436272da4788119b710d0cfde43c81c08cf73dc06af12c62",
+    "src/core/sequence/legacyCaptionContinuity.ts": "0e07be6dfca862746778321dcf144d8a5c2ca477236bd3c29967d4ba16d885d3",
+    "src/core/sequence/transitions.ts": "ab21819fa77450e277a64b3fb847b7efff5d2bed1c521c48c7f05ab40c0efd8a",
+    "src/core/sequence/sceneFadeEdits.ts": "3e39814e2863f37981596cde7d32439f12cb5f77fc4682e9a192ce7cee6c78fa",
+    "src/core/sequence/transcript.ts": "365b50d6b9a6c80e29034f08b8ec2c1ea1cb3384f8f15d3ae7063432b707a0ff",
+    "src/core/sequence/commandTypes.ts": "e30d8f0f5f8ec096f36e964619b916fc6d296d66f13f9af1e0f4d8367a6891ca",
+    "src/core/sequence/mainAppend.ts": "a5fc0976e19e2cc6b6272d6d878c6bbb5dbefc5fea05aaec65c84678f01e5d3a",
+    "src/core/sequence/assetReferences.ts": "b2491e4d79d4d228dd94ef0185b9d255fbb34f2db878cdea9b8a0a5421954010",
+    "src/core/sequence/telopAnimationSupport.ts": "55d432085f18829b19ea83b26f1ae41664ae1001202389f388c3839f28d62d13",
+    "src/core/sequence/textStyle.ts": "b7d7620f8a6ada5a1140d5f92cde04a63932aa534fe6dbbeb0d78a61106481d4",
+    "src/core/sequence/speedRebind.ts": "c52917c8db3dbb9f105f5e1485e67bc2db5ce11c88dc35a5715733c1157a5c7e",
+    "src/core/sequence/speedTrim.ts": "648e1cbaa10f401a1f45d50474dbccd6ea22e5048e19ba6f163d138100d5d44a",
+    "src/core/sequence/speedStructural.ts": "091bf0b0723c6a2664d6298927ec50134bd783df3716010c458600bba2874048",
+    "src/core/sequence/speedGeneric.ts": "9a0c034707e7a9f5c90cf7edcd95b0b7f75679debff5fee0a1ea4120bdbdc542",
+    "src/core/sequence/captionCommands.ts": "9c1a79a82f8f3ee4172a6df747e535cca4c8070a0338885d1086e9aeafd7ffc4",
+    "src/core/sequence/cutBoundary.ts": "9063f9bea68374473521ba0242c801e53a5ccfc815de4510e5d69d9d2ca2ecff",
+    "src/core/sequence/adoptSourceGap.ts": "4da038b2007ec6eae3ab5d2eb2962c02fcfa1cc53414c4afda6ce021abb63f3b",
+    "src/core/sequence/sourceGapRecovery.ts": "a9f09aa1401c62e1d8feeacadf8f3c3ea07ddaae6b06e5e40b49b04f126b256b",
+    "src/core/sequence/cutRegistration.ts": "00fbe23eed64fe7528b54485a695830c064a39bf0d3de6d8d6783114061224c9",
+    "src/core/sequence/legacyCutBackfill.ts": "a46595ec5664944c8dd08a1278fe85eebdfb1bf54c694eaa935ba84d76a51ce3",
+    "src/core/sequence/fillCutCaptions.ts": "4865739d15b2a87268f5ed46284c5135e8f54e6bd82c5c1b20f7c56960a6a5f0",
+    "src/core/sequence/archivedCaptionWords.ts": "90d3d4f79a48544f69d014206c53f1cb22deec4c54ceb73cfba796b735f7a1d5",
+    "src/core/sequence/renderExtras.ts": "d5d5fe2c16afd48800c5228eeaa2bb55568c162a5d3d9bc1163904b1e7424488",
+    "src/core/sequence/rippleScope.fixture.ts": "ebc1352e66333793723eb6a42d4920577ee82514a1a443642993e4d5bdaf54e4",
+    "src/core/sequence/visualTransform.ts": "48f65673228352c6741709047f0653e673f765732bb721041a5e8a4122b8335b",
+    "src/core/sequence/visualPositionPolicy.ts": "a0ec962b4ea7dbdaa33033a955bec8eb245d8e777e2303b14234a678ce1e9731"
+  },
+  "generator": "import {readFile,writeFile} from 'node:fs/promises';\nimport {createHash} from 'node:crypto';\nimport {F0} from './src/core/sequence/rippleScope.fixture';\nimport {applySequenceCommand,type SequenceCommand} from './src/core/sequence/commands';\nimport {serializeSequence} from './src/core/sequence/validate';\nimport {parseSequence as frozenReader} from '../../src/core/sequence/__fixtures__/ownership-v1-reader/reader.mjs';\nlet document=F0();const audio2={...structuredClone(document.clips.find(c=>c.id==='a1')!),id:'audio2',trackId:'a2',name:'追加原音'};\nconst commands:SequenceCommand[]=[\n {type:'delete',clipIds:['t1']},\n {type:'add-track',track:{id:'a2',kind:'audio',enabled:true,name:'追加原音'}},\n {type:'insert',clips:[audio2]},\n {type:'register-native-speed',groupId:'g',mainClipIds:['v1'],mainAudioBindings:[{audioClipId:'a1',providerId:'v1'},{audioClipId:'audio2',providerId:'v1'}]},\n {type:'upgrade-native-speed'},{type:'upgrade-native-speed-operations'},\n {type:'ripple-delete',startFrame:90,endFrame:120,preserveTrackIds:['bgm']},\n];\nfor(const command of commands)document=applySequenceCommand(document,command);\nconst bytes=serializeSequence(document)+'\\n';frozenReader(bytes);\nconst directory='src/core/sequence/__fixtures__/ownership-o5-documents',hash=(s:string)=>createHash('sha256').update(s).digest('hex');\nawait writeFile(`${directory}/audio2-linked.json`,bytes);\nawait writeFile(`${directory}/audio2-linked-provenance.json`,JSON.stringify({...JSON.parse(await readFile(new URL('./dependencies.json',import.meta.url),'utf8')),generator:await readFile(new URL('./audio2.ts',import.meta.url),'utf8'),commands,input:'historical F0; new audio2 is a literal new insertion, never an ID rewrite of an existing entity',readerSha256:hash(await readFile('src/core/sequence/__fixtures__/ownership-v1-reader/reader.mjs','utf8')),output:'audio2-linked.json',sha256:hash(bytes),bytes:Buffer.byteLength(bytes),node:process.version,executable:process.execPath},null,2)+'\\n');\nconsole.log(JSON.stringify({sha256:hash(bytes),completion:document.rippleCompletion}));\n",
+  "commands": [
+    {
+      "type": "delete",
+      "clipIds": [
+        "t1"
+      ]
+    },
+    {
+      "type": "add-track",
+      "track": {
+        "id": "a2",
+        "kind": "audio",
+        "enabled": true,
+        "name": "追加原音"
+      }
+    },
+    {
+      "type": "insert",
+      "clips": [
+        {
+          "id": "audio2",
+          "trackId": "a2",
+          "name": "追加原音",
+          "startFrame": 0,
+          "durationFrames": 120,
+          "linkGroupId": "av",
+          "clock": {
+            "offset": {
+              "num": 0,
+              "den": 1
+            },
+            "rate": {
+              "num": 1,
+              "den": 1
+            },
+            "duration": {
+              "num": 120,
+              "den": 1
+            }
+          },
+          "content": {
+            "kind": "audio",
+            "assetId": "media",
+            "streamIndex": 1,
+            "sourceIn": {
+              "num": 0,
+              "den": 1
+            },
+            "rate": {
+              "num": 1,
+              "den": 1
+            },
+            "role": "speech",
+            "loop": false,
+            "settings": {
+              "gainDb": 0,
+              "muted": false,
+              "fadeInFrames": 0,
+              "fadeOutFrames": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "register-native-speed",
+      "groupId": "g",
+      "mainClipIds": [
+        "v1"
+      ],
+      "mainAudioBindings": [
+        {
+          "audioClipId": "a1",
+          "providerId": "v1"
+        },
+        {
+          "audioClipId": "audio2",
+          "providerId": "v1"
+        }
+      ]
+    },
+    {
+      "type": "upgrade-native-speed"
+    },
+    {
+      "type": "upgrade-native-speed-operations"
+    },
+    {
+      "type": "ripple-delete",
+      "startFrame": 90,
+      "endFrame": 120,
+      "preserveTrackIds": [
+        "bgm"
+      ]
+    }
+  ],
+  "input": "historical F0; new audio2 is a literal new insertion, never an ID rewrite of an existing entity",
+  "readerSha256": "d7bc572f61847f82eb6dca8276c5454b35af41520d52bb3d19846406f50a0365",
+  "output": "audio2-linked.json",
+  "sha256": "87141779ed93a9bb565ff9eb65adec30c3d648a8987fb708f94be8b7819f1c76",
+  "bytes": 8166,
+  "node": "v24.22.1",
+  "executable": "/opt/homebrew/Cellar/node@24/24.22.1/bin/node"
+}

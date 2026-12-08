@@ -12,7 +12,7 @@ export type HandoffErrorCode = 'INVALID_INPUT' | 'SESSION_CHANGED' | 'DOCUMENT_M
 /** 呼び出し側のエラー型を作る（スライドは SlidesAgentError）。 */
 export type HandoffFail = (code: HandoffErrorCode, message: string, recovery: string) => Error;
 
-/** 鍵の順に依らない JSON。reader は読み直しの道具の名前（例 slides_read）。 */
+/** 鍵の順に依らない JSON。reader は読み直しの命令（例 harness-editor slides read）。直し方の文に入る。 */
 export function stableJson(value: unknown, reader: string, fail: HandoffFail, depth = 0): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
   if (depth >= MAX_PAYLOAD_DEPTH) throw fail('INVALID_INPUT', `回答の入れ子が深すぎます（${MAX_PAYLOAD_DEPTH} 段まで）`, `${reader} の schemas の形に合わせた JSON で送り直してください`);

@@ -1,0 +1,42 @@
+/* Track 配置の左下パネル（ヒストリー・情報・マーカー）。配置・色の調子だけを寄せ、文言・絵は自前。 */
+.native-pp { display:flex; flex-direction:column; min-height:0; flex:1; overflow:auto; font-size:12px; color:var(--fg-1); }
+.native-pp-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
+.native-pp-row { display:flex; align-items:center; min-height:24px; border-bottom:1px solid var(--border); }
+.native-pp-row-button { flex:1; min-width:0; display:flex; align-items:center; gap:var(--sp-2,8px); padding:2px var(--sp-2,8px); min-height:24px; border:0; border-radius:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.native-pp-row-button:hover:not(:disabled) { background:var(--bg-2); }
+.native-pp-row-button:focus-visible { outline:2px solid var(--border-focus); outline-offset:-2px; }
+.native-pp-row-button:disabled { cursor:default; opacity:.6; }
+.native-history-label { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.native-history-row[data-state="current"] { background:var(--accent-soft); }
+.native-history-row[data-state="current"] .native-history-label { color:var(--fg-0); font-weight:600; }
+.native-history-row[data-state="future"] .native-history-label { color:var(--fg-3); }
+.native-pp-empty { margin:0; padding:var(--sp-2,8px) var(--sp-2,8px); color:var(--fg-3); border-bottom:1px solid var(--border); }
+.native-info-list { margin:0; padding:0; display:flex; flex-direction:column; }
+.native-info-list+.native-info-list { margin-top:8px; border-top:1px solid var(--border-strong); }
+.native-info-row { gap:var(--sp-2,8px); padding:2px var(--sp-2,8px); justify-content:space-between; }
+.native-info-row>dt { flex:0 0 auto; color:var(--fg-3); }
+.native-info-row>dd { margin:0; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:right; font-variant-numeric:tabular-nums; color:var(--fg-0); }
+.native-markers-add,.native-markers-filter { display:flex; gap:var(--sp-1,4px); align-items:center; padding:var(--sp-1,4px) var(--sp-2,8px); border-bottom:1px solid var(--border); }
+.native-markers-add>input,.native-markers-filter>input { flex:1; min-width:0; }
+.native-marker-row[data-current="true"] { background:var(--accent-soft); }
+.native-marker-time { flex:0 0 auto; font-variant-numeric:tabular-nums; color:var(--accent); }
+.native-marker-name { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.native-marker-action { flex:0 0 auto; min-height:22px; padding:0 var(--sp-1,4px); font-size:11px; }
+.native-marker-edit { display:flex; flex:1; gap:var(--sp-1,4px); align-items:center; padding:2px var(--sp-1,4px); min-width:0; }
+.native-marker-edit>input { flex:1; min-width:0; }
+/* エフェクト: 検索欄・分類の木・選んだ行の説明 */
+.native-effects-head { position:sticky; top:0; z-index:1; background:var(--bg-1, var(--bg-0)); }
+.native-effects-bar { display:flex; gap:var(--sp-1,4px); align-items:center; padding:var(--sp-1,4px) var(--sp-2,8px); border-bottom:1px solid var(--border); }
+.native-effects-bar>input { flex:1; min-width:0; }
+.native-effects-status { margin:0; padding:var(--sp-1,4px) var(--sp-2,8px); min-height:2.6em; color:var(--fg-2); border-bottom:1px solid var(--border); }
+.native-effects-status[data-blocked="true"] { color:var(--fg-3); }
+.native-effects-tree { display:flex; flex-direction:column; min-height:0; }
+.native-effects-category>summary { display:flex; align-items:center; gap:var(--sp-1,4px); padding:var(--sp-1,4px) var(--sp-2,8px); min-height:24px; cursor:pointer; font-weight:600; color:var(--fg-0); background:var(--bg-2); border-bottom:1px solid var(--border); }
+.native-effects-category>summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:-2px; }
+.native-effects-count { margin-left:auto; font-weight:400; font-variant-numeric:tabular-nums; color:var(--fg-3); }
+.native-effects-branch>h4 { margin:0; padding:2px var(--sp-2,8px) 2px var(--sp-4,16px); font-size:11px; font-weight:600; color:var(--fg-3); border-bottom:1px solid var(--border); }
+.native-effects-branch .native-pp-row-button { padding-left:26px; }
+.native-effect-label { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.native-effect-row[data-picked="true"] { background:var(--accent-soft); }
+.native-effect-row[data-picked="true"] .native-effect-label { color:var(--fg-0); font-weight:600; }
+.native-effect-row .native-pp-row-button[aria-disabled="true"] { cursor:default; opacity:.55; }

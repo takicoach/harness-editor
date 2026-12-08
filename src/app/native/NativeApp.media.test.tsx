@@ -36,9 +36,9 @@ async function toCreateStep() {
   navigate.mockImplementation(() => { saved = sessionStorage.getItem(NATIVE_TUTORIAL_RESUME_KEY); });
   render(<NativeHome navigate={navigate} />);
   await screen.findByText('まだプロジェクトがありません');
-  fireEvent.click(screen.getByRole('button', { name: '使い方（ヘルプ）' }));
+  fireEvent.click(screen.getByRole('button', { name: 'その他' })); fireEvent.click(screen.getByRole('menuitem', { name: '使い方（ヘルプ）' }));
   fireEvent.click(await screen.findByRole('button', { name: /もう一度最初から見る/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'はじめる' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^(はじめる|動画から始める)$/ }));
   fireEvent.click(await screen.findByRole('button', { name: '次へ' }));
   await waitFor(() => expect(stepId()).toBe('create'));
   return { navigate, saved: () => saved };

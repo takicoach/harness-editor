@@ -1,7 +1,7 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import type { ScenePlan } from '../../core/sequence/scenePlan';
-import { mixAudioBlock, pcmKey, pcmReadRanges, sequenceSampleCount, type WindowedPcm } from '../../preview/native/audioMixer';
+import { mixAudioBlock, pcmPreparationRate, pcmKey, pcmReadRanges, sequenceSampleCount, type WindowedPcm } from '../../preview/native/audioMixer';
 import { prepareSequenceAudio } from './media';
 import { verifiedSequenceAssetPath } from './assets';
 
@@ -15,12 +15,12 @@ export async function writeSequenceAudio(plan: ScenePlan, projectDirectory: stri
   try {
     for (const clip of plan.audibleClips) {
       signal.throwIfAborted(); const content = clip.content; if (content.kind !== 'audio') continue;
-      const key = pcmKey(content.assetId, content.streamIndex, content.rate); if (sources.has(key)) continue;
+      const rateForPcm=pcmPreparationRate(content),key=pcmKey(content.assetId,content.streamIndex,rateForPcm); if (sources.has(key)) continue;
       const asset = plan.document.assets.find(a => a.id === content.assetId)!;
       await verifiedSequenceAssetPath(projectDirectory, asset, signal);
-      const prepared = await prepareSequenceAudio(projectDirectory, asset, content.streamIndex, content.rate, signal);
+      const prepared = await prepareSequenceAudio(projectDirectory, asset, content.streamIndex, rateForPcm, signal);
       handles.set(key, await open(prepared.file, 'r'));
-      sources.set(key, { sampleRate: prepared.sampleRate, sampleCount: prepared.sampleCount, assetId: asset.id, streamIndex: content.streamIndex, rate: content.rate,
+      sources.set(key, { sampleRate: prepared.sampleRate, sampleCount: prepared.sampleCount, assetId: asset.id, streamIndex: content.streamIndex, rate: rateForPcm,
         sample(channel, index) {
           const window = windows.get(key)?.find(w => index >= w.start && index < w.start + w.data.length / 8);
           if (!window) throw new Error(`音声の読込範囲が不足しています: ${key} / ${index}`);

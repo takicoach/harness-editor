@@ -1,15 +1,18 @@
 import {nativeEditorEditSchema,type NativeEditorCommand} from '../../shared/nativeEditorCommands';
 import {applySequenceCommand,type SequenceCommand} from './commands';
+import {planCaptionRestyle,restyleHandAdjustedIds,RESTYLE_SKIP_LABEL} from './captionRestyle';
+import {MOTION_TRACK_NAME,normalizeTrackName,RESERVED_TRACK_NAME_REASON} from './commandTypes';
 import {archiveReservedIds} from './cutArchive';
 import {speedReservedIds} from './speedCaptionLedger';
 import {sceneFadeInsertionIndex} from './sceneFadeEdits';
-import {DEFAULT_TEXT_APPEARANCE,type SequenceDocument,type SequenceClip,type MediaStream} from './model';
+import {DEFAULT_TEXT_APPEARANCE,VISUAL_KEYFRAME_PROPERTIES,type SequenceDocument,type SequenceClip,type MediaStream} from './model';
 import {ceilTime,multiplyTime,divideTime,subtractTime,compareTime,rational} from './time';
 import {validateSequenceDocument} from './validate';
 import {SequenceError} from './errors';
 import {DEFAULT_MAIN_LAYOUT} from '../mainLayout';
 import {DEFAULT_MAIN_AUDIO} from '../mainAudio';
 import {DEFAULT_COLOR_GRADE} from '../colorGrade';
+import {setStillColorGrade,stillColorGrade} from './renderExtras';
 
 const fail=(message:string):never=>{throw new SequenceError('INVALID_RANGE',message);};
 function clip(doc:SequenceDocument,id:string):SequenceClip {
@@ -70,13 +73,27 @@ function insertMedia(doc:SequenceDocument,c:Extract<NativeEditorCommand,{type:'i
  return {type:'insert',clips};
 }
 
-function translate(doc:SequenceDocument,c:NativeEditorCommand,fresh:(prefix:string)=>string):SequenceCommand {
+/** harness-editor video apply の照合（validate と apply）で同じ値になるものだけを渡す。runId は適用の後にしか決まらないので使わない。 */
+export interface NativeAgentCommandOptions { operationId?: string }
+
+function translate(doc:SequenceDocument,c:NativeEditorCommand,fresh:(prefix:string)=>string,options:NativeAgentCommandOptions):SequenceCommand {
  switch(c.type){
   case 'insert-media':return insertMedia(doc,c,fresh);
   case 'insert-caption':{
    track(doc,c.trackId,'visual');return {type:'insert',clips:[{id:fresh('caption'),name:'テキスト',trackId:c.trackId,startFrame:c.startFrame,durationFrames:c.durationFrames,
     clock:{offset:rational(0),rate:rational(1),duration:rational(c.durationFrames)},anchor:{kind:'timeline'},
     content:{kind:'telop',data:{text:c.text,animation:'none',manual:true,position:{x:0,y:-.5}},textMode:'free',appearance:{...DEFAULT_TEXT_APPEARANCE,...c.appearance}}}]};
+  }
+  case 'restyle-captions':{
+   const trackId=c.trackId??(c.clipIds?clip(doc,c.clipIds[0]!).trackId:undefined);
+   // 既定は対象だけ。「手で直してある」字幕は clipIds に明示した時だけ足す（命令では includeHandAdjusted に分ける）。
+   const plan=planCaptionRestyle(doc,c.style,trackId),targets=new Set(plan.targets.map(t=>t.clipId)),hand=restyleHandAdjustedIds(plan);
+   const requested=c.clipIds??plan.targets.map(t=>t.clipId);
+   const skip=new Map(plan.skipped.map(s=>[s.clipId,RESTYLE_SKIP_LABEL[s.reason]])),blocked=requested.filter(id=>!targets.has(id)&&!hand.has(id));
+   if(blocked.length)return fail(`当てられない字幕があります: ${blocked.map(id=>`${id}（${skip.get(id)??'見つかりません'}）`).join('、')}`);
+   if(!requested.length)return fail('当てられる自由テロップがありません');
+   const clipIds=requested.filter(id=>targets.has(id)),includeHandAdjusted=requested.filter(id=>hand.has(id));
+   return {type:'restyle-captions',clipIds,...(includeHandAdjusted.length?{includeHandAdjusted}:{}),style:c.style};
   }
   case 'set-caption-text':{
    const target=clip(doc,c.clipId);if(target.content.kind!=='telop')return fail('字幕本文の対象ではありません');
@@ -88,17 +105,34 @@ function translate(doc:SequenceDocument,c:NativeEditorCommand,fresh:(prefix:stri
   }
   case 'update-clip-visual':{
    const target=clip(doc,c.clipId);if(target.content.kind==='audio'||target.content.kind==='scene-fade')return fail('配置・色調整の対象ではありません');
+   const clocked=VISUAL_KEYFRAME_PROPERTIES.filter(field=>target.visual?.propertyKeyframes?.[field]&&
+     (field==='opacity'?c.patch.opacity!==undefined:c.patch.layout?.[field]!==undefined));
+   if(clocked.length){
+    const names={position:'位置',scale:'スケール',rotation:'回転',opacity:'不透明度'};
+    return fail(`${clocked.map(field=>names[field]).join('・')}に時計印の点があります。調整欄で再生位置を選んで変更してください。`);
+   }
    const visual=structuredClone(target.visual??{layout:DEFAULT_MAIN_LAYOUT,opacity:1,keyframes:[]});
    if(c.patch.layout)visual.layout={...visual.layout,...c.patch.layout};
    if(c.patch.opacity!==undefined)visual.opacity=c.patch.opacity;
-   if(c.patch.colorGrade)visual.colorGrade={...DEFAULT_COLOR_GRADE,...visual.colorGrade,...c.patch.colorGrade};
+   if(c.patch.colorGrade){
+    const grade=c.patch.colorGrade,isStill=target.content.kind==='image';
+    const previous=isStill?stillColorGrade(visual):visual.colorGrade;
+    const next={...DEFAULT_COLOR_GRADE,...previous,...grade,
+      ...(grade.curves && Object.keys(grade.curves).length > 0 && {curves:{...previous?.curves,...grade.curves}})};
+    if(isStill)setStillColorGrade(visual,next);else visual.colorGrade=next;
+   }
    if(c.patch.lut===null)delete visual.lut;else if(c.patch.lut)visual.lut=structuredClone(c.patch.lut);
    return {type:'update-clip',clipId:c.clipId,patch:{visual}};
   }
-  case 'add-track':return {...c,index:c.index??(c.track.kind==='visual'?sceneFadeInsertionIndex(doc):doc.tracks.length)};
+  case 'add-track':
+   if(normalizeTrackName(c.track.name)===MOTION_TRACK_NAME)return fail(RESERVED_TRACK_NAME_REASON);
+   return {...c,index:c.index??(c.track.kind==='visual'?sceneFadeInsertionIndex(doc):doc.tracks.length)};
   case 'split':
    if(c.clipIds.some(id=>clip(doc,id).content.kind==='telop'))return fail('字幕は本文を指定するsplit-captionを使ってください');
    return c;
+  case 'set-edit-note-status':
+   return {type:'set-edit-note-status',noteId:c.noteId,status:c.status,requestId:c.requestId,version:c.version,summary:c.summary,
+    ...(options.operationId?{runId:options.operationId}:{})};
   default:return c;
  }
 }
@@ -106,14 +140,14 @@ function translate(doc:SequenceDocument,c:NativeEditorCommand,fresh:(prefix:stri
 /** Validate and compile deterministically against the current graph, never mutate it.
  * The returned batch is one existing native Undo operation. Unavailable timing/
  * speed/transition states fail through existing core guards; no ledger is dropped. */
-export function buildNativeAgentCommand(doc:SequenceDocument,input:unknown):SequenceCommand {
+export function buildNativeAgentCommand(doc:SequenceDocument,input:unknown,options:NativeAgentCommandOptions={}):Extract<SequenceCommand,{type:'batch'}> {
  const request=nativeEditorEditSchema.parse(input);validateSequenceDocument(doc);
  if(request.documentId!==doc.id)throw new SequenceError('REVISION_CONFLICT','対象の編集文書が異なります');
  // Preserve original IDs even after deletion; future explicit track IDs also own their namespace.
  const commands:SequenceCommand[]=[],claimed=new Set([...reservedIds(doc),...request.commands.flatMap(c=>c.type==='add-track'?[c.track.id]:[])]);let draft=doc;
- for(const c of request.commands){const command=translate(draft,c,allocator(draft,claimed));draft=applySequenceCommand(draft,command);commands.push(command);}
+ for(const c of request.commands){const command=translate(draft,c,allocator(draft,claimed),options);draft=applySequenceCommand(draft,command);commands.push(command);}
  return {type:'batch',commands};
 }
-export function applyNativeAgentEdit(doc:SequenceDocument,input:unknown):SequenceDocument {
- return applySequenceCommand(doc,buildNativeAgentCommand(doc,input));
+export function applyNativeAgentEdit(doc:SequenceDocument,input:unknown,options:NativeAgentCommandOptions={}):SequenceDocument {
+ return applySequenceCommand(doc,buildNativeAgentCommand(doc,input,options));
 }

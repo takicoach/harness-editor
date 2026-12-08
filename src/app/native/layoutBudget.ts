@@ -1,26 +1,44 @@
 /** F1 / F6: 縦の予算。タイムライン行を固定 280px ではなく窓の高さの比率で決め、舞台の最低の高さを守る。数値は 2026-09-21 の画面の検討で決めた値。 */
-export const NARROW_BELOW = 1200;   // 幅がこれ未満: 左カラムを自動でレールに畳み、右カラムを狭める
+/** 左欄・右欄の既定の幅（2026-11-30 の添削のつまみ: 左 264／右 320）。保存した幅を持つ利用者はその値のまま。 */
+export const DEFAULT_LEFT = 264, DEFAULT_RIGHT = 320;
+/** 幅がこれ未満: 左カラムを自動でレールに畳み、右カラムを狭める。切り替わりは 2 段だけ（2026-11-30 の添削 F12: 1280 で上の帯を詰める・1100 で左を畳む）。 */
+export const NARROW_BELOW = 1100;
+/** 追加の編集配置の右欄を広げ始める幅。左を畳む幅（NARROW_BELOW）とは別の値（F12 で 1100 へ下げた時に右欄の寸法を変えないため 1200 のまま）。 */
+const TRACK_RIGHT_GROW_FROM = 1200;
 export const RIGHT_NARROW = 272;
 export const BOTTOM_MIN = 180, BOTTOM_MAX = 320, BOTTOM_RATIO = 0.34;
+const TRACK_BOTTOM_MAX = 480, TRACK_BOTTOM_RATIO = 0.38;
+const TRACK_WIDE_COLUMN_EXTRA = 128;
 export const STAGE_MIN = 240;       // 舞台の最低の高さ。下回るならタイムラインを先に縮める
 export const LOW_STAGE_BELOW = 320; // 舞台の内容域がこれ未満: 縦工具列を横 1 列にして舞台の下段へ
-export const RAIL_ROW = 38;         // 横 1 列の工具列（30）＋上余白（8）
-/** ヘッダー 52 ＋ main の上下余白 16 ＋ 行間 10 ＋ 見出し 32 ＋ 箱の余白 16 ＋ トランスポート 44 ＋ シーク 20 */
-export const PREVIEW_CHROME = 52 + 16 + 10 + 32 + 16 + 44 + 20;
+export const RAIL_ROW = 32;         // 横 1 列の工具列（工具の高さ 24）＋上余白（8）
+/** ヘッダー 44 ＋ main の上下余白 12 ＋ 行間 6 ＋ 見出し 32 ＋ 箱の余白 16 ＋ トランスポート 44 ＋ シーク 20（2026-11-30 の添削: 上の帯 44・パネルの間 6） */
+export const PREVIEW_CHROME = 44 + 12 + 6 + 32 + 16 + 44 + 20;
 
-export interface BudgetInput { windowHeight: number; /** ドラッグで決めた高さ。null なら自動 */ bottom: number | null }
+export interface BudgetInput { windowHeight: number; /** ドラッグで決めた高さ。null なら自動 */ bottom: number | null; trackLayout?: boolean }
 
-export function timelineBottom({ windowHeight, bottom }: BudgetInput): number {
+export function timelineBottom({ windowHeight, bottom, trackLayout = false }: BudgetInput): number {
   // 手動の値も、舞台の最低高が取れる範囲に収める（窓を縮めたとき舞台が消えないため）。取れない窓では 180 で止める。
   if (bottom !== null) return Math.max(BOTTOM_MIN, Math.min(bottom, windowHeight - PREVIEW_CHROME - STAGE_MIN));
-  let value = Math.min(BOTTOM_MAX, Math.max(BOTTOM_MIN, Math.round(windowHeight * BOTTOM_RATIO)));
+  const max = trackLayout ? TRACK_BOTTOM_MAX : BOTTOM_MAX;
+  const ratio = trackLayout ? TRACK_BOTTOM_RATIO : BOTTOM_RATIO;
+  let value = Math.min(max, Math.max(BOTTOM_MIN, Math.round(windowHeight * ratio)));
   let stage = windowHeight - PREVIEW_CHROME - value;
   if (stage < LOW_STAGE_BELOW) stage -= RAIL_ROW;
   if (stage < STAGE_MIN) value = Math.max(BOTTOM_MIN, value - (STAGE_MIN - stage));
   return value;
 }
 export function isNarrow(width: number): boolean { return width > 0 && width < NARROW_BELOW; }
-export function rightColumnWidth(width: number, right: number): number { return isNarrow(width) ? Math.min(right, RIGHT_NARROW) : right; }
+export function trackLibraryWidth(width: number, left: number): number {
+  if (width <= 0) return left;
+  const preferred = Math.round((width - 16) * 0.27) + (left - DEFAULT_LEFT);
+  return Math.max(190, Math.min(Math.floor(width * 0.38), preferred));
+}
+export function rightColumnWidth(width: number, right: number, trackLayout = false): number {
+  if (!trackLayout || width <= 0) return isNarrow(width) ? Math.min(right, RIGHT_NARROW) : right;
+  const extra = Math.min(TRACK_WIDE_COLUMN_EXTRA, Math.round((width - TRACK_RIGHT_GROW_FROM) * 0.2));
+  return Math.max(200, Math.min(Math.floor(width * 0.42), right + extra));
+}
 export function lowStage(contentHeight: number): boolean { return contentHeight > 0 && contentHeight < LOW_STAGE_BELOW; }
 
 /**
@@ -57,7 +75,7 @@ export const PANEL_LEFT_MAX = 420, PANEL_RIGHT_MAX = 460;
 export interface FitPanelInput {
   /** 舞台の左右に余っている幅（レターボックス分）。 */
   space: number;
-  /** 幅が 1200px 未満か（`isNarrow`）。 */
+  /** 幅が 1100px 未満か（`isNarrow`）。 */
   narrow: boolean;
   leftCollapsed: boolean; rightHidden: boolean; leftSize: number; rightSize: number;
 }
@@ -66,7 +84,7 @@ export interface FitPanelInput {
  * 高さを超えて拡大したりはしない。
  *
  * T7: 狭幅では右の取り分を 0 にする。狭幅の右カラムは `rightColumnWidth` が 272px へ丸めるので、
- * ここで太らせても見た目は 1px も変わらないのに保存値だけ 460 近くまで育つ。その状態で窓を 1200px 以上へ
+ * ここで太らせても見た目は 1px も変わらないのに保存値だけ 460 近くまで育つ。その状態で窓を 1100px 以上へ
  * 広げると、丸めが外れた瞬間に右カラムが跳ねる（押した覚えのない幅になる）。狭幅では諦めて、
  * 余りは左カラム（開いているとき）へ回す。
  */

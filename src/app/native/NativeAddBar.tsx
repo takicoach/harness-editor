@@ -1,31 +1,73 @@
 import {Icon} from '../Icon';
-import {useEffect,useId,useRef,useState,type KeyboardEvent} from 'react';
+import {useCallback,useEffect,useId,useImperativeHandle,useRef,useState,type KeyboardEvent,type RefObject} from 'react';
 import {SHAPE_TOOLS} from './NativeShapeToolbar';
 import type {ShapeKind} from '../../core/types';
 import type {MaterialListTab} from './materialTab';
 import {isEscape} from './keyboard';
+import {NativeContextMenu, type MenuPoint} from './NativeContextMenu';
+import {isTimelineToolZoomScroll} from './useNativeTimelineViewport';
 
 export interface NativeAddBarProps {
   disabled: boolean;
   vertical?: boolean;
+  inTimeline?: boolean;
+  timelineMenu?: RefObject<TimelineAddMenuHandle | null>;
+  ariaShortcut?: string;
   onAddText(): void;
   onAddTitle(): void;
   onPickShape(kind: ShapeKind): void;
   onGoMaterials(tab: Exclude<MaterialListTab, 'video'>): void;
 }
+export interface TimelineAddMenuHandle { open(): boolean }
 
 const MATERIAL_BUTTONS = [['image', '＋ 画像'], ['bgm', '＋ BGM'], ['se', '＋ 効果音']] as const;
 
 /**
- * シーケンス道具バーの上に置く「内容の追加」の段（#4 = A 案）。
- *
- * 下段（`native-timeline-options`）は「トラックの追加」に役割を揃えるので、ここには入れない。
- * 素材 3 ボタンは**文書を変えない** — 該当タブへ切り替えて、既存の「再生位置に置く」を強調するだけ。
- *
- * `aria-label` は素材パネルの「作る」列から**そのまま移した**名前（T テキスト／タイトル／図形）。
- * 表示文字と食い違うが、既存監査のロケータを壊さないための意図的な選択（設計 C）。
+ * 内容を足す操作をまとめる。トラック配置はタイムライン見出しのメニューを使う。
+ * 素材の項目は該当タブを開き、「再生位置に置く」を強調する。
  */
-export function NativeAddBar({vertical=false,disabled, onAddText, onAddTitle, onPickShape, onGoMaterials}: NativeAddBarProps) {
+export function NativeAddBar(props: NativeAddBarProps) {
+  return props.inTimeline ? <TimelineAdd {...props}/> : <LegacyAddBar {...props}/>;
+}
+
+function TimelineAdd({disabled, timelineMenu, ariaShortcut, onAddText, onAddTitle, onPickShape, onGoMaterials}: NativeAddBarProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{point:MenuPoint; shapes:boolean}>();
+  const id = useId();
+  const ignoreScroll = useCallback((event:Event) => isTimelineToolZoomScroll(event) &&
+    !!trigger.current?.closest('.native-timeline-panel')?.contains(event.target as Node), []);
+  useEffect(() => { if (disabled) setMenu(undefined); }, [disabled]);
+  const open = (shapes = false) => {
+    const rect = trigger.current!.getBoundingClientRect();
+    setMenu({point:{x:rect.left,y:rect.bottom+4},shapes});
+  };
+  useImperativeHandle(timelineMenu, () => ({
+    open() {
+      if (disabled || !trigger.current) return false;
+      if (!menu) open();
+      return true;
+    },
+  }));
+  return <div className="native-add-bar" role="toolbar" aria-label="追加">
+    <button ref={trigger} type="button" className="btn-tonal" data-native-script-flush data-tutorial="add-telop"
+      aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menu ? id : undefined} aria-keyshortcuts={ariaShortcut}
+      disabled={disabled} onClick={() => menu ? setMenu(undefined) : open()}>
+      <Icon name="plus"/>追加
+    </button>
+    {menu && <NativeContextMenu id={id} label={menu.shapes ? '図形の種類' : '追加'} trigger={trigger.current}
+      point={menu.point} ignoreScroll={ignoreScroll} compact flat onDismiss={restore => {
+        setMenu(undefined);
+        if (restore) trigger.current?.focus({preventScroll:true});
+      }} items={menu.shapes ? SHAPE_TOOLS.map(shape => ({label:shape.label,run:()=>onPickShape(shape.kind)})) : [
+        {label:'テロップ',run:onAddText},
+        {label:'タイトル',run:onAddTitle},
+        {label:'図形',run:()=>open(true)},
+        ...MATERIAL_BUTTONS.map(([tab,label]) => ({label:label.replace(/^＋ /, ''),run:()=>onGoMaterials(tab)})),
+      ]}/>}
+  </div>;
+}
+
+function LegacyAddBar({vertical=false,disabled, onAddText, onAddTitle, onPickShape, onGoMaterials}: NativeAddBarProps) {
   const [open, setOpen] = useState(false);
   const menuId = useId(), host = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);

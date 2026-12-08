@@ -23,9 +23,12 @@ export function audioPlaybackPlan(plan: ScenePlan, rate: number): AudioMixPlan {
     document: { fps: multiplyTime(plan.document.fps, magnitude), sequenceEndFrame: plan.document.sequenceEndFrame },
     audibleClips: rate < 1 ? [] : plan.audibleClips.map(clip => ({
       ...clip,
-      content: clip.content.kind === 'audio' ? { ...clip.content, rate: multiplyTime(clip.content.rate, magnitude) } : clip.content,
+      content: clip.content.kind === 'audio' ? { ...clip.content, rate: multiplyTime(clip.content.rate, magnitude), ...(clip.content.rateRamp?{rateRamp:{
+        ...clip.content.rateRamp,start:multiplyTime(clip.content.rateRamp.start,magnitude),end:multiplyTime(clip.content.rateRamp.end,magnitude),
+      }}:{}) } : clip.content,
       ...(clip.insertOwnSpeed ? { insertOwnSpeed: { ...clip.insertOwnSpeed, rate: multiplyTime(clip.insertOwnSpeed.rate, magnitude) } } : {}),
     })),
+    audioPan:clip=>plan.audioPan(clip),
     audioGain: (clip, frame) => {
       const original = originals.get(clip.id);
       if (!original) throw new Error('再生確認の音声クリップが一致しません');

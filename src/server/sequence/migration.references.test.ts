@@ -143,6 +143,18 @@ it('preserves the pre-reference editing fingerprint used by already migrated pro
 });
 
 
+// 実案件（2026-10-13）: 手で動かした字幕が 1 つでもあると「保存データには通常のJSONオブジェクトが必要です」で変換が止まり、案件を開けなかった。
+// 旧データは vm で評価するので、position の {x, y} が別レルムのオブジェクトのまま新形式の検査に渡っていた。
+it('migrates a hand-placed caption whose position comes from the old data file', async () => {
+  const position = {x: -0.7631575388066909, y: -1};
+  await writeFile(join(project, 'src/テロップテンプレート/telopData.ts'), serializeTelopData('export const telopData=[];',
+    [{id: 91, startFrame: 0, endFrame: 30, text: '挫折した人向け?', template: 2, position, scale: 0.3088235294117647, manual: true}]));
+  const result = await migrateSequenceProject(project, 'hand-placed-caption');
+  const caption = result.document.clips.find(c => c.content.kind === 'telop');
+  expect(caption?.content).toMatchObject({kind: 'telop', data: {text: '挫折した人向け?', position, scale: 0.3088235294117647, manual: true}});
+  expect(new SequenceStore(project).load()!.document.clips.find(c => c.content.kind === 'telop')?.content).toMatchObject({data: {position}});
+});
+
 it('retains a caption wholly inside an old cut through actual catalog preparation, first migration and restore',async()=>{
   await writeFile(join(project,'cutData.ts'),'export const cutData = [{id:1,originalStart:0,originalEnd:15,playbackStart:0,playbackEnd:15},{id:2,originalStart:30,originalEnd:60,playbackStart:15,playbackEnd:45}];');
   const captionSource=serializeTelopData('export const telopData=[];',[{id:71,startFrame:14,endFrame:14,originalStart:18,originalEnd:27,text:'切れた帯だけの字幕',template:2,animation:'none'}]);

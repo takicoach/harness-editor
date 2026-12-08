@@ -1,5 +1,5 @@
 import {SequenceError} from './errors';
-import {buildSpeedTimeMap, roundSpeedTime, type SpeedMapEntry, type SpeedMapPart, type SpeedTimeMap} from './speedTimeMap';
+import {buildSpeedTimeMap, roundSpeedTime, type SpeedGeometryOptions, type SpeedMapEntry, type SpeedMapPart, type SpeedTimeMap} from './speedTimeMap';
 import {compareTime, isRational, multiplyTime, rational, type Rational} from './time';
 
 /** Clip-owned native basis. Order is the supplied editing order, not an ID sort. */
@@ -46,8 +46,13 @@ function sumFrames(a:number,b:number):number {
   return result;
 }
 
+/** Historical geometry preserves the signed tail basis independently of document E. */
+export function projectionSequenceEnd(main:number,offset:number,options:SpeedGeometryOptions={}):number {
+  return frames(sumFrames(main,offset),'完成尺',options.historicalPoints);
+}
+
 /** Native family only. Legacy binary64/collapse evaluation has a different contract. */
-export function buildNativeSpeedProjection(basis:NativeSpeedBasis):NativeSpeedProjection {
+export function buildNativeSpeedProjection(basis:NativeSpeedBasis,options:SpeedGeometryOptions={}):NativeSpeedProjection {
   if(!basis||basis.family!=='native-exact-v1')invalid('この速度計算にはnativeの編集基準が必要です');
   const global=rate(basis.globalRate),origin=frames(basis.originFrame===undefined?0:basis.originFrame,'開始時刻'),tail=frames(basis.tailOffsetFrames,'主映像末尾からの差',true);
   if(!Array.isArray(basis.clips)||!basis.clips.length)invalid('速度を変更する主映像がありません');
@@ -74,11 +79,11 @@ export function buildNativeSpeedProjection(basis:NativeSpeedBasis):NativeSpeedPr
       gapBefore:index===0?(head?.gapFrames??0):0,
       ...(index===0&&mode==='absolute'&&head?{runBasisOffset:head.phase}:{}),
       ...(clip.overlapBefore===undefined?{}:{overlapBefore:clip.overlapBefore}),
-    })),{originFrame:cursor});
+    })),{...options,originFrame:cursor});
     for(const entry of map.entries){entries.push(entry);maps.set(entry.ownerId,map);}
     cursor=map.endFrame;first=end;
   }
-  const mainEnd=cursor,sequenceEnd=frames(sumFrames(mainEnd,tail),'完成尺'),lastId=entries.at(-1)!.ownerId;
+  const mainEnd=cursor,sequenceEnd=projectionSequenceEnd(mainEnd,tail,options),lastId=entries.at(-1)!.ownerId;
   const mapFor=(id:string):SpeedTimeMap=>{
     const map=maps.get(id);
     if(!map)throw new SequenceError('MISSING_TARGET','速度区間の所有IDが見つかりません',[id]);

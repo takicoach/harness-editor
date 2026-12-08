@@ -19,6 +19,8 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 function advance(count=1){for(let i=0;i<count;i++)act(()=>{const queued=[...frames.values()];frames.clear();queued.forEach(fn=>fn((serial+1)*16.667));});}
+/** クリップ 0 個の記録は「詰めた空きの跡」で帯にならない（設計 §4.3）。保存帯として描かせるため記録に字幕を 1 本入れる。 */
+const savedCaption={id:'saved',trackId:'v',name:'字幕',startFrame:0,durationFrames:200,clock:{offset:r(0),rate:r(1),duration:r(200)},content:{kind:'telop' as const,data:{text:'S'}}};
 function fixture(endFrame=3000):SequenceDocument{return {schemaVersion:2,id:'doc',name:'scrub',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:endFrame,
   background:'#000',assets:[],transcripts:[],transitions:[],ducking:{enabled:false,strength:'mid'},tracks:[{id:'v',kind:'visual',name:'字幕',enabled:true}],clips:[]};}
 type Props=ComponentProps<typeof NativeTimeline>;
@@ -83,7 +85,7 @@ it('スクラブ中の Esc では再生位置を戻さない',()=>{
 });
 
 it('カット込み確認では保存帯の途中をクリック・ドラッグでき、編集は送らない',()=>{
-  const document=fixture(300);document.cutArchive={version:1,entries:[{id:'cut',durationFrames:200,completionFloorFrames:200,origin:{cutId:'cut',startFrame:100,endFrame:300},boundary:{hintFrame:100,ambiguous:false,references:[]},clips:[],tracks:[]}]};
+  const document=fixture(300);document.cutArchive={version:1,entries:[{id:'cut',durationFrames:200,completionFloorFrames:200,origin:{cutId:'cut',startFrame:100,endFrame:300},boundary:{hintFrame:100,ambiguous:false,references:[]},clips:[savedCaption],tracks:[]}]};
   const onDisplaySeek=vi.fn(),t=setup({document,mode:'finish',tool:'range',onDisplaySeek});
   down(t.ruler(),282);expect(onDisplaySeek).toHaveBeenLastCalledWith(150);
   move(532);expect(onDisplaySeek).toHaveBeenLastCalledWith(400);up(532);
@@ -95,7 +97,7 @@ it('カット込み確認でも実処理中のbusyではシークしない',()=>
 });
 
 it('カット込み確認のカット帯ではなぞった部分だけを復元し、シークしない',async()=>{
-  const document=fixture(300);document.cutArchive={version:1,entries:[{id:'cut',durationFrames:200,completionFloorFrames:200,origin:{cutId:'cut',startFrame:100,endFrame:300},boundary:{hintFrame:100,ambiguous:false,references:[]},clips:[],tracks:[]}]};
+  const document=fixture(300);document.cutArchive={version:1,entries:[{id:'cut',durationFrames:200,completionFloorFrames:200,origin:{cutId:'cut',startFrame:100,endFrame:300},boundary:{hintFrame:100,ambiguous:false,references:[]},clips:[savedCaption],tracks:[]}]};
   const ref=createRef<NativeTimelineHandle>(),onDisplaySeek=vi.fn(),onCutCommand=vi.fn(async()=>true);
   const t=setup({ref,document,mode:'finish',onDisplaySeek,onCutCommand,activeCutId:'cut',onSelectCut:vi.fn()});
   const band=t.ui.container.querySelector('.tl-cut')!;down(band,282);move(302);up(302);

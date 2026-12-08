@@ -13,7 +13,7 @@ test('ホーム: 動画以外の拡張子は通知だけ出してモーダルを
   await expect(page.locator('.home-create-dialog')).toHaveCount(0);
 });
 
-// ショートを何本も作ると画面の大半がカードになるので、カードの上も新しいプロジェクトを作る場所にする（以前は受け付けず、案内も出なかった）。
+// ショートを何本も作ると画面の大半がカードになるので、カードの上も新しいプロジェクトを作る場所にする（2026-11-04。以前は受け付けず、案内も出なかった）。
 test('ホーム: カードの上に落としても、新しいプロジェクトの作成画面が開く', async ({ page }) => {
   await page.goto('/');
   const card = page.locator('.home-card', { hasText: 'sample-project' });

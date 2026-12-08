@@ -14,3 +14,4 @@
 }
 .paid-offer-band a { color: var(--fg-1); text-decoration: underline; }
 .paid-offer-band button { flex: none; }
+.paid-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

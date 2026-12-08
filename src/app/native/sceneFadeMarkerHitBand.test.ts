@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {expect, it} from 'vitest';
 
@@ -21,8 +21,15 @@ import {expect, it} from 'vitest';
  */
 const nativeDirectory = __dirname;
 const workspace = readFileSync(resolve(nativeDirectory, 'NativeWorkspace.tsx'), 'utf8');
-/** カスケード順＝この画面が CSS を読み込む順。NativeWorkspace.tsx の `import './x.css'` の並びが正本。 */
-const cssFiles = [...workspace.matchAll(/^import '\.\/([\w-]+\.css)';$/gm)].map(match => match[1]!);
+/** NativeWorkspace.tsx の副作用 import を順に読み、任意の CSS は同梱時だけ同じ位置に入れる。 */
+const stylesPart = 'availableTrackTimelineStyles';
+const styleLoader = readFileSync(resolve(nativeDirectory, `${stylesPart}.ts`), 'utf8');
+// トラック配置の CSS は本体に同梱（2026-11-29 段 2）。読み込み口は CSS を 1 つ静的に読む。
+const trackStyle = /^import '\.\/([\w.-]+\.css)';/m.exec(styleLoader)?.[1];
+if (!trackStyle) throw new Error('タイムライン CSS の読み込みを見つけられません');
+const trackStyleInstalled = existsSync(resolve(nativeDirectory, trackStyle));
+const cssFiles = [...workspace.matchAll(/^import '\.\/([\w-]+(?:\.css)?)';$/gm)].flatMap(([, file]) =>
+  file === stylesPart ? trackStyle && trackStyleInstalled ? [trackStyle] : [] : file?.endsWith('.css') ? [file] : []);
 if (!cssFiles.includes('native.css')) throw new Error('NativeWorkspace.tsx から CSS の読み込み順が読めません');
 
 interface Rule {order: number; file: string; selector: string; spec: readonly [number, number, number]; body: string; conditional: boolean}
@@ -53,13 +60,19 @@ function readRules(file: string, base: number): Rule[] {
 const rules: Rule[] = cssFiles.flatMap((file, index) => readRules(file, index * 100_000));
 if (!rules.length) throw new Error('CSS の規則が 1 件も読めません');
 
-interface Context {self: string[]; ancestors: string[]}
+/** `attrs` は祖先または自分に付く属性（`[data-panel-layout=track]` の形で書く）。配置ごとの文脈を作るのに使う。 */
+interface Context {self: string[]; ancestors: string[]; attrs?: string[]}
+/** 配置の切替に使う属性。この照合が「付いている／いない」を文脈で決められるのはこの 2 つだけ。 */
+const KNOWN_ATTRIBUTES = ['[data-panel-layout=track]', '[data-timeline-chrome]'];
+const attributesOf = (compound: string) => compound.replace(/:not\([^)]*\)/g, '').match(/\[[^\]]+\]/g) ?? [];
 const classesOf = (compound: string) => (compound.replace(/:not\([^)]*\)/g, '').match(/\.[\w-]+/g) ?? []).map(name => name.slice(1));
 const excludedOf = (compound: string) => [...compound.matchAll(/:not\(\.([\w-]+)\)/g)].map(match => match[1]!);
-const covers = (pool: string[], compound: string) =>
-  classesOf(compound).every(name => pool.includes(name)) && excludedOf(compound).every(name => !pool.includes(name));
-/** この照合が扱えるのはクラスと `:not(.クラス)` だけ。要素名・属性・擬似要素を含む複合は扱わない。 */
-const modeled = (compound: string) => compound.replace(/:not\(\.[\w-]+\)/g, '').replace(/\.[\w-]+/g, '').trim() === '';
+const covers = (pool: string[], compound: string, attrs: readonly string[] = []) =>
+  classesOf(compound).every(name => pool.includes(name)) && excludedOf(compound).every(name => !pool.includes(name))
+  && attributesOf(compound).every(attribute => attrs.includes(attribute));
+/** この照合が扱えるのはクラス・`:not(.クラス)`・KNOWN_ATTRIBUTES の属性だけ。要素名・その他の属性・擬似要素を含む複合は扱わない。 */
+const modeled = (compound: string) => attributesOf(compound).every(attribute => KNOWN_ATTRIBUTES.includes(attribute))
+  && compound.replace(/:not\(\.[\w-]+\)/g, '').replace(/\[[^\]]+\]/g, '').replace(/\.[\w-]+/g, '').trim() === '';
 const compoundsOf = (selector: string) => selector.split(/\s*[>\s+~]\s*/).filter(Boolean);
 /**
  * 末尾の複合セレクタを自分に、それより前を祖先に当てる簡易照合。`>` と子孫結合子は区別しない
@@ -68,7 +81,8 @@ const compoundsOf = (selector: string) => selector.split(/\s*[>\s+~]\s*/).filter
 const matches = (selector: string, context: Context): boolean => {
   const compounds = compoundsOf(selector);
   if (!compounds.every(modeled)) return false;
-  return covers(context.self, compounds.at(-1)!) && compounds.slice(0, -1).every(compound => covers(context.ancestors, compound));
+  const attrs = context.attrs ?? [];
+  return covers(context.self, compounds.at(-1)!, attrs) && compounds.slice(0, -1).every(compound => covers(context.ancestors, compound, attrs));
 };
 /**
  * px の四則だけを解く。解けない書き方（`%`・未定義の変数・関数）は明示的に落とす。
@@ -127,34 +141,57 @@ const num = (source: string, property: string): number => {
   expect(found, `${property} が見つかりません`).not.toBeNull();
   return Number(found![1]);
 };
-/** フェードの印が並ぶトラック行。どれでも成り立つ必要があるので、いちばん低い縦中央を床にする。 */
-const TRACK_CONTEXTS: ReadonlyArray<readonly [string, Context]> = [
-  ['映像トラック', {self: ['native-clip'], ancestors: ['native-track']}],
-  ['カットのあるトラック', {self: ['native-clip'], ancestors: ['native-track', 'native-track-with-cuts']}],
-  ['音声トラック', {self: ['native-clip'], ancestors: ['native-track', 'native-track-audio']}],
-];
+/**
+ * フェードの印が並ぶトラック行。どれでも成り立つ必要があるので、いちばん低い縦中央を床にする。
+ * 配置は 2 つ: Harness（属性なし）と追加の編集配置系（`<main data-panel-layout=track>` の下の
+ * `.native-timeline[data-timeline-chrome]`。native-track-timeline.css が段・クリップの寸法を替える）。
+ */
+const trackContexts = (track: boolean): ReadonlyArray<readonly [string, Context]> => {
+  const attrs = track ? KNOWN_ATTRIBUTES : [];
+  const base = ['native-timeline', 'native-track'];
+  return [
+    ['映像トラック', {self: ['native-clip'], ancestors: base, attrs}],
+    ['カットのあるトラック', {self: ['native-clip'], ancestors: [...base, 'native-track-with-cuts'], attrs}],
+    ['音声トラック', {self: ['native-clip'], ancestors: [...base, 'native-track-audio'], attrs}],
+  ];
+};
 
 /**
  * I-1: 印の高さも `.native-clip` の高さも `--native-visual-track-height` から導かれるので、
  * 不変条件はトラックの高さごとに解き直す必要がある。最小（28px。MIN_TRACK_HEIGHT）と
  * 既定（46px。DEFAULT_TRACK_HEIGHT）の両方で成り立つことを assert する。
  */
-for (const trackHeight of [28, 46] as const) {
-  it(`フェードの印の当たり判定はトリムハンドルの縦中央より上で終わる（行の高さ ${trackHeight}px）`, () => {
+/**
+ * 追加の編集配置系の段の高さ（基準 40・最大 64・最小 28。trackHeight.ts の TRACK_TRACK_HEIGHT 系）では
+ * 見た目の段の高さ＝`--native-visual-track-height`、クリップは上下 1px 空けて `H-2`（縦中央 H/2）。
+ */
+const CASES = [
+  ...[28, 46].map(height => ({layout: 'Harness', track: false, height})),
+  ...[28, 40, 64].map(height => ({layout: 'Track 系', track: true, height})),
+];
+for (const {layout, track, height: trackHeight} of CASES) {
+  it.skipIf(track && !trackStyleInstalled)(`フェードの印の当たり判定はトリムハンドルの縦中央より上で終わる（${layout}・行の高さ ${trackHeight}px）`, () => {
     const overrides = {'--native-visual-track-height': trackHeight};
     const marker = block('.native-scene-fade-edge,.native-scene-fade-join');
     const markerHeight = px(declaration(marker, 'height')!, 'フェードの印の height', overrides);
     // min-height を 0 にしておかないと --btn-h（30px）が height を押し戻す。
     expect(marker).toMatch(/min-height\s*:\s*0/);
-    const middles = TRACK_CONTEXTS.map(([name, context]) => ({name, middle: cascade('top', context, name, overrides) + cascade('height', context, name, overrides) / 2}));
+    const middles = trackContexts(track).map(([name, context]) => ({name, middle: cascade('top', context, name, overrides) + cascade('height', context, name, overrides) / 2}));
     const floor = middles.reduce((low, entry) => entry.middle < low.middle ? entry : low);
     expect(floor.middle, 'ハンドルの縦中央が読めていません（存在検査）').toBeGreaterThan(0);
     for (const [name, selector] of [['join', '.native-scene-fade-join'], ['edge', '.native-scene-fade-edge']] as const) {
       const markerTop = px(declaration(block(selector), 'top')!, `${name} の top`, overrides);
-      expect(markerTop + markerHeight, `${name} のフェードの印が ${floor.name} でハンドルの中央を覆っています（行の高さ ${trackHeight}px）`).toBeLessThan(floor.middle);
+      expect(markerTop + markerHeight, `${name} のフェードの印が ${floor.name} でハンドルの中央を覆っています（${layout}・行の高さ ${trackHeight}px）`).toBeLessThan(floor.middle);
     }
   });
 }
+
+it.skipIf(!trackStyleInstalled)('Track 系の文脈では native-track-timeline.css の規則が実際に効いている（切替が効いた証拠）', () => {
+  const [, context] = trackContexts(true)[0]!;
+  const [, harness] = trackContexts(false)[0]!;
+  const overrides = {'--native-visual-track-height': 40};
+  expect(cascade('height', context, 'track', overrides)).not.toBe(cascade('height', harness, 'harness', overrides));
+});
 
 it('トリムハンドルはクリップ全体を覆い、フェードの印より背面にいる（フェードの印自身の帯ではフェードの印が勝つ）', () => {
   const trim = block('.native-trim'), marker = block('.native-scene-fade-edge,.native-scene-fade-join');

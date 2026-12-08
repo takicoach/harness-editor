@@ -33,8 +33,11 @@ export const SEQUENCE_COMMAND_TYPES = [
   'set-ducking',
   'set-transcript',
   'ripple-delete',
+  'trim-visible-tail-gap',
   'reorder-ranges',
   'split',
+  'create-camera-group',
+  'switch-camera-angle',
   'delete',
   'move',
   'trim',
@@ -45,17 +48,29 @@ export const SEQUENCE_COMMAND_TYPES = [
   'set-sequence-format',
   'insert',
   'register-assets',
+  'set-material-folder',
+  'move-material-to-folder',
   'set-track-enabled',
+  'rename-track',
+  'set-track-mix',
+  'set-media-direction',
+  'set-media-ramp',
   'move-track',
   'update-clip',
+  'update-clip-attributes',
   'update-archived-clip',
   'swap-usage-content',
   'replace-audio-source',
   'replace-text-style-asset',
   'remove-asset',
   'set-transition',
+  'restyle-captions',
   'apply-text-style-all',
   'set-text-style-hidden',
+  'add-edit-note',
+  'update-edit-note',
+  'remove-edit-note',
+  'set-edit-note-status',
 ] as const;
 
 export type SequenceCommandType = (typeof SEQUENCE_COMMAND_TYPES)[number];
@@ -88,6 +103,7 @@ export const MAX_SEQUENCE_COMMAND_LEAVES = 50;
  * 試し差し替えは、これを超える使用箇所を試しの前に断る（trialSwap.ts）。
  */
 export const MAX_USAGE_SWAP_TARGETS = 5000;
+export const MAX_CLIP_ATTRIBUTE_TARGETS = 500;
 
 /** 履歴操作は SequenceCommand ではないが EditRequest の一部として /command が受ける。 */
 export const SEQUENCE_HISTORY_COMMAND_TYPES = ['undo', 'redo'] as const;
@@ -97,3 +113,15 @@ type AssertNever<T extends never> = T;
 export type NoExtraSequenceCommandType = AssertNever<Exclude<SequenceCommandType, SequenceCommand['type']>>;
 /** union へメンバーを足して定数へ足し忘れたら tsc が落ちる。 */
 export type NoMissingSequenceCommandType = AssertNever<Exclude<SequenceCommand['type'], SequenceCommandType>>;
+
+
+// Existing documents identify this library lane by name.
+export const MOTION_TRACK_NAME = '素材置場（モーション）';
+export const MOTION_TRACK_RENAME_REASON = '素材置場のモーションを自動配置するトラックなので、名前は変えられません。';
+export const RESERVED_TRACK_NAME_REASON = 'この名前は素材置場のモーションを自動配置するトラック用に予約されています。';
+export const MAX_TRACK_NAME_LENGTH = 256;
+export function normalizeTrackName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name=value.trim().normalize('NFC');
+  return name && name.length<=MAX_TRACK_NAME_LENGTH && !/[\x00-\x1f\x7f]/.test(name) ? name : null;
+}

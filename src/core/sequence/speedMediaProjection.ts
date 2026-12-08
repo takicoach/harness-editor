@@ -3,6 +3,7 @@ import {clipEnd,type EffectClock,type SequenceClip,type SequenceDocument,type Sp
 import { speedProjectionForDocument, type DocumentSpeedProjection } from './speedCaptionLedger';
 import { addTime, compareTime, divideTime, isRational, multiplyTime, rational, type Rational } from './time';
 import { validateSequenceDocument } from './validate';
+import { updateRippleCompletion } from './rippleCompletion';
 
 export interface NativeSpeedMediaProjection {
   speed: NativeSpeedDocumentMetadata;
@@ -34,7 +35,13 @@ export function projectNativeSpeedMedia(document: SequenceDocument, globalRate: 
   const draft = structuredClone(document);
   draft.speed!.globalRate = rational(globalRate.num, globalRate.den);
   if(override){const clip=draft.clips.find(c=>c.id===override.clipId);if(clip?.speed?.kind!=='main')throw new SequenceError('MISSING_TARGET','個別速度の主映像がありません',[override.clipId]);if(override.rate===null)delete clip.speed.override;else clip.speed.override=rational(override.rate.num,override.rate.den);}
-  if(draft.insertOwnSpeed&&draft.speed!.sequenceEndBasis.kind==='main-offset'){
+  if(draft.rippleCompletion&&draft.speed!.sequenceEndBasis.kind==='main-offset'){
+    // Discover M on a neutral completion axis, then let the ordinary-floor
+    // owner establish E before captions/timing consume this projection.
+    draft.speed!.sequenceEndBasis.offsetFrames=0;
+    const completed=updateRippleCompletion(document,{type:'set-native-global-speed',rate:globalRate},undefined,draft);
+    draft.speed=completed.speed;draft.sequenceEndFrame=completed.sequenceEndFrame;
+  }else if(draft.insertOwnSpeed&&draft.speed!.sequenceEndBasis.kind==='main-offset'){
     // Establish the actual completion before the normal projection validates
     // its nonnegative end. An own interval can cover a negative native tail.
     const oldMainEnd=speedProjectionForDocument(document).mainEndFrame;

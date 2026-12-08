@@ -1,8 +1,10 @@
 import {clipEnd,isMediaContent,sourceTimeAt,type ClipContent,type ClipVisual,type EffectClock,type SequenceClip,type SequenceDocument} from './model';
+import {hasMappedMedia} from './mediaSourceTime';
 import {addTime,compareTime,multiplyTime,rational} from './time';
+import {resolveRippleScope} from './rippleScope';
 
 /** `ripple` は文書コマンドの一部。省略＝false＝従来動作（既存呼び出しは 1 文字も変わらない）。 */
-export interface TrimCommand { type:'trim'; clipId:string; edge:'start'|'end'; frame:number; linked?:boolean; ripple?:boolean }
+export interface TrimCommand { type:'trim'; clipId:string; edge:'start'|'end'; frame:number; linked?:boolean; ripple?:boolean; preserveTrackIds?:string[] }
 
 export type RippleTrimPlan =
   | {kind:'plain'}
@@ -12,7 +14,7 @@ export type RippleTrimPlan =
   // `reason:'linked-overhang'` は §5 v2.3 の裁定: 一緒に延長されるクリップが押し出し点をまたぐので止めた。
   // `reason:'fixed-insert-length'` は §5 v2.4 の裁定: 固定挿入のある案件では押し出した長さを保てないので止めた。
   | {kind:'clamp';frame:number;reason?:'linked-overhang'|'fixed-insert-length'}
-  | {kind:'reject';reason:'transition'|'speed'|'invalid'};
+  | {kind:'reject';reason:'transition'|'speed'|'invalid'|'dependency'|'ownership';targets?:string[]};
 
 const overlaps=(a:number,b:number,c:number,d:number)=>a<d&&c<b;
 /** 境界をまたぐか（端が一致するだけは「またぐ」ではない）。 */
@@ -143,6 +145,10 @@ function hasUnknownReference(document:SequenceDocument,clipId:string):boolean{
   document.clips.forEach((clip,index)=>{
     if(clip.anchor?.kind==='source')known.add(`clips[${index}].anchor.clipOccurrenceId`);
   });
+  // The ownership merge coordinator explicitly transfers these live bindings.
+  if(document.rippleCompletion?.version===2)document.rippleCompletion.owners.forEach((owner,index)=>{
+    if(owner.binding.kind==='clip')known.add(`rippleCompletion.owners[${index}].binding.clipId`);
+  });
   (document.cutArchive?.entries??[]).forEach((entry,entryIndex)=>{
     entry.boundary.references.forEach((_,index)=>
       known.add(`cutArchive.entries[${entryIndex}].boundary.references[${index}].clipId`));
@@ -155,9 +161,13 @@ function hasUnknownReference(document:SequenceDocument,clipId:string):boolean{
       known.add(`${base}.id`);known.add(`${base}.linkGroupId`);known.add(`${base}.continuationGroupId`);
     });
   });
+  const localClocks=new Set((document.cutArchive?.entries??[]).flatMap(entry=>entry.rippleScope?.version===2?[entry.rippleScope.clocks]:[]));
   let matched=false;
   const walk=(value:unknown,path:string):void=>{
     if(matched)return;
+    // Historical provider/evaluation IDs are local to the saved clock, never
+    // references to the current live clip that a join is about to remove.
+    if(localClocks.size&&localClocks.has(value as never))return;
     if(typeof value==='string'){if(value===clipId&&!known.has(path)&&path!=='')matched=true;return;}
     if(Array.isArray(value)){for(const [index,item] of value.entries()){walk(item,`${path}[${index}]`);if(matched)return;}return;}
     if(value&&typeof value==='object')for(const [key,item] of Object.entries(value)){
@@ -184,17 +194,20 @@ function movedBoundaryEdge(document:SequenceDocument,leftId:string,rightId:strin
 }
 
 /** §4 の 1〜9。1 つでも欠ければ ok:false（呼び出し側は押し出し／停止へ倒す）。 */
-export function losslessJoin(document:SequenceDocument,leftId:string,rightId:string):
+export function losslessJoin(document:SequenceDocument,leftId:string,rightId:string,preserveTrackIds:readonly string[]=[]):
   {ok:true;audio?:{leftId:string;rightId:string}}|{ok:false;reason:string}{
+  const preserved=new Set(preserveTrackIds);
   const pairOk=(left:SequenceClip,right:SequenceClip):string|null=>{
     if(right.startFrame!==clipEnd(left))return '時間上で隣接していません';                                    // 1
     if(left.continuationGroupId===undefined||left.continuationGroupId!==right.continuationGroupId)return '同じ分割から生まれたクリップではありません';   // 2
     if(!isMediaContent(left.content)||!isMediaContent(right.content))return '映像・音声以外は結合できません';  // 3
+    if(hasMappedMedia(left)||hasMappedMedia(right))return '逆再生・途中の速度変更を使うクリップは結合しません';
     if(left.content.kind!==right.content.kind||left.content.assetId!==right.content.assetId
       ||left.content.streamIndex!==right.content.streamIndex||compareTime(left.content.rate,right.content.rate)!==0)return '素材が違います';  // 3
     if(compareTime(sourceTimeAt(left,clipEnd(left),document.fps),right.content.sourceIn)!==0)return '元素材が連続していません';                // 4
     if(JSON.stringify(contentWithoutSource(left.content))!==JSON.stringify(contentWithoutSource(right.content)))return '編集内容が違います';   // 5
-    if(left.visual?.keyframes?.length||right.visual?.keyframes?.length)return '動きのキーフレームがあります';                                  // 5
+    if(left.visual?.keyframes?.length||right.visual?.keyframes?.length||left.visual?.propertyKeyframes||right.visual?.propertyKeyframes)
+      return '動きのキーフレームがあります';                                                                                              // 5
     // 5: 静的な表示設定（位置・拡大・不透明度など）。結合は L を伸ばして R を消すので、R 側だけを
     // 動かしてあると R 区間の見た目が黙って失われる（Codex P1）。キーフレームの有無とは別の理由。
     if(!sameSettings(visualWithoutKeyframes(left.visual),visualWithoutKeyframes(right.visual)))return '見た目の設定が違います';                // 5
@@ -213,7 +226,7 @@ export function losslessJoin(document:SequenceDocument,leftId:string,rightId:str
       if([transition.outClipId,transition.inClipId].includes(left.id)||[transition.outClipId,transition.inClipId].includes(right.id))
         return '転換が掛かっています';                                                                        // 7
     for(const clip of document.clips)
-      if(clip.content.kind==='scene-fade'&&(overlaps(clip.startFrame,clipEnd(clip),left.startFrame,clipEnd(left))
+      if(!preserved.has(clip.trackId)&&clip.content.kind==='scene-fade'&&(overlaps(clip.startFrame,clipEnd(clip),left.startFrame,clipEnd(left))
         ||overlaps(clip.startFrame,clipEnd(clip),right.startFrame,clipEnd(right))))return '場面フェードが掛かっています';  // 7
     if(movedBoundaryEdge(document,left.id,right.id))return '復元記録の境界が結合で動く端を指しています';   // 9
     if(clipReferencePaths(document,right.id).length)return '付け替えられない参照があります';                    // 9
@@ -222,11 +235,16 @@ export function losslessJoin(document:SequenceDocument,leftId:string,rightId:str
   };
   const left=document.clips.find(c=>c.id===leftId),right=document.clips.find(c=>c.id===rightId);
   if(!left||!right||left.trackId!==right.trackId)return {ok:false,reason:'対象が見つかりません'};
+  if(preserved.has(left.trackId))return {ok:false,reason:'時間編集しない段です'};
   const failure=pairOk(left,right);if(failure)return {ok:false,reason:failure};
   // 8: 片方だけリンクがある場合は結合しない。両方あるときは 1 対 1 で、音声側も 1〜7・9 を満たすこと。
   if((left.linkGroupId===undefined)!==(right.linkGroupId===undefined))return {ok:false,reason:'リンクの有無が違います'};
   if(left.linkGroupId===undefined)return {ok:true};
-  const partners=(clip:SequenceClip)=>document.clips.filter(c=>c.id!==clip.id&&c.linkGroupId===clip.linkGroupId);
+  const partners=(clip:SequenceClip)=>document.clips.filter(c=>c.id!==clip.id&&c.linkGroupId===clip.linkGroupId&&!preserved.has(c.trackId));
+  // Protected partners are not a reason to widen participation or join their two fragments.
+  if(preserved.size&&partners(left).length===0&&partners(right).length===0
+    &&document.clips.some(c=>c.id!==left.id&&c.linkGroupId===left.linkGroupId)
+    &&document.clips.some(c=>c.id!==right.id&&c.linkGroupId===right.linkGroupId))return {ok:true};
   const [audioLeft]=partners(left),[audioRight]=partners(right);
   if(!audioLeft||!audioRight||partners(left).length!==1||partners(right).length!==1)return {ok:false,reason:'リンク音声が 1 対 1 で対応しません'};
   // 8: 音声ペアも同じトラックにあること（Codex P2）。映像側は上の `left.trackId!==right.trackId` が
@@ -296,8 +314,13 @@ function fixedInsertKeepsLength(document:SequenceDocument,at:number):boolean{
 }
 
 export function rippleTrimPlan(document:SequenceDocument,command:TrimCommand):RippleTrimPlan{
+  const scope=resolveRippleScope(document,command.preserveTrackIds);
+  const preserved=new Set(scope.preserveTrackIds);
+  // Constraints inspect only participating tracks; reference checks still read the full document.
+  const participating=preserved.size?{...document,clips:document.clips.filter(c=>!preserved.has(c.trackId)),transitions:document.transitions.filter(t=>!preserved.has(t.trackId))}:document;
   const clip=document.clips.find(c=>c.id===command.clipId);
   if(!clip||!Number.isSafeInteger(command.frame)||command.frame<0)return {kind:'reject',reason:'invalid'};
+  if(preserved.has(clip.trackId))return {kind:'reject',reason:'dependency',targets:[clip.id]};
   const edgeFrame=command.edge==='start'?clip.startFrame:clipEnd(clip);
   if(command.frame===edgeFrame)return {kind:'plain'};
   // v1: 速度を登録したクリップ自身の端は ripple の対象外。従来 trim の rebindSpeedTrim／{grow:true}
@@ -314,8 +337,8 @@ export function rippleTrimPlan(document:SequenceDocument,command:TrimCommand):Ri
     // end > sequenceEndFrame を断るので、制約を緩めずに範囲側へ上限を掛ける（設計 §3 の注記）。
     const endFrame=Math.min(command.edge==='start'?command.frame:clipEnd(clip),document.sequenceEndFrame);
     if(endFrame<=startFrame)return {kind:'plain'};
-    if(transitionBlocks(document,startFrame,endFrame))return {kind:'reject',reason:'transition'};
-    if(fixedInsertionBlocks(document,startFrame))return {kind:'reject',reason:'speed'};
+    if(transitionBlocks(participating,startFrame,endFrame))return {kind:'reject',reason:'transition'};
+    if(fixedInsertionBlocks(participating,startFrame))return {kind:'reject',reason:'speed'};
     return {kind:'close',startFrame,endFrame};
   }
   // 延長。触れる隣は「直後の 1 本」だけ（§3）。
@@ -333,32 +356,35 @@ export function rippleTrimPlan(document:SequenceDocument,command:TrimCommand):Ri
   // 裁定 8: linked:false では結合しない。判定をここに置くと、reducer も UI のゴーストも同じ結論になる。
   const join=command.linked===false
     ?{ok:false as const,reason:'リンクを外した操作では結合しません'}
-    :losslessJoin(document,leftId,rightId);
+    :losslessJoin(document,leftId,rightId,scope.preserveTrackIds);
   if(join.ok){
+    const removed=new Set([rightId,...(join.audio?[join.audio.rightId]:[])]);
+    const conflict=document.clips.find(c=>preserved.has(c.trackId)&&c.anchor?.kind==='source'&&removed.has(c.anchor.clipOccurrenceId));
+    if(conflict?.anchor?.kind==='source')return {kind:'reject',reason:'dependency',targets:[conflict.id,conflict.anchor.clipOccurrenceId]};
     const joinedEnd=clipEnd(document.clips.find(c=>c.id===rightId)!);
     // 開始端側の結合では延長分は左へ食い込むだけで、押し出しは起きない。
     if(command.edge==='end'&&command.frame>joinedEnd){
-      if(pushBlocks(document,joinedEnd))return {kind:'reject',reason:'transition'};
-      if(fixedInsertionBlocks(document,joinedEnd))return {kind:'reject',reason:'speed'};
+      if(pushBlocks(participating,joinedEnd))return {kind:'reject',reason:'transition'};
+      if(fixedInsertionBlocks(participating,joinedEnd))return {kind:'reject',reason:'speed'};
       // 結合分岐の skip は 4 本（L・R とリンク音声 A_L・A_R）。この中に joinedEnd をまたぐものが
       // あれば押し出さない（§5 v2.3）。結合だけを残す形は取らない — clamp 先を joinedEnd にすると
       // 従来 trim 経路で R と重なるため、右隣の手前（contact）で止める。拒否（転換・固定挿入）は
       // clamp より強い理由なので先に見る。
       const pairs=new Set([leftId,rightId,...(join.audio?[join.audio.leftId,join.audio.rightId]:[])]);
-      if(overhangsPushPoint(document,pairs,command.clipId,joinedEnd))return {kind:'clamp',frame:contact,reason:'linked-overhang'};
-      if(!fixedInsertKeepsLength(document,joinedEnd))return {kind:'clamp',frame:contact,reason:'fixed-insert-length'};
+      if(overhangsPushPoint(participating,pairs,command.clipId,joinedEnd))return {kind:'clamp',frame:contact,reason:'linked-overhang'};
+      if(!fixedInsertKeepsLength(participating,joinedEnd))return {kind:'clamp',frame:contact,reason:'fixed-insert-length'};
       return {kind:'join',leftId,rightId,...(join.audio?{audio:join.audio}:{}),push:{atFrame:joinedEnd,delta:command.frame-joinedEnd}};
     }
     return {kind:'join',leftId,rightId,...(join.audio?{audio:join.audio}:{})};
   }
   // 左への押し出しは提供しない（§3）。開始端は左隣の終端で止める。
   if(command.edge==='start')return {kind:'clamp',frame:contact};
-  if(pushBlocks(document,contact))return {kind:'reject',reason:'transition'};
-  if(fixedInsertionBlocks(document,contact))return {kind:'reject',reason:'speed'};
+  if(pushBlocks(participating,contact))return {kind:'reject',reason:'transition'};
+  if(fixedInsertionBlocks(participating,contact))return {kind:'reject',reason:'speed'};
   // 単独 push の skip は reducer の `selected`（対象＋リンク相手）。§5 v2.3。
   // 拒否（転換・固定挿入）は clamp より強い理由なので先に見る。
-  if(overhangsPushPoint(document,selectedForTrim(document,clip,command.linked),clip.id,contact))
+  if(overhangsPushPoint(participating,selectedForTrim(participating,clip,command.linked),clip.id,contact))
     return {kind:'clamp',frame:contact,reason:'linked-overhang'};
-  if(!fixedInsertKeepsLength(document,contact))return {kind:'clamp',frame:contact,reason:'fixed-insert-length'};
+  if(!fixedInsertKeepsLength(participating,contact))return {kind:'clamp',frame:contact,reason:'fixed-insert-length'};
   return {kind:'push',atFrame:contact,delta:command.frame-contact};
 }

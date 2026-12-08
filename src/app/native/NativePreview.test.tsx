@@ -1,11 +1,17 @@
 /** @vitest-environment jsdom */
 import {createRef,StrictMode} from 'react';
 import {afterEach,expect,it,vi} from 'vitest';
-import {act,cleanup,render,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import {NativePreview,NATIVE_RESTORATION_TIMEOUT_MS,type NativePreviewHandle} from './NativePreview';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
 import { PreviewResourceError } from '../../preview/native/previewError';
+/** 音声クリップ 1 本だけの文書（音声準備・裏準備の試験で共用）。 */
+const audioOnlyDocument=():SequenceDocument=>({schemaVersion:2,id:'doc',name:'検証',revision:1,fps:r(30),resolution:{width:16,height:16},sequenceEndFrame:30,background:'#000000',
+    assets:[{id:'media',name:'音声',kind:'media',file:'.harness/assets/a.mp4',fingerprint:'a'.repeat(64),streams:[{index:0,kind:'audio',codec:'aac',duration:r(1),sampleRate:48000,channels:2}]}],
+    tracks:[{id:'audio',name:'音声',kind:'audio',enabled:true}],clips:[{id:'clip',name:'音声',trackId:'audio',startFrame:0,durationFrames:30,
+      clock:{offset:r(0),rate:r(1),duration:r(30)},content:{kind:'audio',assetId:'media',streamIndex:0,sourceIn:r(0),rate:r(1),role:'music',loop:false,settings:{gainDb:0,muted:false,fadeInFrames:0,fadeOutFrames:0}}}],
+    transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}});
 
 const lifecycle=vi.hoisted(()=>({created:vi.fn(),disposed:vi.fn(),rendered:vi.fn(),manipulation:vi.fn(),audioError:vi.fn(),flush:vi.fn(),reload:vi.fn()}));
 const playback=vi.hoisted(()=>({sample:0}));
@@ -21,11 +27,7 @@ it.each(['info', 'data'] as const)('notifies the host of PCM %s 404 for imperati
   vi.stubGlobal('ResizeObserver', class {observe(){}disconnect(){}});
   vi.stubGlobal('requestAnimationFrame',()=>1);vi.stubGlobal('cancelAnimationFrame',()=>{});
   vi.stubGlobal('AudioContext',class {sampleRate=48000;async resume(){}async close(){}});
-  const document:SequenceDocument={schemaVersion:2,id:'doc',name:'検証',revision:1,fps:r(30),resolution:{width:16,height:16},sequenceEndFrame:30,background:'#000000',
-    assets:[{id:'media',name:'音声',kind:'media',file:'.harness/assets/a.mp4',fingerprint:'a'.repeat(64),streams:[{index:0,kind:'audio',codec:'aac',duration:r(1),sampleRate:48000,channels:2}]}],
-    tracks:[{id:'audio',name:'音声',kind:'audio',enabled:true}],clips:[{id:'clip',name:'音声',trackId:'audio',startFrame:0,durationFrames:30,
-      clock:{offset:r(0),rate:r(1),duration:r(30)},content:{kind:'audio',assetId:'media',streamIndex:0,sourceIn:r(0),rate:r(1),role:'music',loop:false,settings:{gainDb:0,muted:false,fadeInFrames:0,fadeOutFrames:0}}}],
-    transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};
+  const document=audioOnlyDocument();
   const parseError = vi.fn(async () => { throw new Error('non-JSON body'); });
   vi.stubGlobal('fetch', vi.fn(async (url:string) => endpoint === 'info' || !url.includes('/audio/info')
     ? {ok:false,status:404,json:parseError} : {ok:true,json:async()=>({url:'/pcm',sampleCount:2,sampleRate:48000,rate:r(1)})}));
@@ -315,4 +317,97 @@ it('does not throw and notifies when the fullscreen API is unavailable',async()=
   expect(view.getByRole('button',{name:'全画面で表示'}).getAttribute('title')).toContain('Esc');
   expect(()=>view.getByRole('button',{name:'全画面で表示'}).click()).not.toThrow();
   await waitFor(()=>expect(view.getByRole('alert').textContent).toBe('全画面にできませんでした。ブラウザの設定を確認してください。'));
+});
+
+// 2026-10-17 倍速再生の「止まる」報告への備え: 2 倍の裏準備（prewarm）は等速の再生をやり直しても中断せず、倍速で鳴り始めたら次の段も裏で準備する。
+it('keeps an in-flight 2x prewarm alive across a 1x replay and prepares the next rung after shuttling to 2x',async()=>{
+  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+  vi.stubGlobal('requestAnimationFrame',()=>1);vi.stubGlobal('cancelAnimationFrame',()=>{});
+  vi.stubGlobal('AudioContext',class {sampleRate=48000;async resume(){}async close(){}});
+  const document=audioOnlyDocument();
+  const infoRates:string[]=[],signals=new Map<string,AbortSignal[]>();let release2!:()=>void;const gate2=new Promise<void>(resolve=>{release2=resolve;});
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options:{signal:AbortSignal})=>{
+    if(url.includes('/api/sequence/audio?')){
+      const rate=new URL(url,'http://localhost').searchParams.get('rateNum')!;infoRates.push(rate);signals.set(rate,[...(signals.get(rate)??[]),options.signal]);
+      if(rate==='2')await gate2;
+      return {ok:true,json:async()=>({sampleCount:2,sampleRate:48000,url:'/private-pcm',rate:r(Number(rate))})};
+    }
+    return {ok:true,status:206,headers:new Headers({'content-range':'bytes 0-15/16'}),arrayBuffer:async()=>new Float32Array([.25,.25,.5,.5]).buffer};
+  }));
+  const ref=createRef<NativePreviewHandle>(),view=render(<NativePreview ref={ref} projectId="native" document={document} onFrame={()=>{}} bypassLut={false}/>);
+  await waitFor(()=>expect((view.getByLabelText('再生') as HTMLButtonElement).disabled).toBe(false));
+  await act(async()=>ref.current!.play());
+  await waitFor(()=>expect(infoRates).toContain('2'));
+  // 等速の再生をやり直しても、進行中の 2 倍の裏準備は中断せず、重ねて要求もしない
+  await act(async()=>{ref.current!.pause();});await act(async()=>ref.current!.play());
+  expect(signals.get('2')![0]!.aborted).toBe(false);
+  expect(infoRates.filter(rate=>rate==='2')).toHaveLength(1);
+  release2();await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));await new Promise(resolve=>setTimeout(resolve,0));});
+  // 2 倍で鳴り始めたら次の段（4 倍）を裏で準備する。2 倍の情報は裏準備の分を使い、取り直さない
+  await act(async()=>{ref.current!.setPlaybackRate(2);});
+  await waitFor(()=>expect(infoRates).toContain('4'));
+  expect(infoRates.filter(rate=>rate==='2')).toHaveLength(1);
+});
+
+// Codex 指摘（2026-10-17 枝全体レビュー）: 裏準備が失敗したら「進行中」を解除し、次の再生で同じ段を再試行する（残すと通信が直っても倍速で待たされ続ける）。
+it('retries the 2x prewarm on the next play after the previous attempt failed',async()=>{
+  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+  vi.stubGlobal('requestAnimationFrame',()=>1);vi.stubGlobal('cancelAnimationFrame',()=>{});
+  vi.stubGlobal('AudioContext',class {sampleRate=48000;async resume(){}async close(){}});
+  const document=audioOnlyDocument(),infoRates:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.includes('/api/sequence/audio?')){
+      const rate=new URL(url,'http://localhost').searchParams.get('rateNum')!;infoRates.push(rate);
+      if(rate==='2'&&infoRates.filter(seen=>seen==='2').length===1)throw new Error('一時的な通信エラー');
+      return {ok:true,json:async()=>({sampleCount:2,sampleRate:48000,url:'/private-pcm',rate:r(Number(rate))})};
+    }
+    return {ok:true,status:206,headers:new Headers({'content-range':'bytes 0-15/16'}),arrayBuffer:async()=>new Float32Array([.25,.25,.5,.5]).buffer};
+  }));
+  const ref=createRef<NativePreviewHandle>(),view=render(<NativePreview ref={ref} projectId="native" document={document} onFrame={()=>{}} bypassLut={false}/>);
+  await waitFor(()=>expect((view.getByLabelText('再生') as HTMLButtonElement).disabled).toBe(false));
+  await act(async()=>ref.current!.play());
+  await waitFor(()=>expect(infoRates.filter(rate=>rate==='2')).toHaveLength(1));
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));await new Promise(resolve=>setTimeout(resolve,0));});
+  // 失敗した裏準備は「進行中」に残らず、次の再生で同じ段をもう一度要求する
+  await act(async()=>{ref.current!.pause();});await act(async()=>ref.current!.play());
+  await waitFor(()=>expect(infoRates.filter(rate=>rate==='2')).toHaveLength(2));
+});
+
+it('starts the program monitor at full playback quality', async () => {
+  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+  const view = render(<NativePreview projectId="native" document={audioOnlyDocument()} onFrame={()=>{}} bypassLut={false}
+    programControls={{buttons:[],run:()=>{},keyLabel:()=>null,shortcut:()=>undefined,allowIn:false,allowOut:false,canRemove:false,blocked:false}}/>);
+  try {
+    const select = view.getByRole('combobox', {name:'プログラムの再生画質'});
+    expect(select).toBeInstanceOf(HTMLSelectElement);
+    if (!(select instanceof HTMLSelectElement)) return;
+    expect(select.value).toBe('1');
+    expect(Array.from(select.options, option => option.value)).toEqual(['1','0.5','0.25']);
+  } finally {
+    await act(async () => {});
+  }
+});
+
+it('Esc restores the monitor position and releases an active hand drag only', async () => {
+  let measure=()=>{};
+  vi.stubGlobal('ResizeObserver',class {constructor(callback:()=>void){measure=callback;} observe(){} disconnect(){}});
+  const view=render(<NativePreview projectId="native" document={audioOnlyDocument()} onFrame={()=>{}} bypassLut={false}
+    programControls={{buttons:[],panWithHand:true,run:()=>{},keyLabel:()=>null,shortcut:()=>undefined,allowIn:false,allowOut:false,canRemove:false,blocked:false}}/>);
+  const box = view.container.querySelector<HTMLDivElement>('.native-preview-box')!;
+  const stage = view.container.querySelector<HTMLDivElement>('.native-preview-stage')!;
+  vi.spyOn(box,'getBoundingClientRect').mockReturnValue(new DOMRect(0,0,12,12));
+  act(()=>measure());
+  fireEvent.change(view.getByRole('combobox',{name:'プログラムの表示倍率'}),{target:{value:'200'}});
+  const release=vi.fn();
+  Object.assign(box,{setPointerCapture:vi.fn(),hasPointerCapture:()=>true,releasePointerCapture:release});
+  fireEvent.pointerDown(stage,{pointerId:7,button:0,clientX:0,clientY:0});
+  fireEvent.pointerMove(box,{pointerId:7,clientX:8,clientY:4});
+  expect([stage.style.left,stage.style.top]).toEqual(['8px','4px']);
+  expect(fireEvent.keyDown(box,{key:'Escape'})).toBe(false);
+  expect(release).toHaveBeenCalledWith(7);
+  fireEvent.pointerMove(box,{pointerId:7,clientX:12,clientY:5});
+  fireEvent(box,new MouseEvent('pointermove',{bubbles:true}));
+  expect([stage.style.left,stage.style.top]).toEqual(['0px','0px']);
+  expect(fireEvent.keyDown(box,{key:'Escape'})).toBe(true);
+  await act(async()=>{});
 });

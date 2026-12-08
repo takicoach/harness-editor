@@ -70,7 +70,7 @@ export function disposableFixtureDirs(entries: string[], tracked: ReadonlySet<st
  * 共有フィクスチャ `sample-project` の **pristine スナップショット**を HEAD から作る。
  *
  * 一時プロジェクトの複製元が「実行中に書き換わる共有フィクスチャ」だと、複製が壊れる:
- * smoke.spec.ts / heavy-job-confirm.spec.ts の afterEach が
+ * 旧 smoke.spec.ts / heavy-job-confirm.spec.ts（2026-10-15 に退役）の afterEach が
  * `git checkout -- sample-project` / `git clean -fdx sample-project` を掛けている最中に
  * 別 worker が `cpSync` すると、書き換え途中のファイルをコピーしてしまう。
  * 実測（フルスイート）: コピー先を開いたエディタが

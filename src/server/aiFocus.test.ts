@@ -34,7 +34,7 @@ describe('主画面の台帳', () => {
     time.advance(1);
     expect(registry.primary()).toBeNull();
   });
-  it('送信（Enter）の時の主画面の状況を依頼時点として残す。主画面が無ければ依頼時点は無い', () => {
+  it('送信（Enter）の時の主画面の状況を「最後の依頼」（画面の表示用）として残す。主画面が無ければ無い', () => {
     const time = clock(), registry = new AiFocusRegistry(time.now, 15000);
     expect(registry.noteSubmit()).toBeNull();
     registry.claim({ pageId: 'page-aaaa', seq: 1, screen: screen('a') });
@@ -44,19 +44,10 @@ describe('主画面の台帳', () => {
     registry.beat({ pageId: 'page-aaaa', seq: 3, screen: null });
     expect(registry.noteSubmit()).toBeNull();
   });
-  it('書き込みの対象確認: 依頼時点が無い・別の案件は断り、同じ案件ならモードが違っても通す', () => {
-    const registry = new AiFocusRegistry(clock().now, 15000);
-    expect(registry.checkWriteTarget('a')).toMatchObject({ code: 'TARGET_NOT_REQUESTED' });
-    registry.claim({ pageId: 'page-aaaa', seq: 1, screen: screen('a') });
-    registry.noteSubmit();
-    registry.beat({ pageId: 'page-aaaa', seq: 2, screen: screen('a', 'thumbnail') });
-    expect(registry.checkWriteTarget('a')).toBeNull();
-    const denied = registry.checkWriteTarget('b');
-    expect(denied).toMatchObject({ code: 'TARGET_NOT_REQUESTED' });
-    expect(denied?.message).toContain('名前-a');
-    expect(denied?.recovery).toContain('利用者に確かめて');
+  it('書き込みの照合はしない（依頼の台帳 aiRequests.ts へ移した。ここに残すのは画面の表示用の「最後の依頼」だけ）', () => {
+    expect('checkWriteTarget' in new AiFocusRegistry(clock().now, 15000)).toBe(false);
   });
-  it('AI が最後に確認した状況（editor_context を呼んだ時の主画面）を覚える', () => {
+  it('AI が最後に確認した状況（harness-editor context を呼んだ時の主画面）を覚える', () => {
     const time = clock(), registry = new AiFocusRegistry(time.now, 15000);
     registry.claim({ pageId: 'page-aaaa', seq: 1, screen: screen('a', 'slides') });
     time.advance(500);

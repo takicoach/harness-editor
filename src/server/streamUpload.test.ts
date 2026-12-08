@@ -48,6 +48,16 @@ describe('streamBodyToTempFile', () => {
     expect(readdirSync(tmpDir)).toEqual([]);
   });
 
+  it('中断の合図で、止まったままの受信を打ち切り一時ファイルを残さない', async () => {
+    const body = new Readable({ read() {} });
+    body.push(Buffer.from('partial')); // 以後、送信が止まったまま終わらない
+    const tmpDir = join(root, 'tmp'), controller = new AbortController();
+    const receiving = streamBodyToTempFile(body, tmpDir, 1024, controller.signal);
+    setTimeout(() => controller.abort(), 20);
+    await expect(receiving).rejects.toBeInstanceOf(HttpError);
+    expect(readdirSync(tmpDir)).toEqual([]);
+  });
+
   it('maxBytes を超えたら 413 で中断し一時ファイルを残さない', async () => {
     const body = Readable.from([Buffer.from('abcde'), Buffer.from('fghij')]); // 10バイト
     const tmpDir = join(root, 'tmp');

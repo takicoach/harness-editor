@@ -13,11 +13,11 @@ export function shapeBoxData(shape: ThumbnailShape, canvas: ThumbnailCanvas): { 
   if (shape.kind === 'arrow' || shape.kind === 'line') return { x1: .5 - halfWidth, y1: .5, x2: .5 + halfWidth, y2: .5 };
   return { x1: .5 - halfWidth, y1: .5 - halfHeight, x2: .5 + halfWidth, y2: .5 + halfHeight };
 }
-/** キャンバスに収めた（contain）映像の表示寸法。回転メタデータと画素の縦横比を含める。 */
-export function videoFrameSize(stream: MediaStream, canvas: ThumbnailCanvas): { width: number; height: number } {
+/** キャンバスに収めた（contain）映像の表示寸法。回転メタデータと画素の縦横比を含める。cover は覆う（プレビューの frameFill）。 */
+export function videoFrameSize(stream: MediaStream, canvas: ThumbnailCanvas, cover = false): { width: number; height: number } {
   const ratio = stream.sampleAspectRatio ? timeNumber(stream.sampleAspectRatio) : 1, width = (stream.width ?? 1) * ratio, height = stream.height ?? 1;
   const turned = Math.abs(stream.rotation ?? 0) % 180 === 90, shownWidth = turned ? height : width, shownHeight = turned ? width : height;
-  const fit = Math.min(canvas.width / shownWidth, canvas.height / shownHeight);
+  const fit = (cover ? Math.max : Math.min)(canvas.width / shownWidth, canvas.height / shownHeight);
   return { width: shownWidth * fit, height: shownHeight * fit };
 }
 /** 文書だけで決まる外接箱（図形・帯・コマ）。文字と画像は描画の計測（RenderedSceneGeometry）を使う。 */

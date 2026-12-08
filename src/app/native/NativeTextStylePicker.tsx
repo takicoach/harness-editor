@@ -7,7 +7,7 @@ import {activeTextAppearance,textComponentId,type TextContent} from '../../core/
 import type {SequenceAsset,SequenceDocument} from '../../core/sequence/model';
 import {timeNumber} from '../../core/sequence/time';
 import {pickTelopExport,type TelopComponent} from '../../preview/loadTelopComponent';
-import {sequenceAssetUrl} from '../../preview/native/sceneRenderer';
+import {sequenceAssetUrl} from '../../shared/sequenceAssetUrl';
 import {useDialogEscape} from '../useDialogEscape';
 import {useFocusTrap} from '../useFocusTrap';
 import {applyLegacyCaptionFont} from '../../preview/legacyCaptionFont';

@@ -53,12 +53,12 @@ async function legacyLinkFingerprint(directory: string): Promise<string | null> 
   return createHash('sha256').update(await readFile(path)).digest('hex');
 }
 
-export interface MigrationResult extends SaveSequenceResult { notices: string[] }
+export interface MigrationResult extends SaveSequenceResult { notices: string[]; skippedImages: { id: number; file: string }[] }
 /** Caller resolves the project. Original data/assets stay untouched; v2 is committed last. */
 export async function migrateSequenceProject(directory: string, executionId: string, signal?: AbortSignal): Promise<MigrationResult> {
   signal?.throwIfAborted();
   const store = new SequenceStore(directory), existing = store.load();
-  if (existing) return { ...existing, appliedRevision: existing.savedRevision, replayed: true, notices: [] };
+  if (existing) return { ...existing, appliedRevision: existing.savedRevision, replayed: true, notices: [], skippedImages: [] };
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(executionId)) throw new SequenceError('INVALID_DOCUMENT', '移行の実行IDが不正です');
   const linkFingerprint = await legacyLinkFingerprint(directory);
   const migrated = await prepareLegacySequenceSnapshot(directory, signal, true);
@@ -66,7 +66,7 @@ export async function migrateSequenceProject(directory: string, executionId: str
   if (await legacyLinkFingerprint(directory) !== linkFingerprint) throw new SequenceError('REVISION_CONFLICT', '移行中にリンク元の接続記録が変更されました。現在の内容からやり直してください');
   signal?.throwIfAborted();
   const saved = store.save({ expectedSavedRevision: null, executionId, document: migrated.document });
-  return { ...saved, notices: migrated.notices };
+  return { ...saved, notices: migrated.notices, skippedImages: migrated.skippedImages ?? [] };
 }
 
 /** Freeze legacy media/components and build a document without changing editing
@@ -78,7 +78,7 @@ export async function prepareLegacySequenceSnapshot(directory: string, signal?: 
   const sourceFingerprint = await legacyInputFingerprint(directory), project = loadProject(readProjectFiles(directory));
   const catalog = await prepareLegacyPreviewCatalog(directory, legacyPreviewReferences(project), signal, sourceFingerprint);
   const convert=preserveCuts?migrateLegacyWithCutHistory:migrateLegacySequence;
-  const migrated = convert({ id: randomUUID(), name: basename(directory), project, assets: catalog.assets, bindings: catalog.bindings, sourceFingerprint });
+  const migrated = convert({ id: randomUUID(), name: basename(directory), project, assets: catalog.assets, bindings: catalog.bindings, sourceFingerprint, ...(catalog.skippedImages ? { skippedImages: catalog.skippedImages } : {}) });
   if (migrated.document.rendering) migrated.document.rendering.staticFiles = catalog.staticFiles;
   return migrated;
 }
@@ -167,20 +167,31 @@ export async function prepareLegacyPreviewCatalog(directory: string, references:
     bindings.main = register(asset);
     staticFiles[references.main] = bindings.main; imported.set(mainPath, bindings.main);
   }
+  const skippedImages: { id: number; file: string }[] = [];
   for (const [items, prefix, binding] of [
     [references.images, 'images/', bindings.images], [references.videoInserts, '', bindings.videoInserts],
     [references.bgm, 'BGM/', bindings.bgm], [references.se, 'se/', bindings.se],
   ] as const) for (const item of items) {
     signal?.throwIfAborted();
-    const path = resolvePublicAsset(directory, prefix + item.file);
+    const name = prefix + item.file, path = resolvePublicAsset(directory, name);
     let id = imported.get(path);
-    if (!id) { id = register(await importSequenceAsset(directory, path, basename(item.file), signal)); imported.set(path, id); }
+    if (!id) {
+      try { id = register(await importSequenceAsset(directory, path, basename(item.file), signal)); }
+      catch (error) {
+        if (signal?.aborted || error instanceof SequenceError) throw error;
+        // 読めない画像（名前だけ .png の別物・途中で切れたファイル）は外して移行を続ける。元のファイルは消さない（差し替えて使い直せるように）。
+        if (prefix === 'images/' && error instanceof Error && error.message === '画像を読み取れません') { skippedImages.push({ id: item.id, file: item.file }); continue; }
+        // それ以外は止める。どのファイルかを文言に出す（利用者が直す手がかり。以前は「素材の準備に失敗しました」だけだった）。
+        throw new Error(`旧形式の素材「${name}」を取り込めませんでした: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+      imported.set(path, id);
+    }
     binding[item.id] = id;
-    staticFiles[prefix + item.file] = id;
+    staticFiles[name] = id;
   }
   signal?.throwIfAborted();
   if (await legacyInputFingerprint(directory) !== sourceFingerprint) throw new SequenceError('REVISION_CONFLICT', '移行中に旧編集データが変更されました。現在の内容からやり直してください');
   await verifyLinkedMain?.();
   assertLegacySequenceAuthority(directory);
-  return { ...(!mainPath ? {missingMain:true as const} : {}), references: structuredClone(references), sourceFingerprint, assets: [...assets.values()], bindings, staticFiles };
+  return { ...(!mainPath ? {missingMain:true as const} : {}), ...(skippedImages.length ? { skippedImages } : {}), references: structuredClone(references), sourceFingerprint, assets: [...assets.values()], bindings, staticFiles };
 }

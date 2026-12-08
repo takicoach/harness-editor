@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SequenceAsset } from '../core/sequence/model';
+import { nativeProxyStatus } from './sequence/previewProxy';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeProxyNeed,
@@ -129,4 +134,22 @@ describe('parseProxyProbeOutput', () => {
     expect(() => parseProxyProbeOutput('{}', MB)).toThrowError(/映像ストリーム/);
     expect(() => parseProxyProbeOutput('not-json', MB)).toThrowError(/ffprobe 出力が不正/);
   });
+});
+
+// Issue #3: native registrations have no legacy videoConfig.ts or public directory.
+it('recommends a native HEVC asset from its registered metadata without legacy project files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'native-proxy-recommendation-'));
+  const asset: SequenceAsset = {
+    id: 'dji', kind: 'media', file: '.harness/media/source.mp4', name: 'DJI.mp4', fingerprint: 'a'.repeat(64),
+    streams: [{ index: 0, kind: 'video', codec: 'hevc', duration: { num: 1440, den: 1 },
+      frameRate: { num: 60000, den: 1001 }, width: 2688, height: 1512 }],
+  };
+  try {
+    expect(nativeProxyStatus(root, asset)).toMatchObject({ assetId: 'dji', ready: false, recommended: true,
+      reasons: expect.arrayContaining(['ブラウザが苦手なコーデック（HEVC）', '高フレームレート']) });
+    const light = { ...asset, streams: [{ ...asset.streams[0]!, codec: 'h264', duration: { num: 10, den: 1 },
+      frameRate: { num: 30, den: 1 }, width: 1280, height: 720 }] };
+    expect(nativeProxyStatus(root, light)).toMatchObject({ recommended: false, reasons: [] });
+    expect(nativeProxyStatus(root, { ...asset, streams: [] })).toMatchObject({ recommended: false, error: expect.any(String) });
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

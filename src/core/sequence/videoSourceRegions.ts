@@ -8,7 +8,7 @@ export interface VideoSourceRegion {readonly start:Rational;readonly end:Rationa
  * separates it. Decoder reference frames remain a separate concern. */
 export function planVideoSourceRegions(doc:SequenceDocument):ReadonlyMap<string,VideoSourceRegion> {
   const pieces=doc.clips.flatMap(clip=>{
-    if(clip.content.kind!=='video'||(clip.speed?.kind!=='main'&&!clip.insertOwnSpeed))return [];
+    if(clip.content.kind!=='video'||clip.content.heldSourceTime!==undefined||(clip.speed?.kind!=='main'&&!clip.insertOwnSpeed))return [];
     const source=clip.insertOwnSpeed?.source??clip.speed!.source,rate=rational(clip.content.rate.num,clip.content.rate.den);
     return [{id:clip.id,group:JSON.stringify([clip.insertOwnSpeed?'insert-own':'main',clip.continuationGroupId??clip.id,source.assetId,source.streamIndex,rate.num,rate.den]),
       start:rational(source.sourceStart.num,source.sourceStart.den),end:rational(source.sourceEnd.num,source.sourceEnd.den)}];

@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { trackLayoutInstalled } from './trackPlacement';
 import {forwardRef,useImperativeHandle} from 'react';
 import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
@@ -240,4 +241,33 @@ it('decides again when the project is opened again after another one',async()=>{
   rendered.rerender(<NativeWorkspace projectId="p2"/>);await act(async()=>{});rendered.rerender(<NativeWorkspace projectId="p1"/>);await act(async()=>{});
   await list([batch('imp-bbbbbbbbbbbbbbbbbbbb','away.mp4')]);
   await waitFor(()=>expect(selectedTab(rendered)).toEqual(['素材']));
+});
+
+it.skipIf(!trackLayoutInstalled).each(['copy','link'] as const)('registers a Track panel import as materials only (%s)',async(mode)=>{
+  localStorage.setItem('sme-edit-style-v1','{"v":1,"style":"track"}');
+  sessionStorage.setItem('harness-native-view:p1','{"mode":"edit"}');
+  try {
+    const view=render(<NativeWorkspace projectId="p1"/>);
+    if(mode==='copy')drop(view.container,[new File(['a'],'clip2.mp4')]);
+    else{
+      fireEvent.click(view.getByRole('tab',{name:'素材'}));
+      fireEvent.click(view.getByRole('button',{name:'素材を追加'}));
+      fireEvent.click(view.getByRole('button',{name:'pick-video'}));
+    }
+    await waitFor(()=>expect(h.create).toHaveBeenCalledWith('p1',expect.objectContaining({mode,placement:'materials'})));
+  } finally { localStorage.removeItem('sme-edit-style-v1'); }
+});
+
+it.skipIf(!trackLayoutInstalled)('opens the existing Track import dialog with the import shortcut',async()=>{
+  localStorage.setItem('sme-edit-style-v1','{"v":1,"style":"track"}');
+  sessionStorage.setItem('harness-native-view:p1','{"mode":"edit"}');
+  try{
+    const view=render(<NativeWorkspace projectId="p1"/>);
+    const key={key:'i',code:'KeyI',ctrlKey:true};
+    fireEvent.keyDown(document.body,{...key,repeat:true});
+    expect(view.queryByRole('button',{name:'pick-video'})).toBeNull();
+    fireEvent.keyDown(document.body,key);
+    fireEvent.click(await view.findByRole('button',{name:'pick-video'}));
+    await waitFor(()=>expect(h.create).toHaveBeenCalledWith('p1',expect.objectContaining({mode:'link',placement:'materials'})));
+  }finally{localStorage.removeItem('sme-edit-style-v1');}
 });

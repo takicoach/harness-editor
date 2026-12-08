@@ -19,7 +19,7 @@ await symlink(first,alias);
 let app;
 try{
  console.log('LAUNCH',root);
- app=await electron.launch({executablePath:join(build.appPath,'Contents/MacOS/Harness Editor'),env:{...process.env,SME_BROWSE_ROOTS:root,HARNESS_DESKTOP_TEST:'1',HARNESS_DESKTOP_USER_DATA:join(root,'settings'),HARNESS_DESKTOP_PROJECT_ROOT:projectRoot},timeout:90000});
+ app=await electron.launch({executablePath:join(build.appPath,'Contents/MacOS/Harness Editor'),env:{...process.env,SME_BROWSE_ROOTS:root,HARNESS_DESKTOP_TEST:'1',HARNESS_AI_SETUP:'0',HARNESS_DESKTOP_USER_DATA:join(root,'settings'),HARNESS_DESKTOP_PROJECT_ROOT:projectRoot},timeout:90000});
  const page=await app.firstWindow(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await expect(page.locator('body')).toContainText('プロジェクト',{timeout:60000});
  console.log('OPEN',page.url());

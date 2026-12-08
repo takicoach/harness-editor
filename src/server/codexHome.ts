@@ -35,7 +35,7 @@ import {
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { PrepareResult } from './aiTools';
 
 export interface CodexHomeDeps {
@@ -420,4 +420,33 @@ export function prepareCodexHome(editorDir: string, deps: CodexHomeDeps = {}): P
   // symlink・hardlink 両方失敗（Windows で開発者モード無効 + 別ボリューム等）。
   // 隔離を諦めてユーザーの設定をそのまま使う（ログイン不能より隔離喪失を選ぶ）。
   return { env: {}, notes: [FALLBACK_NOTE] };
+}
+
+/** harness-editor の命令を、確認なしで（サンドボックスの外で）実行させる規則。第 0 段で、これが無いと通信できずに失敗すると確かめた。 */
+export const CODEX_CLI_RULES = 'prefix_rule(pattern = ["harness-editor"], decision = "allow")\n';
+export const CODEX_PROMPT_NOTE = 'Codex の設定を分けて置けなかったため、harness-editor の命令のたびに実行の確認が出ます（Enter で進められます）';
+const cliFiles = (home: string) => ({ agents: join(home, 'AGENTS.md'), rules: join(home, 'rules', 'harness-editor.rules') });
+
+/** 専用の CODEX_HOME に、案内（AGENTS.md）と規則を置く。中身が同じなら書かない。置けなければ false（投げない）。 */
+export function writeCodexCliFiles(home: string, brief: string): boolean {
+  const files = cliFiles(home);
+  try {
+    mkdirSync(dirname(files.rules), { recursive: true, mode: 0o700 });
+    for (const [path, content] of [[files.agents, `${brief}\n`], [files.rules, CODEX_CLI_RULES]] as const) {
+      let current: string | null = null;
+      try { current = readFileSync(path, 'utf8'); } catch { /* まだ無い */ }
+      if (current !== content) writeFileSync(path, content, { mode: 0o600 });
+    }
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * prepareCodexHome の結果に、harness-editor コマンドの案内と規則を足す。
+ * 専用の設定フォルダに置く。置けない（専用のフォルダを使えない）時は、案内を起動の引数で渡し、確認が出ることを知らせる。
+ */
+export function applyCodexCliFiles(result: PrepareResult, brief: string): PrepareResult {
+  const home = result.env.CODEX_HOME;
+  if (home && writeCodexCliFiles(home, brief)) return result;
+  return { ...result, args: ['-c', `developer_instructions=${JSON.stringify(brief)}`], notes: [...result.notes, CODEX_PROMPT_NOTE] };
 }

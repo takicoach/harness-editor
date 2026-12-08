@@ -1,4 +1,5 @@
 import {describe,expect,it} from 'vitest';
+import {F3,scopedCut} from './rippleScope.fixture';
 import {applySequenceCommand} from './commands';
 import {type SequenceDocument} from './model';
 import {fixture} from './fixtures';
@@ -152,5 +153,11 @@ describe('trim の ripple: 詰める',()=>{
     session.execute({sessionId:session.id,expectedRevision:session.document.revision,executionId:'undo',
       command:{type:'undo'}});
     expect(sequenceContentBytes(session.document)).toBe(sequenceContentBytes(before));
+  });
+});
+describe('scoped close uses the delete kernel',()=>{
+  it('linked:false still closes participating tracks without changing protected audio or its fragment IDs',()=>{
+    const before=F3(),next=applySequenceCommand(before,{type:'trim',clipId:'v1',edge:'end',frame:50,ripple:true,linked:false,preserveTrackIds:['a','bgm']});
+    expect(next).toEqual(scopedCut(before,50,60,['a','bgm']));expect(next.clips.filter(c=>c.trackId==='a')).toEqual(before.clips.filter(c=>c.trackId==='a'));
   });
 });

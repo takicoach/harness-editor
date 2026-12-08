@@ -24,6 +24,8 @@ export interface TrashDialogProps {
 export function TrashDialog({ projectId, onClose, onChanged }: TrashDialogProps) {
   const [entries, setEntries] = useState<TrashEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 操作の結果の短い知らせ（空にした時に残した素材の組の数など）。次の操作で消す。
+  const [notice, setNotice] = useState<string | null>(null);
   // 完全削除の確認対象（entryId。'*' は「ゴミ箱を空にする」）。
   const [purgeTarget, setPurgeTarget] = useState<{ id: string; name: string } | null>(null);
   // 復元・完全削除の送信中。連打による二重送信を止める。
@@ -42,12 +44,20 @@ export function TrashDialog({ projectId, onClose, onChanged }: TrashDialogProps)
     refresh();
   }, [refresh]);
 
-  const act = (fn: () => Promise<{ libraries: LibrariesPatch | null }>): void => {
+  const act = (fn: () => Promise<{ libraries: LibrariesPatch | null; left?: number; notice?: string }>): void => {
     if (pending) return;
     setPending(true);
+    setNotice(null);
     void fn()
       .then((r) => {
         setError(null);
+        // 旧経路の「空にする」は新しい編集画面の素材の組と、使われている旧画面の素材を消さずに残す。黙って残すと消えたと思われるので知らせる。
+        // 何をなぜ残したかをサーバーが返したらその文を、無ければ残した数を出す。
+        if (r.notice !== undefined) {
+          setNotice(r.notice);
+        } else if (r.left !== undefined && r.left > 0) {
+          setNotice(`編集画面の素材のゴミ箱にある素材 ${r.left} 件は残しました（編集画面の素材のゴミ箱から消せます）`);
+        }
         refresh();
         onChanged(r.libraries);
       })
@@ -66,6 +76,7 @@ export function TrashDialog({ projectId, onClose, onChanged }: TrashDialogProps)
       >
         <div className="export-head">ゴミ箱</div>
         {error !== null && <p className="sme-error">{error}</p>}
+        {notice !== null && <p className="trash-none" role="status">{notice}</p>}
         {entries !== null && entries.length === 0 && <p className="trash-none">ゴミ箱は空です</p>}
         {entries !== null && entries.length > 0 && (
           <ul className="trash-list">

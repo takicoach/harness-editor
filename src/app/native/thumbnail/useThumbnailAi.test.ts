@@ -17,7 +17,7 @@ function stubServer(initial: ThumbnailAiLatest) {
   const server = { latest: initial, polls: 0, hold: null as null | Promise<void>, post: null as null | ThumbnailAiLatest };
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
-    if (url.pathname === '/api/ai/presence') return new Response(JSON.stringify({ terminal: 'running', tool: 'claude', mcp: true, connected: true, focus: {} }));
+    if (url.pathname === '/api/ai/presence') return new Response(JSON.stringify({ terminal: 'running', tool: 'claude', called: true, connected: true, focus: {} }));
     if (url.pathname === '/api/ai/thumbnail-requests' && init?.method === 'POST') return new Response(JSON.stringify(server.post));
     if (url.pathname === '/api/ai/thumbnail-requests') {
       server.polls += 1;

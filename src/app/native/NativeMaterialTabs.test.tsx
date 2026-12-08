@@ -43,5 +43,6 @@ it('素材タブ（.native-material-tabs）は既定の左カラム幅で折り�
   // 2026-09-17 レビュー修正: 4 タブ（動画・画像・BGM・効果音）が左カラム既定幅 248px で
   // 2 行に折り返し「効果音 0」だけ 2 行目に落ちていた。折り返し禁止＋横スクロール退避で 1 行に収める。
   expect(restorationCss).toMatch(/\.native-material-tabs\s*\{[^}]*flex-wrap:\s*nowrap/);
-  expect(restorationCss).toMatch(/\.native-material-tabs>button\s*\{[^}]*padding:\s*4px 6px/);
+  // 2026-11-30: 余白は 4 の段（--sp-1）。左右 4px で、既定の左欄 264px に 4 つ並ぶ。
+  expect(restorationCss).toMatch(/\.native-material-tabs>button\s*\{[^}]*padding:\s*0 var\(--sp-1,4px\)/);
 });

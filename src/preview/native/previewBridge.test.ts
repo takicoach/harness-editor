@@ -27,11 +27,12 @@ it('hands the parent-validated plan object to the iframe without serializing the
   vi.useFakeTimers();
   const mount=document.createElement('div');document.body.append(mount);
   const bridge=new NativePreviewBridge(mount,'project'),view=mount.querySelector('iframe')!.contentWindow!,received:unknown[]=[];
-  view.harnessNativeReady=true;view.harnessNativePreviewPlan=async(plan,frame,_bypass,isCurrent)=>{received.push([plan,frame,isCurrent()]);return null;};
+  view.harnessNativeReady=true;view.harnessNativePreviewPlan=async(plan,frame,_bypass,isCurrent,rasterScale)=>{received.push([plan,frame,isCurrent(),rasterScale]);return null;};
   const plan=new ScenePlan({schemaVersion:2,id:'bridge-plan',name:'bridge-plan',revision:0,fps:{num:30,den:1},resolution:{width:320,height:180},sequenceEndFrame:1,background:'#000000',
     transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'},assets:[],tracks:[],clips:[]});
   const serialize=vi.spyOn(validate,'serializeSequence');
   try{const rendered=bridge.render(plan,0,false,()=>true);await vi.advanceTimersByTimeAsync(20);await rendered;
-    expect(received).toEqual([[plan,0,true]]);expect((received[0] as unknown[])[0]).toBe(plan);expect(serialize).not.toHaveBeenCalled();}
+    const reduced=bridge.render(plan,0,false,()=>true,.25);await vi.advanceTimersByTimeAsync(20);await reduced;
+    expect(received).toEqual([[plan,0,true,undefined],[plan,0,true,.25]]);expect((received[0] as unknown[])[0]).toBe(plan);expect(serialize).not.toHaveBeenCalled();}
   finally{bridge.dispose();serialize.mockRestore();}
 });

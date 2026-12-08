@@ -1,6 +1,9 @@
 // src/server/systemLoad.test.ts — 重ジョブ負荷ゲートの算出表・allowed/409形・force貫通を検証。
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { recommendedMaxHeavyJobs, heavyJobGate, heavyJobCounts } from './systemLoad';
+import { voiceNotes } from './voiceNoteSlot';
+import { voiceWorker } from './voiceWorker';
+import { activeSequenceStillCount } from './sequence/stillFrame';
 
 const GB = 1024 ** 3;
 
@@ -83,12 +86,34 @@ describe('heavyJobGate', () => {
 });
 
 describe('heavyJobCounts', () => {
-  it('独自文字起こしと書き出し、スライドの書き出し・動画への取り込み（縮小画像は数えない）を含む9マネージャ分の activeCount を返す（既定は全て 0）', () => {
+  it('独自文字起こしと書き出し、受け渡し先の編集ソフトへの書き出し、スライドの書き出し・動画への取り込み・音声指示とその準備、PNG 保存（縮小画像は数えない）を含む13件の activeCount を返す（既定は全て 0）', () => {
     const counts = heavyJobCounts();
-    expect(counts).toHaveLength(9);
+    expect(counts).toHaveLength(13);
+    expect(counts).toContain(activeSequenceStillCount);
     for (const count of counts) {
       expect(typeof count).toBe('function');
       expect(count()).toBe(0);
     }
   });
+
+  it('文字化の準備中は 1 本と数えるが、音声指示の受付は自分が引き継ぐ準備を数えない', () => {
+    const loading = vi.spyOn(voiceWorker, 'isLoading').mockReturnValue(true);
+    try {
+      const total = (counts: Array<() => number>) => counts.reduce((sum, count) => sum + count(), 0);
+      expect(total(heavyJobCounts())).toBe(1);
+      expect(total(heavyJobCounts({ voiceLoading: false }))).toBe(0);
+    } finally {
+      loading.mockRestore();
+    }
+  });
+
+  it('音声指示の文字化が動いている間は 1 本として数える', () => {
+    const controller = voiceNotes.acquire('p1')!;
+    try {
+      expect(heavyJobCounts().reduce((sum, count) => sum + count(), 0)).toBe(1);
+    } finally {
+      voiceNotes.release(controller);
+    }
+  });
+
 });

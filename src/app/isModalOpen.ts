@@ -20,7 +20,7 @@
  * 学習パネル（.diff-review-overlay）は他のダイアログの後ろで hidden のまま待つことがある。待機中は
  * 数えない（「AIの作業」の閲覧中に AI の編集を止めない＝待機を unmount で実装していた頃と同じ判定）。
  */
-export const MODAL_SELECTOR = '.help-overlay, .export-overlay, .hjc-overlay, .diff-review-overlay:not([hidden]), .preference-overlay, .native-style-overlay';
+export const MODAL_SELECTOR = '.help-overlay, .export-overlay, .hjc-overlay, .diff-review-overlay:not([hidden]), .preference-overlay, .native-style-overlay, .native-format-confirm';
 
 /**
  * 前面にモーダルが出ているか。

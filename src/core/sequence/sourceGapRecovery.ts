@@ -29,6 +29,10 @@ interface Group {id:string;pieces:Piece[];a:Rational;b:Rational;duration:Rationa
 const zero=rational(0),eq=(a:Rational,b:Rational)=>compareTime(a,b)===0;
 const positive=(t:Rational)=>compareTime(t,zero)>0;
 const media=(clip:SequenceClip):clip is MediaClip=>isMediaContent(clip.content);
+/** 設計 §3.3: 流れの名前。分割した片は continuationGroupId、分割していないクリップは自分の id（分割も元の id を名前にする: commands.ts:219）。 */
+export const sourceFlowId=(clip:Pick<SequenceClip,'id'|'continuationGroupId'>):string=>clip.continuationGroupId??clip.id;
+/** 名前の無い BGM・ループ音は流れとして扱わない（設計 §7。名前のある片は今までどおり検出して理由を返す）。 */
+const eligible=(clip:MediaClip)=>!!clip.continuationGroupId||clip.content.kind==='video'||clip.content.role==='speech'&&!clip.content.loop;
 const key=(t:Rational)=>`${t.num}/${t.den}`;
 const reject=(reason:string):never=>{throw new Error(reason);};
 
@@ -43,7 +47,7 @@ function piece(doc:SequenceDocument,clip:MediaClip):Piece {
 }
 function group(doc:SequenceDocument,id:string,clips:MediaClip[]):Group {
  if(!clips.length)reject('missing-lineage-pieces');
- if(doc.clips.some(c=>c.continuationGroupId===id&&!media(c)))reject('mixed-lineage-kind');
+ if(doc.clips.some(c=>sourceFlowId(c)===id&&!media(c)))reject('mixed-lineage-kind');
  const pieces=clips.map(c=>piece(doc,c)).sort((a,b)=>compareTime(a.source.start,b.source.start)||a.clip.id.localeCompare(b.clip.id));
  const first=pieces[0]!,content=first.clip.content,duration=first.clip.clock.duration;
  if(pieces.some(p=>p.clip.content.kind!==content.kind||p.clip.content.assetId!==content.assetId||p.clip.content.streamIndex!==content.streamIndex))reject('mixed-lineage-source');
@@ -86,7 +90,7 @@ function archived(doc:SequenceDocument,g:Group):SourceGapInterval[]{
  for(const entry of doc.cutArchive?.entries??[])for(const clip of entry.clips){
   // The first archive slice can retain the original clip ID before live rebuild
   // creates continuationGroupId. That explicit ancestor ID is the same usage.
-  if((clip.continuationGroupId??clip.id)!==g.id)continue;
+  if(sourceFlowId(clip)!==g.id)continue;
   if(!media(clip))throw new Error('archive-lineage-source-mismatch');
   if(clip.content.kind!==first.kind||clip.content.assetId!==first.assetId||clip.content.streamIndex!==first.streamIndex)reject('archive-lineage-source-mismatch');
   const p=piece(doc,clip);
@@ -95,6 +99,18 @@ function archived(doc:SequenceDocument,g:Group):SourceGapInterval[]{
  }
  return union(result);
 }
+/** 設計 §3.3: 同じ素材（同じ素材 id・同じ流れの番号）の、これらの流れの外での使用（生きている・withArchive なら記録済みも）。役割（BGM・効果音）は問わない。速度がある使用・ループする音声は使った範囲を確かめられないので null。 */
+function otherUses(doc:SequenceDocument,flows:ReadonlySet<string>,streams:readonly {assetId:string;streamIndex:number}[],withArchive:boolean):SourceGapInterval[]|null{
+ const out:SourceGapInterval[]=[];
+ for(const c of [...doc.clips,...(withArchive?(doc.cutArchive?.entries??[]).flatMap(e=>e.clips):[])]){
+  if(!media(c)||flows.has(sourceFlowId(c))||!streams.some(s=>s.assetId===c.content.assetId&&s.streamIndex===c.content.streamIndex))continue;
+  // ループする音声は sourceIn から一直線に進まない（sourceTimeAt は折り返さない）ので、速度と同じく範囲不明。
+  if(c.speed||c.insertOwnSpeed||c.content.kind==='audio'&&c.content.loop)return null;
+  out.push({start:c.content.sourceIn,end:sourceTimeAt(c,clipEnd(c),doc.fps)});
+ }
+ return union(out);
+}
+const overlapsSource=(a:SourceGapMedia,b:SourceGapMedia)=>a.assetId===b.assetId&&a.streamIndex===b.streamIndex&&compareTime(a.source.start,b.source.end)<0&&compareTime(b.source.start,a.source.end)<0;
 function sameIntervals(a:SourceGapInterval[],b:SourceGapInterval[]):boolean{return a.length===b.length&&a.every((v,i)=>eq(v.start,b[i]!.start)&&eq(v.end,b[i]!.end));}
 function settings(clip:MediaClip):string {
  const {sourceIn:_,rate:__,assetId:___,streamIndex:____,...content}=clip.content;
@@ -105,8 +121,9 @@ function settings(clip:MediaClip):string {
 export function inspectNativeSourceGaps(doc:SequenceDocument):NativeSourceGapInspection {
  const result:NativeSourceGapInspection={documentId:doc.id,revision:doc.revision,candidates:[],issues:[]};
  const clipsByGroup=new Map<string,MediaClip[]>();
- for(const c of doc.clips)if(media(c)&&c.continuationGroupId){const list=clipsByGroup.get(c.continuationGroupId)??[];list.push(c);clipsByGroup.set(c.continuationGroupId,list);}
+ for(const c of doc.clips)if(media(c)&&eligible(c)){const flow=sourceFlowId(c);const list=clipsByGroup.get(flow)??[];list.push(c);clipsByGroup.set(flow,list);}
  const consumed=new Set<string>();
+ const offered:{flow:string;candidate:NativeSourceGapCandidate;outer:boolean}[]=[];
  const groups=[...clipsByGroup].sort((a,b)=>Number(b[1].some(c=>c.content.kind==='video'))-Number(a[1].some(c=>c.content.kind==='video'))||a[0].localeCompare(b[0]));
  for(const [id,clips] of groups){
   if(consumed.has(id))continue;consumed.add(id);
@@ -116,14 +133,14 @@ export function inspectNativeSourceGaps(doc:SequenceDocument):NativeSourceGapIns
     const partners=main.pieces.map(p=>{
      const links=p.clip.linkGroupId?doc.clips.filter(c=>c.id!==p.clip.id&&c.linkGroupId===p.clip.linkGroupId):[];
      if(!links.length)return null;
-     for(const c of links)if(c.continuationGroupId)consumed.add(c.continuationGroupId);
-     if(links.length!==1||!media(links[0]!)||links[0]!.content.kind!=='audio'||!links[0]!.continuationGroupId)reject('ambiguous-av-link');
+     for(const c of links)consumed.add(sourceFlowId(c));
+     if(links.length!==1||!media(links[0]!)||links[0]!.content.kind!=='audio')reject('ambiguous-av-link');
      return links[0] as MediaClip;
     });
     if(partners.some(Boolean)){
      if(partners.some(p=>!p))reject('incomplete-av-link');
-     const audioId=partners[0]!.continuationGroupId!;
-     if(partners.some(p=>p!.continuationGroupId!==audioId))reject('mixed-av-lineage');
+     const audioId=sourceFlowId(partners[0]!);
+     if(partners.some(p=>sourceFlowId(p!)!==audioId))reject('mixed-av-lineage');
      const audio=group(doc,audioId,clipsByGroup.get(audioId)??[]);
      if(audio.pieces.length!==main.pieces.length)reject('incomplete-av-lineage');
      for(let i=0;i<main.pieces.length;i++){
@@ -137,11 +154,20 @@ export function inspectNativeSourceGaps(doc:SequenceDocument):NativeSourceGapIns
    }else if(main.pieces.some(p=>p.clip.linkGroupId&&doc.clips.some(c=>c.id!==p.clip.id&&c.linkGroupId===p.clip.linkGroupId)))reject('audio-link-needs-video-owner');
    const covered=all.map(g=>archived(doc,g));
    if(covered.some(v=>!sameIntervals(v,covered[0]!)))reject('partial-av-archive');
+   const flows=new Set(all.map(g=>g.id)),streams=all.map(g=>({assetId:g.pieces[0]!.clip.content.assetId,streamIndex:g.pieces[0]!.clip.content.streamIndex}));
+   // 設計 §3.3: 内側の赤も、ほかの流れが生きて使っている時間は差し引く（別の場所へ戻したカットは新しい名前の流れで生きている）。
+   // 生きている使用の範囲が確かめられなければ、頭・尻も内側も出さない（流れ全体の理由として 1 件）。
+   const live=otherUses(doc,flows,streams,false);
+   if(live===null){result.issues.push({continuationGroupId:id,reason:'other-use-timing-unknown'});continue;}
+   // 記録済みの使用だけが範囲不明なら、頭・尻だけを出さない（内側は記録済みの他の使用を差し引かない）。
+   const others=otherUses(doc,flows,streams,true);
+   const innerCovered=live.length?union([...covered[0]!,...live]):covered[0]!,outerCovered=others&&union([...covered[0]!,...others]);
    const boundaries=[main.domain.start,...main.pieces.flatMap(p=>[p.source.start,p.source.end]),main.domain.end];
    for(let i=0;i<boundaries.length-1;i+=2){
     const source={start:boundaries[i]!,end:boundaries[i+1]!};if(compareTime(source.start,source.end)>=0)continue;
-    const left=i===0?undefined:main.pieces[i/2-1],right=main.pieces[i/2];
-    for(const part of subtract(source,covered[0]!)){
+    const left=i===0?undefined:main.pieces[i/2-1],right=main.pieces[i/2],outer=!left||!right;
+    if(outer&&others===null){result.issues.push({continuationGroupId:id,reason:'archived-other-use-timing-unknown'});continue;}
+    for(const part of subtract(source,outer?outerCovered!:innerCovered)){
      const leftOwners=all.flatMap(g=>left?[g.pieces[i/2-1]!.clip]:[]),rightOwners=all.flatMap(g=>right?[g.pieces[i/2]!.clip]:[]);
      const choices:SourceGapOwnerChoice[]=[];
      for(const [side,owners] of [['left',leftOwners],['right',rightOwners]] as const)if(owners.length){
@@ -157,14 +183,21 @@ export function inspectNativeSourceGaps(doc:SequenceDocument):NativeSourceGapIns
      const duration=choices.every(c=>c.durationFrames===choices[0]!.durationFrames)?choices[0]!.durationFrames:null;
      const mediaInfo=all.map((g,n)=>({kind:g.pieces[0]!.clip.content.kind,continuationGroupId:g.id,assetId:g.pieces[0]!.clip.content.assetId,streamIndex:g.pieces[0]!.clip.content.streamIndex,
        source:part,clock:clock(g,part),leftOwnerIds:leftOwners[n]?[leftOwners[n]!.id]:[],rightOwnerIds:rightOwners[n]?[rightOwners[n]!.id]:[]}));
-     result.candidates.push({id:JSON.stringify(['raw-av',id,key(part.start),key(part.end)]),kind:'raw-av',documentId:doc.id,revision:doc.revision,continuationGroupId:id,
+     const candidate:NativeSourceGapCandidate={id:JSON.stringify(['raw-av',id,key(part.start),key(part.end)]),kind:'raw-av',documentId:doc.id,revision:doc.revision,continuationGroupId:id,
       source:part,clock:clock(main,part),durationFrames:duration,media:mediaInfo,leftOwnerIds:leftOwners.map(c=>c.id),rightOwnerIds:rightOwners.map(c=>c.id),ownerChoices:choices,
       requiresOwnerChoice:choices.some(c=>c.durationFrames===null||!eq(c.exactDuration,choices[0]!.exactDuration))||duration===null||leftOwners.length>0&&rightOwners.some((c,n)=>settings(c)!==settings(leftOwners[n]!)),
-      placement:{frame:why==='unique-seam'?clipEnd(left!.clip):null,reason:why},reason:'元映像・原音の未使用範囲です。過去のカットや削除時の設定を示す記録ではありません。'});
+      placement:{frame:why==='unique-seam'?clipEnd(left!.clip):null,reason:why},reason:'元映像・原音の未使用範囲です。過去のカットや削除時の設定を示す記録ではありません。'};
+     result.candidates.push(candidate);offered.push({flow:id,candidate,outer});
     }
    }
   }catch(error){result.issues.push({continuationGroupId:id,reason:error instanceof Error?error.message:'invalid-source-metadata'});}
  }
+ // 設計 §3.3: 差し引いた後も、頭・尻が同じ素材の同じ時間をほかの流れの候補（頭・尻も内側も）と持つなら、その頭・尻を出さない。
+ // 頭・尻どうしなら両方落ちる。内側の赤はどの流れの物かが決まっているので残す（2026-11-18 の実装レビュー）。重なりが一部でも候補ごと落とす。
+ const dropped=new Set<NativeSourceGapCandidate>(),overlapFlows=new Set<string>();
+ for(const a of offered)if(a.outer)for(const b of offered)
+  if(a.flow!==b.flow&&a.candidate.media.some(x=>b.candidate.media.some(y=>overlapsSource(x,y)))){dropped.add(a.candidate);overlapFlows.add(a.flow);}
+ if(dropped.size){result.candidates=result.candidates.filter(c=>!dropped.has(c));for(const flow of [...overlapFlows].sort())result.issues.push({continuationGroupId:flow,reason:'overlapping-other-use'});}
  // No output object aliases the caller's asset/clip clocks.
  return structuredClone(result);
 }

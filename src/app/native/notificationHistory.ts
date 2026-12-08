@@ -1,5 +1,6 @@
 import type {SequenceDocument,SequenceClip} from '../../core/sequence/model';
 import {sourceTimeAt} from '../../core/sequence/model';
+import { enabledClipFilter } from '../../core/sequence/clipEnabled';
 import {timeNumber} from '../../core/sequence/time';
 
 export interface EditorNotification {
@@ -41,8 +42,8 @@ function unionLength(ranges:Array<[number,number]>):number {
 }
 /** Compare known source ranges, so speed edits and duplicated AV/overlays do not inflate cut rate. */
 export function nativeCutRateWarning(doc:SequenceDocument):string|null {
-  const live=ranges(doc.clips.filter(clip=>doc.tracks.some(track=>track.id===clip.trackId&&track.enabled)),doc.fps);
-  const archived=ranges((doc.cutArchive?.entries??[]).filter(entry=>!entry.sourceRecovery).flatMap(entry=>entry.clips.filter(clip=>entry.tracks.some(track=>track.id===clip.trackId&&track.enabled))),doc.fps);
+  const live=ranges(doc.clips.filter(enabledClipFilter(doc.tracks)),doc.fps);
+  const archived=ranges((doc.cutArchive?.entries??[]).filter(entry=>!entry.sourceRecovery).flatMap(entry=>entry.clips.filter(enabledClipFilter(entry.tracks))),doc.fps);
   let kept=0,original=0;
   for(const key of new Set([...live.keys(),...archived.keys()])){kept+=unionLength(live.get(key)??[]);original+=unionLength([...(live.get(key)??[]),...(archived.get(key)??[])]);}
   if(original===0||kept>=original*.5)return null;

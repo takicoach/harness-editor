@@ -1,0 +1,167 @@
+/* src/app/native/native-shell.css — Orca の型 束 B（2026-12-01）: 設定の全画面（nsp-）・初回の案内（onb-）・ホームの縦タブ（home-rail）・
+   素材置場とサムネの一覧（home-lib-・home-thumbs-）・⌘K の検索窓（cmdk-）。
+   色と寸法は鋼の変数（native-mg.css の --bg-* --fg-* --border --sel-bg --rail-w --icon-size-rail など）だけを使い、新しい色は足さない。
+   持ち主の決まり: 選択は明るい面＋太字、角の丸い要素の下線・左線・光る帯・点線の枠・強い緑は使わない、メニューと窓の出入りに動きを付けない。 */
+
+/* ── 設定の全画面（O1） ─────────────────────────────── */
+.nsp {
+  /* 窓の中のメニュー（z-index 60）より上、図鑑（1200）・チュートリアル（900）より下。 */
+  position: fixed; inset: 0; z-index: 80;
+  display: grid; grid-template-columns: 240px minmax(0, 1fr);
+  background: var(--bg-0); color: var(--fg-0); font-family: var(--font-ui); font-size: var(--fs-body, 13px);
+}
+.nsp-nav {
+  display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto;
+  padding: var(--sp-3, 12px) var(--sp-2, 8px); background: var(--bg-1); border-right: 1px solid var(--border);
+}
+.nsp-back {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--sp-2, 8px); margin-bottom: var(--sp-2, 8px);
+  border: 0; border-radius: 4px; background: transparent; color: var(--fg-2); font: inherit; cursor: pointer; text-align: left;
+}
+.nsp-back:hover { background: var(--bg-3); color: var(--fg-0); }
+.nsp-search {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--sp-2, 8px); margin-bottom: var(--sp-3, 12px);
+  border: 1px solid var(--border); border-radius: 4px; background: var(--bg-0); color: var(--fg-2);
+}
+.nsp-search:focus-within { border-color: var(--border-focus); }
+/* 鋼の節（native-mg.css）の入力欄の枠は詳細度がとても高い（:root :is(...) input）。枠は囲いの側に描くので、ここだけ打ち消す。 */
+.nsp-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0 !important; outline: 0; background: transparent !important; box-shadow: none !important; color: var(--fg-0); font: inherit; }
+.nsp-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--sp-3, 12px); }
+.nsp-group-title { padding: 0 var(--sp-2, 8px); margin-bottom: 2px; font-size: var(--fs-aux, 11.5px); font-weight: 700; color: var(--fg-2); }
+.nsp-nav-item {
+  display: flex; align-items: center; gap: var(--sp-2, 8px); height: 28px; padding: 0 var(--sp-2, 8px);
+  border: 0; border-radius: 4px; background: transparent; color: var(--fg-1); font: inherit; cursor: pointer; text-align: left;
+}
+.nsp-nav-item .ui-icon { color: var(--fg-2); }
+.nsp-nav-item:hover:not(:disabled) { background: var(--bg-3); }
+.nsp-nav-item[aria-current='true'] { background: var(--sel-bg); color: var(--fg-0); font-weight: 700; }
+.nsp-nav-item[aria-current='true'] .ui-icon { color: var(--fg-0); }
+.nsp-nav-item:disabled { color: var(--fg-3); cursor: default; opacity: .55; background: transparent !important; border-color: transparent !important; } /* 鋼の「押せないボタン」の面を打ち消す（一覧は文字の行） */
+.nsp-nav-note { margin: auto 0 0; padding: var(--sp-2, 8px); font-size: var(--fs-aux, 11.5px); color: var(--fg-3); }
+.nsp-main { position: relative; min-width: 0; min-height: 0; overflow-y: auto; }
+.nsp-close { position: sticky; top: var(--sp-3, 12px); float: right; margin: var(--sp-3, 12px) var(--sp-3, 12px) 0 0; z-index: 1; }
+.nsp-content { max-width: 760px; margin: 0 auto; padding: var(--sp-5, 24px) var(--sp-5, 24px) 96px; }
+.nsp-section { padding-top: var(--sp-4, 16px); margin-bottom: var(--sp-5, 24px); scroll-margin-top: var(--sp-3, 12px); }
+.nsp-section[hidden], .nsp-row[hidden] { display: none; }
+.nsp-section-title { margin: 0; font-size: var(--fs-head, 15px); font-weight: 700; color: var(--fg-0); }
+.nsp-section-desc { margin: 4px 0 var(--sp-3, 12px); font-size: var(--fs-body, 13px); color: var(--fg-2); }
+.nsp-rows { border-top: 1px solid var(--border); }
+.nsp-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4, 16px);
+  min-height: 44px; padding: var(--sp-2, 8px) var(--sp-1, 4px); border-bottom: 1px solid var(--border);
+}
+.nsp-row-block { display: block; }
+.nsp-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nsp-row-name { margin: 0; font-size: var(--fs-body, 13px); font-weight: 400; color: var(--fg-0); }
+.nsp-row-desc { font-size: var(--fs-aux, 11.5px); color: var(--fg-2); line-height: 1.5; }
+.nsp-row-control { flex-shrink: 0; display: flex; align-items: center; gap: var(--sp-2, 8px); }
+.nsp-row[data-flash] { background: var(--sel-bg); }
+/* スイッチの名前は行の左に出すので、スイッチの横の文字は読み上げ用にだけ残す。 */
+.nsp-row-control .native-switch-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.nsp-row-block > section, .nsp-row-block > .native-edit-button-settings { padding: 0; margin: 0; border: 0; }
+.nsp-row-block section h3, .nsp-row-block .native-edit-button-settings h3 { margin: 0 0 4px; font-size: var(--fs-body, 13px); font-weight: 400; color: var(--fg-0); }
+.nsp-link { padding: 0; margin-left: 6px; border: 0; background: transparent; color: var(--fg-0); font: inherit; text-decoration: underline; cursor: pointer; }
+.nsp-path { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-aux, 11.5px); color: var(--fg-2); direction: rtl; text-align: left; }
+.nsp-empty { margin: 0 0 var(--sp-4, 16px); color: var(--fg-2); }
+
+/* ── 初回の案内（O2） ───────────────────────────────── */
+/* 重ねの面は .ai-setup-overlay--first-run（ai-setup.css・native-mg.css）。ここは中身だけ。 */
+.onb:focus { outline: none; }
+.onb-card { display: flex; flex-direction: column; width: min(560px, 100%); max-height: 100%; overflow-y: auto; color: var(--fg-0); }
+.onb-progress { display: flex; align-items: center; gap: 4px; margin-bottom: var(--sp-5, 24px); }
+.onb-progress-seg { width: 20px; height: 3px; border-radius: 2px; background: var(--border); }
+.onb-progress-seg[data-done='true'] { background: var(--fg-2); }
+.onb-progress-seg[data-current='true'] { width: 36px; background: var(--fg-0); }
+.onb-progress-label { margin-left: var(--sp-2, 8px); font-size: var(--fs-aux, 11.5px); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.onb-eyebrow { margin: 0 0 4px; font-size: var(--fs-aux, 11.5px); font-weight: 700; color: var(--fg-2); }
+.onb-title { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.3; }
+.onb-title:focus { outline: none; }
+.onb-lead { margin: var(--sp-2, 8px) 0 var(--sp-4, 16px); font-size: var(--fs-body, 13px); color: var(--fg-2); line-height: 1.6; }
+.onb-body { display: flex; flex-direction: column; gap: var(--sp-3, 12px); min-height: 180px; }
+.onb-tiles { display: flex; flex-direction: column; gap: var(--sp-2, 8px); }
+.onb-tiles-row { flex-direction: row; }
+.onb-tiles-row .onb-tile { flex: 1; }
+.onb-tile { display: flex; align-items: center; gap: var(--sp-2, 8px); padding: 0 var(--sp-2, 8px) 0 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-1); }
+.onb-tile[data-selected='true'] { background: var(--sel-bg); border-color: var(--border-strong); }
+.onb-tile[data-selected='true'] strong { font-weight: 800; }
+.onb-tile-pick {
+  flex: 1; display: flex; align-items: center; gap: var(--sp-3, 12px); min-height: 52px; padding: var(--sp-2, 8px) var(--sp-3, 12px);
+  border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.onb-tiles-row .onb-tile-pick { flex-direction: column; justify-content: center; gap: var(--sp-2, 8px); min-height: 88px; text-align: center; }
+.onb-tile-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.onb-tile-text strong { font-size: var(--fs-body, 13px); font-weight: 600; }
+.onb-tile-text span { font-size: var(--fs-aux, 11.5px); color: var(--fg-2); }
+.onb-tile-check { margin-left: auto; }
+.onb-path { display: flex; align-items: center; gap: var(--sp-2, 8px); padding: var(--sp-3, 12px); border: 1px solid var(--border); border-radius: 6px; background: var(--bg-1); color: var(--fg-1); }
+.onb-path span { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-aux, 11.5px); }
+.onb-note { margin: 0; font-size: var(--fs-aux, 11.5px); color: var(--fg-2); line-height: 1.6; }
+.onb-create { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3, 12px); }
+.onb-create-btn { display: inline-flex; align-items: center; gap: 6px; }
+.onb-footer { display: flex; align-items: center; gap: var(--sp-2, 8px); margin-top: var(--sp-5, 24px); padding-top: var(--sp-4, 16px); border-top: 1px solid var(--border); }
+.onb-footer-gap { flex: 1; }
+
+/* ── ホームの縦タブ（O8） ─────────────────────────────── */
+.home-rail {
+  flex: 0 0 var(--rail-w, 40px); width: var(--rail-w, 40px); display: flex; flex-direction: column; justify-content: space-between;
+  padding: 6px 0; border-right: 1px solid var(--border); background: var(--bg-1);
+}
+.home-rail-group { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.home-rail-btn {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--fg-2); cursor: pointer;
+}
+.home-rail-btn:hover { background: color-mix(in srgb, var(--fg-0) 6%, transparent); color: var(--fg-0); }
+.home-rail-btn[aria-current='page'] { background: color-mix(in srgb, var(--fg-0) 10%, transparent); color: var(--fg-0); }
+.home-rail-btn:focus-visible { outline: 1px solid var(--border-focus); outline-offset: 1px; }
+/* 「作業」のベルの点（束 D1）: 終わった作業を見ていない間だけ。7px・動かさない。 */
+.home-rail-btn[data-rail='work'] { position: relative; }
+.home-rail-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--status-attention); box-shadow: 0 0 0 1.5px var(--bg-1); pointer-events: none; }
+
+/* 縦タブの行き先の画面（スライド・サムネ・素材置場） */
+.home-page { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--sp-4, 16px) var(--sp-5, 24px); }
+.home-page-head { display: flex; align-items: baseline; gap: var(--sp-2, 8px); margin-bottom: var(--sp-2, 8px); }
+.home-page-head h1 { margin: 0; font-size: var(--fs-head, 15px); font-weight: 700; color: var(--fg-0); }
+.home-page-count { font-size: var(--fs-aux, 11.5px); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.home-page-lead { margin: 0 0 var(--sp-3, 12px); font-size: var(--fs-aux, 11.5px); color: var(--fg-2); }
+.home-lib-path { display: block; margin-top: 2px; font-family: var(--font-mono); overflow-wrap: anywhere; }
+.home-slides .slides-home { margin: 0; }
+/* 作業の一覧（束 D1）: 行は案件の一覧（.native-project-list）の形をそのまま使う。外の枠だけ、ページの中で伸びるように。 */
+.home-work-list { overflow: visible; max-width: 720px; }
+.home-work-list .ai-mark { flex: none; }
+.home-thumbs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-3, 12px); }
+.home-thumbs-card {
+  display: flex; flex-direction: column; gap: 4px; padding: var(--sp-2, 8px); min-width: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-1); color: var(--fg-0); font: inherit; text-align: left; cursor: pointer;
+}
+.home-thumbs-card:hover { background: var(--bg-3); }
+.home-thumbs-cover { display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; background: var(--bg-2); }
+.home-thumbs-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.home-thumbs-empty { display: grid; place-items: center; width: 100%; height: 100%; color: var(--fg-3); }
+.home-thumbs-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body, 13px); }
+.home-thumbs-meta { font-size: var(--fs-aux, 11.5px); color: var(--fg-2); }
+
+/* ── ⌘K の検索窓（O13） ─────────────────────────────── */
+.cmdk-overlay { position: fixed; inset: 0; z-index: 1300; display: flex; justify-content: center; align-items: flex-start; padding: 12vh var(--sp-4, 16px) 0; background: rgba(0, 0, 0, .28); }
+.cmdk {
+  display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(520px, 76vh); overflow: hidden;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-1); color: var(--fg-0);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 8px 24px rgba(0, 0, 0, .10); font-size: var(--fs-body, 13px);
+}
+:root:not([data-theme=light]) .cmdk { box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.cmdk-search { display: flex; align-items: center; gap: var(--sp-2, 8px); height: 44px; padding: 0 var(--sp-3, 12px); border-bottom: 1px solid var(--border); color: var(--fg-2); }
+.cmdk-input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0 !important; outline: 0; background: transparent !important; box-shadow: none !important; color: var(--fg-0); font: inherit; font-size: 14px; }
+.cmdk-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
+.cmdk-group + .cmdk-group { margin-top: 6px; }
+.cmdk-group-title { padding: 4px var(--sp-2, 8px); font-size: var(--fs-aux, 11.5px); font-weight: 700; color: var(--fg-2); }
+.cmdk-item { display: flex; align-items: center; gap: var(--sp-2, 8px); min-height: 30px; padding: 0 var(--sp-2, 8px); border-radius: 4px; cursor: pointer; }
+.cmdk-item[aria-selected='true'] { background: var(--sel-bg); font-weight: 700; }
+.cmdk-item-icon { flex-shrink: 0; color: var(--fg-2); }
+.cmdk-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdk-item-hint { margin-left: auto; flex-shrink: 0; font-size: var(--fs-aux, 11.5px); font-weight: 400; color: var(--fg-2); }
+.cmdk-item-keys { flex-shrink: 0; margin-left: var(--sp-2, 8px); }
+.cmdk-item-label + .cmdk-item-keys { margin-left: auto; }
+.cmdk-esc { flex-shrink: 0; }
+.cmdk-empty { margin: 0; padding: var(--sp-4, 16px); text-align: center; color: var(--fg-2); }
+/* 検索欄の焦点は囲い（:focus-within の境目）と、いつも焦点のある検索窓で示す。入力欄そのものの焦点の輪は二重になるので消す。 */
+.nsp-search input:focus-visible, .cmdk-input:focus-visible { outline: none !important; }

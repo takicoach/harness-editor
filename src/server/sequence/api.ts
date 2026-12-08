@@ -10,6 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { HttpError, sendJson, sendText } from '../http';
+import { requireEditNotesFor, requireEditNotesForScreen } from '../optionalEditNotes';
 import { libraryDirectory, LibraryError } from '../library/catalog';
 import { prepareLibraryItem } from '../library/prepare';
 import { placeLibraryItems } from '../library/place';
@@ -17,21 +18,23 @@ import { resolveProjectDir } from '../projectRoot';
 import { readJsonBody } from '../readBody';
 import { serveAsset } from '../serveAsset';
 import {serveSequenceAsset} from './serveAsset';
-import {assertBrowsablePath,browseRoots} from '../browsePaths';
+import {resolveBrowsablePath,browseRoots} from '../browsePaths';
 import {registerSequenceReference,reconnectSequenceReference,sequenceReferenceStatus,expectedReferenceFingerprint} from './references';
 import {matchSequenceReference} from './referenceMatch';
 import { SequenceError } from '../../core/sequence/errors';
 import type { EditRequest } from '../../core/sequence/session';
 import { rational } from '../../core/sequence/time';
 import { SequenceStore } from './store';
+import { expectedFormat3CopyName, saveWithFormat3Copy } from './formatBackup';
+import { serverTimingHeader, type CommandTiming } from './commandTiming';
 import {preflightSequenceExport} from './exportPreflight';
+import {exportPublicError,publicExportJob} from './exportPublicError';
 import {exportRequestSchema} from './exportRecords';
 import { sequenceService as service, type SequenceStatusKnown } from './service';
 import { legacyInputFingerprint, migrateSequenceProject } from './migration';
 import { readSequenceComponent } from './components';
 import {prepareNativeTextStyleAssets,textStyleAssetsToRegister} from './textStyles';
-import type { SequenceAsset } from '../../core/sequence/model';
-import { importSequenceAsset, registerAssetOrigin, registeredSequenceAssets, verifiedSequenceAssetPath } from './assets';
+import { importSequenceAsset, registeredSequenceAssets, verifiedSequenceAssetPath, withImportRole } from './assets';
 import { prepareSequenceAudio } from './media';
 import {waveformRequestFromQuery} from './waveform';
 import {respondWaveform,waveformPreparationStatuses} from './waveformJobs';
@@ -42,9 +45,12 @@ import {exportSettingsSchema} from './exportRecords';
 import {canvasExportUnavailable} from './exportCanvasSupport';
 import { assertContentLengthWithin, resolveMaxUploadBytes, streamBodyToTempFile } from '../streamUpload';
 import { assertEditorDeliveryMayApply, assertEditorDeliveryMaySave } from '../editorSaveGuard';
+import { EDITOR_RUN_HEADER } from '../../shared/editorDeliveryGuard';
 import {handleSilenceCutApi} from './silenceCutApi';
 import {handleImportApi} from './importApi';
 import {handleMediaCopyApi} from './mediaCopy/api';
+import {handleVersionsApi} from './versionsApi';
+import {AssetRestoreError,listAssetTrash,moveSequenceAssetToTrash,purgeSequenceAssetTrash,restoreSequenceAssetFromTrash} from './assetTrash';
 import type { EditorAgentService } from '../editorAgentService';
 import { editorChangeSetSchema } from '../../shared/editorCommands';
 import { sequenceEditorRevision } from '../../core/sequence/editorCommands';
@@ -53,10 +59,21 @@ import { collectNativeScriptEditInput,assertNativeScriptEditCurrent } from './sc
 import { scriptEditModificationSchema,resolveScriptEditPlan } from '../../core/scriptEditModification';
 import { sequenceTranscriptions } from './transcriptions';
 import { heavyJobCounts,heavyJobGate } from '../systemLoad';
+import { exchangeRequestPath } from '../projectExchangeWire';
+import { loadProjectExportApi, type ProjectExportApi } from '../optionalProjectExports';
+import { projectExportPrprojAvailable } from '../optionalNativeParts';
+import {REFRAME_FORMATS,type ReframeRatio} from '../../core/sequence/reframe';
+import {createReframedProject} from './reframeProject';
+import { captureSequenceStill } from './stillFrame';
+import {measureClipLoudness} from './clipLoudness';
 
 const legacyBackfillsByService=new WeakMap<object,LegacyCutBackfills>();
 /** 素材の索引だけで答える経路（設計 §2-4）。文書全体・版の判断が要る経路はここに入れない。 */
 const READ_ONLY_ROUTES = ['/asset', '/component', '/audio', '/audio/data', '/waveform', '/waveform/status', '/frames', '/reference/status'];
+const VIDEO_EXPORT_ROUTES = new Set([
+  '/export', '/export/list', '/export/request', '/export/engines', '/export/preflight',
+  '/export/cancel', '/export/status', '/export/input', '/export/verify', '/export/download', '/export/asset', '/export/component',
+]);
 function statusKnown(value: unknown): SequenceStatusKnown | undefined {
   if (value === undefined) return undefined;
   const known = object(value);
@@ -66,9 +83,9 @@ function statusKnown(value: unknown): SequenceStatusKnown | undefined {
   return known as unknown as SequenceStatusKnown;
 }
 /** Keep the saved movie recognizable while avoiding separators and control characters in a filename. */
-export function nativeExportContentDisposition(projectName:string):string {
+export function nativeExportContentDisposition(projectName:string, extension:'mp4'|'mov'='mp4'):string {
   const safe=projectName.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,'_').replace(/[. ]+$/g,'').trim().slice(0,80)||'動画';
-  return `attachment; filename="harness.mp4"; filename*=UTF-8''${encodeURIComponent(`ハーネス_${safe}.mp4`)}`;
+  return `attachment; filename="harness.${extension}"; filename*=UTF-8''${encodeURIComponent(`ハーネス_${safe}.${extension}`)}`;
 }
 /**
  * register-assets で受けた描画部品が、管理領域に保存済みのバイトと一致することを実行前に確かめる。
@@ -87,9 +104,11 @@ async function assertRegisteredComponents(directory: string, command: EditReques
 /** Called inside the existing local-origin guard. No client filesystem paths are accepted. */
 export async function handleSequenceApi(req: IncomingMessage, res: ServerResponse, url: URL, root: string, sessions = service, editor?:EditorAgentService): Promise<boolean> {
   if (url.pathname !== '/api/sequence' && !url.pathname.startsWith('/api/sequence/')) return false;
+  const route = exchangeRequestPath(url.pathname).slice('/api/sequence'.length);
   const controller = new AbortController(), abort = () => controller.abort();
   const closed = () => { if (!res.writableEnded) controller.abort(); };
   req.once('aborted', abort); res.once('close', closed);
+  let projectExportApi: ProjectExportApi | undefined;
   try {
     if(url.pathname==='/api/sequence/reference-match'){
       if(req.method!=='POST')throw new HttpError(405,'素材照合は POST のみ対応します');
@@ -99,10 +118,11 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
     if (!projectId) throw new HttpError(400, 'プロジェクトIDが必要です');
     const directory = resolveProjectDir(root, projectId);
     if (resolve(root) === resolve(directory) || !existsSync(directory)) throw new HttpError(404, '対象のプロジェクトがありません');
-    const route = url.pathname.slice('/api/sequence'.length), method = req.method ?? 'GET';
+    const method = req.method ?? 'GET';
     if(await handleSilenceCutApi(req,res,url,directory,sessions,controller.signal))return true;
     if(await handleImportApi(req,res,url,route,directory,projectId,sessions,controller.signal))return true;
     if(await handleMediaCopyApi(req,res,route,directory,projectId))return true;
+    if(await handleVersionsApi(req,res,route,root,directory,sessions,controller.signal))return true;
     if(route==='/transcribe' || route.startsWith('/transcribe/')) {
       const mutation=['/transcribe','/transcribe/apply','/transcribe/cancel'].includes(route);
       if(method!==(mutation?'POST':'GET'))throw new HttpError(405,'文字起こし操作のメソッドが不正です');
@@ -124,7 +144,62 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       }
       return true;
     }
+    if (route === '/reframe') {
+      if(method!=='POST')throw new HttpError(405,'縦横比の複製は POST のみ対応します。');
+      const body=object(await readJsonBody(req,4096));
+      const sessionId=id(body.sessionId), revision=integer(body.revision);
+      if(typeof body.name!=='string'||typeof body.ratio!=='string'||!Object.hasOwn(REFRAME_FORMATS,body.ratio))
+        throw new HttpError(400,'複製する案件名と縦横比を確認してください。');
+      const current=sessions.open(directory);
+      if(current.sessionId!==sessionId||current.document.revision!==revision||current.externalChange)
+        throw new HttpError(409,'編集中の内容が変わりました。対象を確認してもう一度お試しください。');
+      sendJson(res,200,await createReframedProject(root,directory,current.document,body.name,body.ratio as ReframeRatio,controller.signal));return true;
+    }
+    if (route === '/audio/loudness') {
+      if (method !== 'POST') throw new HttpError(405,'ラウドネスの測定は POST のみ対応します。');
+      const body=object(await readJsonBody(req,4096));
+      const revision=integer(body.revision), clipId=id(body.clipId), documentId=id(body.documentId);
+      const current=sessions.open(directory), document=current.document;
+      if(document.id!==documentId||document.revision!==revision)throw new HttpError(409,'測定前に編集内容が変わりました。');
+      const clip=document.clips.find(item=>item.id===clipId);
+      if(!clip||clip.content.kind!=='audio')throw new HttpError(400,'音声クリップを選んでください。');
+      const measured=await measureClipLoudness(directory,document,clip,controller.signal);
+      const latest=sessions.open(directory);
+      if(latest.sessionId!==current.sessionId||latest.document.revision!==revision)
+        throw new HttpError(409,'測定中に編集内容が変わりました。');
+      sendJson(res,200,measured);return true;
+    }
+    if (route === '/still') {
+      if (method !== 'POST') throw new HttpError(405, 'フレームの書き出しは POST のみ対応します');
+      const body = object(await readJsonBody(req, 4096));
+      const sessionId = id(body.sessionId), revision = integer(body.revision), frame = integer(body.frame);
+      const current = sessions.open(directory);
+      if (current.sessionId !== sessionId || current.document.revision !== revision)
+        throw new HttpError(409, '編集内容が変わりました。プレビューが更新されてからもう一度お試しください');
+      if (frame < 0 || frame >= current.document.sequenceEndFrame || typeof body.bypass !== 'boolean')
+        throw new HttpError(400, '書き出すコマの指定が不正です');
+      const port = req.socket.localPort;
+      if (!port) throw new HttpError(500, 'ローカルサーバーのポートを確認できません');
+      if (!heavyJobGate(false, {counts:heavyJobCounts()}).allowed)
+        throw new HttpError(429, 'ほかの重い処理が進行中です。完了してからフレームを書き出してください');
+      const bytes = await captureSequenceStill(`http://127.0.0.1:${port}`, projectId, current.document, frame, body.bypass, controller.signal);
+      res.writeHead(200, { 'Content-Type':'image/png', 'Content-Length':bytes.byteLength, 'Cache-Control':'no-store' });
+      res.end(bytes);
+      return true;
+    }
+    if (route === '/export/interchange' || route.startsWith('/export/interchange/')) {
+      projectExportApi = loadProjectExportApi();
+      await projectExportApi.handle(req, res, url, route, {
+        directory, projectId, method, signal: controller.signal, openSession: () => sessions.open(directory),
+        prprojAvailable: projectExportPrprojAvailable, serveAsset: serveSequenceAsset,
+        admit: () => {
+          if (!heavyJobGate(false, { counts: heavyJobCounts() }).allowed) throw new HttpError(429, 'ほかの重い処理が進行中です。完了してから書き出してください');
+        },
+      });
+      return true;
+    }
     if (route === '/export' || route.startsWith('/export/')) {
+      if (!VIDEO_EXPORT_ROUTES.has(route)) throw new HttpError(404, '書き出し操作が見つかりません');
       const mutation = route === '/export' || route === '/export/cancel' || route === '/export/preflight';
       if (method !== (mutation ? 'POST' : 'GET')) throw new HttpError(405, '書き出し操作のメソッドが不正です');
       const preflight=async(sessionId:string,revision:number)=>{
@@ -140,19 +215,25 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       }else if (route === '/export') {
         const body = object(await readJsonBody(req)), port = req.socket.localPort;
         if (!port) throw new HttpError(500, 'ローカルサーバーのポートを確認できません');
-        const request=exportRequestSchema.parse({sessionId:id(body.sessionId),expectedRevision:integer(body.expectedRevision),executionId:id(body.executionId),...(body.settings===undefined?{}:{settings:exportSettingsSchema.parse(body.settings)})});
+        const request=exportRequestSchema.parse({sessionId:id(body.sessionId),expectedRevision:integer(body.expectedRevision),executionId:id(body.executionId),...(body.settings===undefined?{}:{settings:exportSettingsSchema.parse(body.settings)}),...(body.queue===undefined?{}:{queue:body.queue})});
         // Recover an already accepted request even if a source went offline later.
         // New requests must pass the same check even when bypassing the UI endpoint.
         if(!exports.lookup(directory,request.executionId)){
           const result=await preflight(request.sessionId,request.expectedRevision);
           if(result.issues.length)throw new HttpError(422,'素材を確認できないため、書き出しを開始していません。\n'+result.issues.map(issue=>`「${issue.name}」: ${issue.message}`).join('\n'));
         }
-        sendJson(res, 200, exports.start(directory, projectId, `http://127.0.0.1:${port}`,
+        const job = await exports.start(directory, projectId, `http://127.0.0.1:${port}`,
           request, () => sessions.open(directory), () => {
             if (!heavyJobGate(false,{counts:heavyJobCounts()}).allowed) throw new HttpError(429,'ほかの重い処理が進行中です。完了してから書き出してください');
-          }));
-      } else if (route === '/export/list') sendJson(res, 200, exports.page(directory,Number(url.searchParams.get('offset')??0),Number(url.searchParams.get('limit')??20)));
-      else if (route === '/export/request') sendJson(res,200,{job:exports.lookup(directory,id(url.searchParams.get('executionId')))??null});
+          });
+        sendJson(res, 200, publicExportJob(job));
+      } else if (route === '/export/list') {
+        const result = exports.page(directory,Number(url.searchParams.get('offset')??0),Number(url.searchParams.get('limit')??20));
+        sendJson(res,200,{ ...result, jobs: result.jobs.map(publicExportJob) });
+      } else if (route === '/export/request') {
+        const job = exports.lookup(directory,id(url.searchParams.get('executionId')));
+        sendJson(res,200,{ job: job ? publicExportJob(job) : null });
+      }
       else if (route === '/export/engines') {
         // Whether this machine can run the canvas engine at all (the resolution is the export screen's to check).
         const reason=canvasExportUnavailable({resolution:'full',quality:'high',engine:'canvas'});
@@ -160,8 +241,8 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       }
       else {
         const jobId = id(url.searchParams.get('job')), job = exports.job(directory, jobId);
-        if (route === '/export/cancel') sendJson(res, 200, exports.cancel(directory, jobId));
-        else if (route === '/export/status') sendJson(res, 200, { ...job.status });
+        if (route === '/export/cancel') sendJson(res, 200, publicExportJob(exports.cancel(directory, jobId)));
+        else if (route === '/export/status') sendJson(res, 200, publicExportJob(job.status));
         else if (route === '/export/input') sendJson(res, 200, { document: job.plan.document, contentHash: job.status.contentHash });
         else if (route === '/export/verify') {
           await exports.download(directory,jobId,controller.signal);sendJson(res,200,{ready:true});
@@ -169,7 +250,7 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
         else if (route === '/export/download') {
           if (job.status.phase !== 'complete' || !job.directory) throw new HttpError(409, '動画の書き出しはまだ完了していません');
           const output=await exports.download(directory,jobId,controller.signal);
-          res.setHeader('Content-Disposition', nativeExportContentDisposition(basename(directory)));
+          res.setHeader('Content-Disposition', nativeExportContentDisposition(basename(directory),output.endsWith('.mov')?'mov':'mp4'));
           serveAsset(res, output, req.headers.range);
         } else if (route === '/export/asset' || route === '/export/component') {
           const asset = job.plan.document.assets.find(asset => asset.id === url.searchParams.get('asset'));
@@ -180,7 +261,24 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       }
       return true;
     }
-    const post = ['/proxy', '/external-edit', '/migrate', '/session', '/session/status', '/session/reload', '/command', '/agent', '/save', '/discard', '/upload', '/register','/reference','/reference/reconnect','/text-styles','/script/alignment','/script/edit-input','/script/edit-review','/legacy-cuts/prepare','/legacy-cuts/adopt','/library/prepare','/library/place'].includes(route);
+    if(route==='/asset-trash'||route.startsWith('/asset-trash/')){
+      // 素材のゴミ箱（assetTrash.ts）。一覧だけ GET、移す・戻す・完全削除は POST。
+      if(route==='/asset-trash'&&method==='GET'){sendJson(res,200,{entries:listAssetTrash(directory)});return true;}
+      if(method!=='POST')throw new HttpError(405,'素材のゴミ箱の操作は POST のみ対応します');
+      const body=object(await readJsonBody(req));
+      if(route==='/asset-trash')sendJson(res,200,{entry:await moveSequenceAssetToTrash(directory,sessions,{sessionId:id(body.sessionId),assetId:id(body.assetId)})});
+      else if(route==='/asset-trash/restore'){
+        try{sendJson(res,200,await restoreSequenceAssetFromTrash(directory,sessions,{sessionId:id(body.sessionId),
+          expectedRevision:integer(body.expectedRevision),executionId:id(body.executionId),entryId:id(body.entryId)},controller.signal));}
+        // ファイルを元の場所に残して断った時は素材を載せる（画面が「外した素材」の枠に入れる）。
+        // 編集の失敗が理由なら code・targets も残す（共通の応答の形と同じ）。
+        catch(error){if(error instanceof AssetRestoreError){sendJson(res,error.status,{error:error.message,...(error.code?{code:error.code,targets:error.targets??[]}:{}),...(error.asset?{asset:error.asset}:{})});return true;}throw error;}
+      }
+      else if(route==='/asset-trash/purge')sendJson(res,200,purgeSequenceAssetTrash(directory,sessions,{sessionId:id(body.sessionId),...(body.entryId===undefined?{}:{entryId:id(body.entryId)}),all:body.all===true}));
+      else throw new HttpError(404,'素材のゴミ箱の操作が見つかりません');
+      return true;
+    }
+    const post = ['/proxy', '/external-edit', '/migrate', '/session', '/session/status', '/session/history', '/session/reload', '/command', '/agent', '/save', '/discard', '/upload', '/register','/reference','/reference/reconnect','/text-styles','/script/alignment','/script/edit-input','/script/edit-review','/legacy-cuts/prepare','/legacy-cuts/adopt','/library/prepare','/library/place'].includes(route);
     const get = ['/proxies', '/external-edits', '', '/assets', '/asset', '/component', '/audio', '/audio/data', '/waveform', '/waveform/status', '/frames', '/legacy-status','/reference/status'].includes(route);
     if (!post && !get) throw new HttpError(404, '新形式のAPIが見つかりません');
     if (method !== (post ? 'POST' : 'GET')) throw new HttpError(405, `この操作は ${post ? 'POST' : 'GET'} のみ対応します`);
@@ -214,7 +312,9 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       return true;
     }
     if (post) {
+      const postStarted = performance.now();
       const body = object(await readJsonBody(req));
+      const bodyMs = performance.now() - postStarted;
       if(route==='/proxy') {
         const current=sessions.inspect(directory,id(body.sessionId));
         const asset=current.document.assets.find(asset=>asset.id===id(body.assetId));
@@ -229,7 +329,7 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       if(route==='/reference'||route==='/reference/reconnect'){
         if(!new SequenceStore(directory).load())throw new HttpError(409,'先に案件を新形式へ移行してください');
         if(typeof body.path!=='string'||!body.path||body.path.length>4096)throw new HttpError(400,'素材の場所が不正です');
-        const source=assertBrowsablePath(body.path,browseRoots());
+        const source=await resolveBrowsablePath(body.path);
         if(route==='/reference'){
           const referenced=await registerSequenceReference(directory,source,basename(source),controller.signal,expectedReferenceFingerprint(body.expectedFingerprint));
           sendJson(res,200,{asset:await withImportRole(directory,referenced,typeof body.role==='string'?body.role:null)});
@@ -277,17 +377,31 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       }
       else if (route === '/agent') {
         const request=editorChangeSetSchema.parse(body.request);
+        requireEditNotesFor(request.sequence?.commands ?? []);
         assertEditorDeliveryMayApply(req.headers,projectId,request,editor);
         sendJson(res,200,sessions.applyEditor(directory,projectId,id(body.sessionId),request));
       }
       else if (route === '/migrate') sendJson(res, 200, await migrateSequenceProject(directory, id(body.executionId), controller.signal));
-      else if (route === '/session') sendJson(res, 200, sessions.open(directory, true));
+      else if (route === '/session') {
+        // 画面が案件を開く時は missingOk を付ける: 新形式の文書が無い（移行の案内を出す）案件を 404 ではなく { document: null } で返す。
+        // 画面は以前、文書の有無を見るために保存済みの文書を GET で丸ごと読んでから、ここでもう一度読んでいた（1 回にする。2026-11-18）。
+        // 404 で返すとブラウザが読み込みの失敗として記録するので、印を付けた時だけ 200 で返す（印の無い呼び出しは今までどおり 404）。
+        try { sendJson(res, 200, sessions.open(directory, true)); }
+        catch (error) { if (body.missingOk === true && error instanceof SequenceError && error.code === 'MISSING_TARGET') sendJson(res, 200, { document: null }); else throw error; }
+      }
       else if (route === '/session/status') sendJson(res, 200, sessions.status(directory, id(body.sessionId), statusKnown(body.known)));
+      else if (route === '/session/history') sendJson(res, 200, sessions.history(directory, id(body.sessionId)));
       else if (route === '/session/reload') sendJson(res, 200, sessions.reload(directory, id(body.sessionId), integer(body.expectedRevision), integer(body.savedRevision), id(body.contentHash), body.onlyIfClean === true));
       else if (route === '/command') {
         const request = editRequest(body);
+        requireEditNotesForScreen([request.command], () => sessions.markerNoteIds(directory, request.sessionId));
         await assertRegisteredComponents(directory, request.command);
-        sendJson(res, 200, sessions.execute(directory, request));
+        // 工程別の所要を Server-Timing に載せる（本文は不変）。ブラウザ側の記録（opTiming）が実行 ID で突き合わせる。
+        const timing: CommandTiming = {}; timing.body = bodyMs;
+        // 第3弾: 画面が手元でも同じ命令を適用している時（omitDocument）は文書を省き、内容ハッシュだけ返す。
+        const state = sessions.execute(directory, request, timing, body.omitDocument === true, body.omitHistory === true);
+        sendJson(res, 200, state, serializeMs => { timing.serialize = serializeMs; timing.total = performance.now() - postStarted;
+          return { 'Server-Timing': serverTimingHeader(timing), 'X-Harness-Execution-Id': request.executionId }; });
       }
       else if(route==='/text-styles') {
         const current=sessions.open(directory);
@@ -310,11 +424,15 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
       else if (route === '/discard') sendJson(res, 200, sessions.discard(directory, id(body.sessionId), integer(body.expectedRevision)));
       else {
         assertEditorDeliveryMaySave(req.headers,projectId,editor,sequenceEditorRevision(id(body.sessionId),integer(body.expectedRevision)));
-        sendJson(res, 200, sessions.save(directory, { sessionId: id(body.sessionId), executionId: id(body.executionId),
-          expectedRevision: integer(body.expectedRevision), expectedSavedRevision: integer(body.expectedSavedRevision) }));
+        // AI の配信（画面が担当の時の保存）は確認の札を付けて来る。版の履歴では AI の節目にする。
+        const aiDelivery=typeof req.headers[EDITOR_RUN_HEADER.toLowerCase()]==='string';
+        sendJson(res, 200, await saveWithFormat3Copy(sessions, directory, { sessionId: id(body.sessionId), executionId: id(body.executionId),
+          expectedRevision: integer(body.expectedRevision), expectedSavedRevision: integer(body.expectedSavedRevision), ...(aiDelivery?{origin:{kind:'ai' as const}}:{}) }));
       }
       return true;
     }
+    // 確認の窓に見せる写しの名前（何も書かない・文書を読み込まない）。
+    if (route === '/format3-copy-name') { sendJson(res, 200, { name: await expectedFormat3CopyName(directory) }); return true; }
     const store = new SequenceStore(directory), readOnly = READ_ONLY_ROUTES.includes(route);
     const savedAssets = readOnly ? store.assetIndex() : null, saved = readOnly ? null : store.load();
     if (route === '') { sendJson(res, 200, saved ?? { document: null }); return true; }
@@ -374,20 +492,17 @@ export async function handleSequenceApi(req: IncomingMessage, res: ServerRespons
   } catch (error) {
     if (controller.signal.aborted) return true;
     if(res.headersSent){res.destroy(error instanceof Error?error:undefined);return true;}
-    const status = error instanceof HttpError ? error.status : error instanceof SequenceError
-      ? error.code === 'REVISION_CONFLICT' ? 409 : error.code === 'MISSING_TARGET' ? 404 : 400 : 422;
-    sendJson(res, status, { error: error instanceof Error ? error.message : '編集データの処理に失敗しました',
-      ...(error instanceof SequenceError ? { code: error.code, targets: error.targets } : error instanceof HttpError && error.reason ? { code: error.reason } : {}) });
+    // Vite の設定バンドルと任意部品が別に評価されたときも、元のエラー種別で返す。
+    const httpError = error instanceof HttpError || projectExportApi?.isHttpError(error) ? error : undefined;
+    const sequenceError = error instanceof SequenceError || projectExportApi?.isSequenceError(error) ? error : undefined;
+    const status = httpError ? httpError.status : sequenceError
+      ? sequenceError.code === 'REVISION_CONFLICT' ? 409 : sequenceError.code === 'MISSING_TARGET' ? 404 : 400 : 422;
+    const detail = error instanceof Error ? error.message : '編集データの処理に失敗しました';
+    const exporting = route === '/export' || route.startsWith('/export/');
+    if (exporting) console.warn('[sequence-export]', route, error);
+    const message = exporting ? exportPublicError(detail) : detail;
+    sendJson(res, status, { error: message,
+      ...(sequenceError ? { code: sequenceError.code, targets: sequenceError.targets } : httpError?.reason ? { code: httpError.reason } : {}) });
     return true;
   } finally { req.off('aborted', abort); res.off('close', closed); }
-}
-
-/**
- * 「BGM として取り込んだ」「効果音として取り込んだ」を素材の由来に残す（B の分類規則 5）。
- * 音声だけの素材に限る。映像を持つ素材や LUT では何も書かない。
- */
-async function withImportRole(directory: string, asset: SequenceAsset, role: string | null): Promise<SequenceAsset> {
-  if (role !== 'music' && role !== 'effect') return asset;
-  if (asset.kind !== 'media' || asset.streams.some(stream => stream.kind === 'video') || !asset.streams.some(stream => stream.kind === 'audio')) return asset;
-  return registerAssetOrigin(directory, asset.id, {kind: 'import', role});
 }

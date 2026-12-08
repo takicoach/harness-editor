@@ -327,3 +327,18 @@ for(const trimEnd of [118,119,120])it(`protects a saved hidden boundary after pr
  expect(d.sequenceEndFrame).toBe(119);expect(d.cutArchive!.entries[0]!.trackBoundaries!.find(b=>b.trackId==='ba-track')!.boundary.hintFrame).toBe(130);
  const before=sequenceContentBytes(d);expect(()=>restore(d)).toThrow('連動素材の配置が復元範囲と両立しないため、先に配置を調整してください');expect(sequenceContentBytes(d)).toBe(before);expect(sequenceContentBytes(parseSequence(serializeSequence(d)))).toBe(before);
 });
+
+// C1 M-1: a band without rippleScope moves unbound edit notes by the completion growth (delta), as before stage 3d.
+it('moves an unbound edit note of a band without a track scope by the completion growth, not by the insertion length',()=>{
+  const cutDocument=speed(cut(register(fixed())));
+  const noted=apply(cutDocument,{type:'add-edit-note',at:'2026-10-25T00:00:00.000Z',frame:5,text:'指示'});
+  const entry=noted.cutArchive!.entries[0]!;
+  expect(entry.rippleScope).toBeUndefined();
+  const insertion=previewCutRestoration(noted,entry.id).durationFrames;
+  const restored=restore(noted,undefined,0);
+  const delta=restored.sequenceEndFrame-noted.sequenceEndFrame;
+  // The insertion length and the completion growth differ here, so the two rules disagree.
+  expect(delta).toBeGreaterThan(0);
+  expect(delta).not.toBe(insertion);
+  expect(restored.editNotes!.map(note=>note.frame)).toEqual([5+delta]);
+});

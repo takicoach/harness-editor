@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -37,6 +37,38 @@ function stopServer(child) {
   });
 }
 
+test('desktop shelf switching preserves existing files and can show a missing shelf', async t => {
+  const scratch = await mkdtemp(join(tmpdir(), 'harness-desktop-shelf-'));
+  t.after(() => rm(scratch, {recursive:true, force:true}));
+  const root = join(scratch, 'projects'), project = join(root, 'case');
+  const generated = join(project, 'out', 'cut-filter-existing.txt');
+  await mkdir(join(project, 'src', 'テロップテンプレート'), {recursive:true});
+  await mkdir(join(project, 'out'));
+  await writeFile(join(project, 'src', 'videoConfig.ts'), '');
+  await writeFile(join(project, 'src', 'テロップテンプレート', 'telopData.ts'), '');
+  await writeFile(generated, 'leave this file where it is');
+  const env = {
+    ...process.env, HARNESS_DESKTOP_CACHE:join(scratch, 'cache'), HARNESS_DESKTOP_PORT:'0',
+    HARNESS_DESKTOP_MANAGES_PROJECT_ROOT:'1', HARNESS_DESKTOP_SHELF_SWITCH:'1', SME_NO_OPEN:'1',
+  };
+  const existing = await startServer({...env, HARNESS_PROJECT_ROOT:root});
+  try { assert.equal(await readFile(generated, 'utf8'), 'leave this file where it is'); }
+  finally { assert.equal(await stopServer(existing.child), 0); }
+  const missingPath = join(scratch, 'missing');
+  const missing = await startServer({...env, HARNESS_PROJECT_ROOT:missingPath});
+  try {
+    const response = await fetch(`${missing.origin}/api/projects`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {root:missingPath, projects:[]});
+    for (const route of ['create-project?native=1&name=New&video=test.mp4', 'create-project-empty?native=1&name=New', 'create-project-images?native=1&name=New']) {
+      const create = await fetch(`${missing.origin}/api/${route}`, {method:'POST', body:'sample'});
+      assert.equal(create.status, 409, await create.clone().text());
+      assert.equal((await create.json()).reason, 'PROJECT_ROOT_UNAVAILABLE');
+    }
+    await assert.rejects(access(missingPath), {code:'ENOENT'});
+  } finally { assert.equal(await stopServer(missing.child), 0); }
+});
+
 test('desktop server: AI terminal loads node-pty after the config loader has finished', async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'harness-desktop-server-'));
   const env = {
@@ -68,3 +100,37 @@ test('desktop server: AI terminal loads node-pty after the config loader has fin
   }
   assert.equal(exitCode, 0, 'server shuts down cleanly on the shutdown message');
 });
+
+// 2026-10-20: 同梱アプリの画面は本番ビルドで配る（開発ビルドのままだと React の二重描画と検査で操作→描画が約 1.5 倍遅い）。
+test('desktop server: serves the client as a production build (React production, mode production)', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'harness-desktop-server-prod-'));
+  const env = {
+    ...process.env,
+    HARNESS_DESKTOP_CACHE: join(scratch, 'cache'),
+    HARNESS_PROJECT_ROOT: join(scratch, 'projects'),
+    HARNESS_DESKTOP_PORT: '0',
+    SME_NO_OPEN: '1',
+  };
+  delete env.NODE_ENV;   // アプリと同じく未指定で起動する（server.mjs が production を既定にする）
+  const {child, origin} = await startServer(env);
+  let exitCode;
+  try {
+    const main = await (await fetch(`${origin}/src/app/main.tsx`)).text();
+    // 変換後の入口から React DOM の事前バンドルの URL を取り、その中身が本番版（react-dom.production）であることを見る。
+    const dep = main.match(/from\s+"([^"]*react-dom_client[^"]*)"/)?.[1];
+    assert.ok(dep, `react-dom の依存 URL が見つかりません\n${main.slice(0, 800)}`);
+    const wrapper = await (await fetch(`${origin}${dep}`)).text();
+    // client.js は薄い包みで、本体は import 先のチャンクにある。包みと import 先をまとめて見る。
+    const chunks = [...wrapper.matchAll(/from\s+"([^"]+)"/g)].map(m => m[1]);
+    const bodies = await Promise.all(chunks.map(async url => (await fetch(url.startsWith('http') ? url : `${origin}${url}`)).text()));
+    const reactDom = [wrapper, ...bodies].join('\n');
+    assert.match(reactDom, /react-dom\.production/);
+    assert.doesNotMatch(reactDom, /react-dom\.development/);
+    // 自前のコードの import.meta.env は開発サーバーでは実行時に差し込まれる（文字列では見えない）ので、ここでは React の本番版だけを見る。
+  } finally {
+    exitCode = await stopServer(child);
+    await rm(scratch, {recursive: true, force: true});
+  }
+  assert.equal(exitCode, 0, 'server shuts down cleanly on the shutdown message');
+});
+

@@ -12,7 +12,7 @@ import {isEscape} from './keyboard';
  * `.native-workspace` へポータルし、起点ボタンの getBoundingClientRect() から position:fixed で位置を
  * 計算する。下端が viewport を超えるなら上開き、高さは viewport 内に収めて overflow:auto にする。
  */
-export function NativeViewMenu({children,label='表示'}:{children:ReactNode;label?:string}){
+export function NativeViewMenu({children,label='表示',iconOnly=false}:{children:ReactNode;label?:string;iconOnly?:boolean}){
   const [open,setOpen]=useState(false);
   const id=useId();
   const trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
@@ -62,7 +62,7 @@ export function NativeViewMenu({children,label='表示'}:{children:ReactNode;lab
     return()=>{window.removeEventListener('resize',again);document.removeEventListener('scroll',again,true);};
   },[open,measure]);
   return <div className="native-view-menu">
-    <button ref={trigger} type="button" className="btn-secondary" aria-expanded={open} aria-controls={open?id:undefined} aria-haspopup="true" data-tip="表示の設定" onClick={()=>setOpen(value=>!value)}><Icon name="sliders"/>{label}</button>
+    <button ref={trigger} type="button" className={iconOnly ? "btn-secondary native-toggle-icon" : "btn-secondary"} aria-label={label} aria-expanded={open} aria-controls={open?id:undefined} aria-haspopup="true" data-tip={iconOnly ? label : "表示の設定"} data-tip-side={iconOnly ? "left" : undefined} onClick={()=>setOpen(value=>!value)}><Icon name="sliders"/>{!iconOnly && label}</button>
     {open&&box&&createPortal(<div id={id} ref={panel} className="native-view-menu-panel" role="group" aria-label={label}
       style={{position:'fixed',right:box.right,maxHeight:box.maxHeight,overflow:'auto',...(box.top!==undefined?{top:box.top}:{bottom:box.bottom})}}>
       {children}

@@ -307,7 +307,7 @@ export function useRenderJob(projectId: string): UseRenderJobReturn {
    * `renderJobs.cancel()` が対象ジョブを見つけられず 404 で捨てられ、直後に登録された
    * ジョブは誰にも止められないまま最後まで走る——押したキャンセルが黙って無効になる。
    * （実測: フルスイート e2e で POST の往復が 44ms を超えた回に再現。
-   *  tests/render-button.spec.ts の回帰テストが POST を遅延させて決定論的に再現する。）
+   *  旧 tests/render-button.spec.ts（2026-10-15 に退役）の回帰テストが POST を遅延させて決定論的に再現していた。）
    * 保留しておき、POST が着地して初めてジョブが実在する時点で送り直す。
    */
   const cancelPendingRef = useRef(false);

@@ -1,3 +1,5 @@
+import {collectOwnershipMaterials,createDocumentOwnershipIds} from './rippleOwnershipContext';
+import {seedOwnershipV2} from './rippleOwnershipV2';
 import {describe,it,expect} from 'vitest';
 import {applySequenceCommand} from './commands';
 import {rational as r} from './time';
@@ -166,4 +168,43 @@ describe('explicit detached continuation ownership',()=>{
   for(const l of captionLedgers(d))l.baselineProjection.inputKey=captionProjectionKey(d,l,l.baselineProjection.snapshotKey);
   expect(()=>validateSequenceDocument(d)).toThrow();expect(()=>serializeSequence(d)).toThrow();expect(()=>parseSequence(JSON.stringify(d))).toThrow();
  });
+});
+
+it('O4-B13 explicitly deleting only a visible caption part keeps its latent sibling through reload',()=>{
+  const d=registered();d.clips[2]!.startFrame=2;d.clips[2]!.durationFrames=1;d.clips[2]!.clock.duration=r(1);
+  if(d.clips[2]!.anchor?.kind!=='source')throw new Error('anchor missing');d.clips[2]!.anchor.sourceStart=r(4);d.clips[2]!.anchor.sourceEnd=r(6);
+  const upgraded=applySequenceCommand(d,{type:'upgrade-native-speed'}),ledger=captionLedgers(upgraded)[0]!;
+  ledger.parts[0]!.intentStart=r(3);ledger.parts[0]!.intentEnd=r(5);refreshCaptionBaselines(upgraded);validateSequenceDocument(upgraded);
+  const split=applySequenceCommand(upgraded,{type:'split',clipIds:['video'],frame:2}),parts=captionLedgers(split)[0]!.parts;
+  expect(parts.map(p=>captionPartWindow(split,p))).toEqual([{startFrame:2,endFrame:2},{startFrame:2,endFrame:3}]);
+  const result=parseSequence(serializeSequence(applySequenceCommand(split,{type:'delete',clipIds:[parts[1]!.reservedRenderId],linked:false})));
+  expect(captionLedgers(result)[0]!.parts).toEqual([parts[0]]);
+  expect(result.clips.some(c=>c.id===parts[0]!.reservedRenderId)).toBe(false);
+  expect(result.clips.filter(c=>c.speed?.kind==='main')).toHaveLength(2);
+});
+
+it.each([2,3,null])('O4-B14 declared caption F%s partitions through real split into latent/visible ownership',floor=>{
+  const d=registered();d.clips[2]!.startFrame=2;d.clips[2]!.durationFrames=1;d.clips[2]!.clock.duration=r(1);
+  if(d.clips[2]!.anchor?.kind!=='source')throw new Error('anchor missing');d.clips[2]!.anchor.sourceStart=r(4);d.clips[2]!.anchor.sourceEnd=r(6);
+  let before=applySequenceCommand(d,{type:'upgrade-native-speed'});const ledger=captionLedgers(before)[0]!;
+  ledger.parts[0]!.intentStart=r(3);ledger.parts[0]!.intentEnd=r(5);refreshCaptionBaselines(before);validateSequenceDocument(before);
+  const {materials}=collectOwnershipMaterials(before),ids=createDocumentOwnershipIds(before);
+  const root=seedOwnershipV2({materials,reference:{endFrame:4,speedAxis:'main-offset'}},ids),caption=materials.find(m=>m.binding.kind==='caption-part')!;
+  root.tracks=root.tracks.filter(t=>t.trackId!=='t');
+  // Explicit valid input boundary values. The actual split/delete commands,
+  // not this test setup, must distribute the credit to its source descendant.
+  if(floor!==null){const owner=root.owners.find(o=>o.binding.kind==='caption-part')!;root.tracks.push({trackId:'t',credits:[{id:ids.fresh('credit'),endFrame:floor,speedAxis:'main-offset',owner:{kind:'known',ownerId:owner.id}}]});}
+  expect(caption.binding.kind).toBe('caption-part');before={...before,schemaVersion:3,rippleCompletion:root};validateSequenceDocument(before);
+  const split=parseSequence(serializeSequence(applySequenceCommand(before,{type:'split',clipIds:['video'],frame:2}))),parts=captionLedgers(split)[0]!.parts;
+  if(split.rippleCompletion?.version!==2)throw new Error('ownership missing');
+  const ownerFor=(part:string)=>split.rippleCompletion!.version===2?split.rippleCompletion!.owners.find(o=>o.binding.kind==='caption-part'&&o.binding.partId===part):undefined;
+  const credits=split.rippleCompletion.tracks.find(t=>t.trackId==='t')?.credits??[];
+  expect(parts.map(p=>captionPartWindow(split,p))).toEqual([{startFrame:2,endFrame:2},{startFrame:2,endFrame:3}]);
+  expect(credits.map(c=>[c.endFrame,c.speedAxis,c.owner.kind==='known'?c.owner.ownerId:null])).toEqual(floor===null?[]:[[floor,'main-offset',ownerFor(parts[floor===2?0:1]!.partId)!.id]]);
+  expect(parts.map(p=>ownerFor(p.partId)!.opaqueGroups)).toEqual([[],[]]);
+  const deleted=parseSequence(serializeSequence(applySequenceCommand(split,{type:'delete',clipIds:[parts[1]!.reservedRenderId],linked:false})));
+  expect(captionLedgers(deleted)[0]!.parts).toEqual([parts[0]]);
+  if(deleted.rippleCompletion?.version!==2)throw new Error('ownership missing');
+  expect(deleted.rippleCompletion.tracks.find(t=>t.trackId==='t')?.credits??[]).toEqual(credits);
+  const owner=credits[0]?.owner;if(owner?.kind==='known')expect(deleted.rippleCompletion.owners.find(o=>o.id===owner.ownerId)?.binding.kind).toBe(floor===2?'caption-part':'history');
 });

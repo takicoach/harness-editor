@@ -1,10 +1,10 @@
 import type { SequenceAsset, SequenceDocument } from '../../core/sequence/model';
+import { enabledClipFilter } from '../../core/sequence/clipEnabled';
 import type { FrameRetention } from './mp4FrameSource';
 import type { Rational } from '../../core/sequence/time';
 
-/** Export only (export speed design, stage 2). The export
- * runner passes the minimum frames per source to the drawing page as retain=N; the
- * preview never sets it and keeps the 64 MiB byte budget alone. */
+/** The export runner passes the minimum frames per source as retain=N. The
+ * decoder's Windows frame limit also applies to export sources. */
 export const EXPORT_RETAIN_FRAMES = 8;
 /** One source's ceiling even when minFrames asks for more (8K RGBA is 132 MB a frame). */
 export const EXPORT_SOURCE_MAX_BYTES = 512 * 1024 * 1024;
@@ -38,11 +38,11 @@ export interface FrameSpan { start: number; end: number }
 /** Half-open frame spans in which each source is drawn: the video clips of enabled tracks,
  * exactly the clips ScenePlan.frame() returns as visuals. */
 export function videoSourceUses(document: SequenceDocument): Map<string, FrameSpan[]> {
-  const enabled = new Set(document.tracks.filter(track => track.enabled).map(track => track.id));
+  const enabled=enabledClipFilter(document.tracks);
   const spans = new Map<string, FrameSpan[]>();
   for (const clip of document.clips) {
     const content = clip.content;
-    if (content.kind !== 'video' || !enabled.has(clip.trackId) || clip.durationFrames <= 0) continue;
+    if (content.kind !== 'video' || !enabled(clip) || clip.durationFrames <= 0) continue;
     const asset = document.assets.find(value => value.id === content.assetId);
     if (!asset) continue;
     const key = videoSourceKey(asset, content.streamIndex), list = spans.get(key) ?? [];

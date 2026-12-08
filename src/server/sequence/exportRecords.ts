@@ -1,7 +1,9 @@
+import { nativeExportOutputName, VIDEO_BITRATES_MBPS, type NativeExportBitrate } from '../../shared/nativeExport';
 import { createHash,randomUUID } from 'node:crypto';
 import { closeSync,existsSync,fsyncSync,linkSync,lstatSync,mkdirSync,openSync,readFileSync,readdirSync,renameSync,rmSync,writeFileSync } from 'node:fs';
 import { createReadStream } from 'node:fs';
-import { lstat,stat } from 'node:fs/promises';
+import { lstat,mkdir,stat,statfs } from 'node:fs/promises';
+import { UNRESPONSIVE_READ_MS, UnresponsiveFileError, watchedFs } from './fsWatch';
 import { basename,join } from 'node:path';
 import { z } from 'zod';
 import type { SequenceDocument } from '../../core/sequence/model';
@@ -11,22 +13,24 @@ import { HttpError } from '../http';
 import {isValidRenderOutputName,targetResolution} from '../../shared/renderPreset';
 
 const id=z.string().min(1).max(128),integer=z.number().int().nonnegative().safe(),hash=z.string().regex(/^[a-f0-9]{64}$/);
-export const exportSettingsSchema=z.object({resolution:z.enum(['full','1080p','720p']),quality:z.enum(['high','standard','light']),engine:z.literal('canvas').optional()}).strict();
+const baseExportSettings={resolution:z.enum(['full','1080p','720p']),quality:z.enum(['high','standard','light']),engine:z.enum(['canvas','screenshot']).optional()};
+export const exportSettingsSchema=z.object({...baseExportSettings,container:z.literal('mov').optional(),
+  bitrateMbps:z.custom<NativeExportBitrate>(value=>(VIDEO_BITRATES_MBPS as readonly unknown[]).includes(value)).optional()}).strict();
 const outputResolutionSchema=z.object({width:integer.positive(),height:integer.positive()}).strict();
 const oldRequestSchema=z.object({sessionId:id,expectedRevision:integer,executionId:id}).strict();
-export const exportRequestSchema=oldRequestSchema.extend({settings:exportSettingsSchema.optional()});
+export const exportRequestSchema=oldRequestSchema.extend({settings:exportSettingsSchema.optional(),queue:z.literal(true).optional()});
 export type ExportRequest=z.infer<typeof exportRequestSchema>;
 /** An immutable legacy edit is not a saved native editing session. */
 export const legacySnapshotRequestSchema=z.object({kind:z.literal('legacy-snapshot'),sourceFingerprint:hash,snapshotHash:hash,
-  expectedRevision:integer,executionId:id,settings:exportSettingsSchema,outputName:z.string().refine(isValidRenderOutputName)}).strict();
+  expectedRevision:integer,executionId:id,settings:z.object(baseExportSettings).strict(),outputName:z.string().refine(isValidRenderOutputName)}).strict();
 export type LegacySnapshotExportRequest=z.infer<typeof legacySnapshotRequestSchema>;
 const statusSchema=z.object({id,projectId:z.string().min(1).max(256),revision:integer,contentHash:hash,executionId:id.nullable(),
   phase:z.enum(['queued','preparing','audio','rendering','finalizing','complete','cancelled','failed']),completedFrames:integer,totalFrames:integer,
-  createdAt:z.string().datetime(),finishedAt:z.string().datetime().optional(),audioProgress:z.number().min(0).max(1).optional(),error:z.string().optional(),downloadUrl:z.string().optional(),historical:z.boolean().optional(),settings:exportSettingsSchema.optional(),outputResolution:outputResolutionSchema.optional()}).strict();
+  createdAt:z.string().datetime(),finishedAt:z.string().datetime().optional(),audioProgress:z.number().min(0).max(1).optional(),error:z.string().optional(),notice:z.string().max(500).optional(),downloadUrl:z.string().optional(),historical:z.boolean().optional(),settings:exportSettingsSchema.optional(),outputResolution:outputResolutionSchema.optional()}).strict();
 const outputSchema=z.object({sha256:hash,bytes:integer,verificationHash:hash}).strict();
 const recordSchema=z.discriminatedUnion('version',[
   z.object({version:z.literal(3),request:legacySnapshotRequestSchema,ownerPid:integer,status:statusSchema.extend({settings:exportSettingsSchema,outputResolution:outputResolutionSchema}),output:outputSchema.optional()}).strict(),
-  z.object({version:z.literal(2),request:oldRequestSchema.extend({settings:exportSettingsSchema}),ownerPid:integer,status:statusSchema.extend({settings:exportSettingsSchema,outputResolution:outputResolutionSchema}),output:outputSchema.optional()}).strict(),
+  z.object({version:z.literal(2),request:exportRequestSchema.extend({settings:exportSettingsSchema}),ownerPid:integer,status:statusSchema.extend({settings:exportSettingsSchema,outputResolution:outputResolutionSchema}),output:outputSchema.optional()}).strict(),
   z.object({version:z.literal(1),request:oldRequestSchema,ownerPid:integer,status:statusSchema,output:outputSchema.optional()}).strict(),
   z.object({version:z.literal(0),request:z.null(),ownerPid:z.literal(0),status:statusSchema,
     legacy:z.object({resultHash:hash.nullable(),inputHash:hash}).strict(),output:outputSchema.optional()}).strict(),
@@ -72,11 +76,37 @@ export function persistExport(directory:string,record:ExportRecord,exclusive=fal
   }
   finally{rmSync(temporary,{force:true});}
 }
+export async function assertQueuedExportSpace(root:string,document:SequenceDocument):Promise<void> {
+  const limitMs=UNRESPONSIVE_READ_MS;
+  let fs;
+  try {
+    let parent=root;
+    for(const part of ['.harness','exports']){
+      const path=join(parent,part);
+      await watchedFs('write',path,()=>mkdir(path).catch(error=>{
+        if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;
+      }),{limitMs});
+      const info=await watchedFs('lstat',path,()=>lstat(path),{limitMs});
+      if(!info.isDirectory()||info.isSymbolicLink())throw new Error('書き出し記録の保存先が不正です');
+      parent=path;
+    }
+    fs=await watchedFs('statfs',parent,()=>statfs(parent),{limitMs});
+  }
+  catch(error){
+    if(error instanceof UnresponsiveFileError)throw new HttpError(503,'書き出し先が応答しません。保存先の接続を確かめてください');
+    throw error;
+  }
+  const available=fs.bavail*fs.bsize;
+  // Some volumes report zero instead of a usable measurement. The actual write still checks ENOSPC.
+  if(available>0&&available<Buffer.byteLength(serializeSequence(document))+64*1024)
+    throw new HttpError(507,'ディスクの空きが足りません。空きを増やしてからキューに追加してください');
+}
 export function createExportRecord(root:string,record:ExportRecord,document:SequenceDocument):string {
   const parent=exportFolder(root,true),directory=join(parent,record.status.id),temporary=join(parent,`.pending-${randomUUID()}`);
+  const content=serializeSequence(document);
   mkdirSync(temporary);
   try {
-    syncFile(join(temporary,'input.json'),serializeSequence(document),true);persistExport(temporary,record);
+    syncFile(join(temporary,'input.json'),content,true);persistExport(temporary,record);
     if(existsSync(directory))throw new HttpError(409,'同じ書き出しIDが既に存在します。記録を確認してください');
     renameSync(temporary,directory);syncFolder(parent);return directory;
   }finally{rmSync(temporary,{recursive:true,force:true});}
@@ -156,7 +186,7 @@ const verified=new Map<string,string>();
 export async function verifiedExportOutput(root:string,record:ExportRecord,signal?:AbortSignal):Promise<string> {
   if(record.status.phase!=='complete'||!record.output)throw new HttpError(409,'動画の書き出しはまだ完了していません');
   readExportInput(root,record);
-  const directory=exportDirectory(root,record.status.id),file=join(directory,'output.mp4');
+  const directory=exportDirectory(root,record.status.id),file=join(directory,nativeExportOutputName(record.status.settings));
   const verificationBytes=readRegular(join(directory,'verification.json'),2*1024*1024);
   if(digest(verificationBytes)!==record.output.verificationHash)throw new Error('書き出しの検証結果が変更されています');
   if(hasFrozenSettings(record))assertVerifiedSettings(JSON.parse(verificationBytes),record.request.settings,record.status.outputResolution);

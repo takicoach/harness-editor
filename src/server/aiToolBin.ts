@@ -1,15 +1,17 @@
 /**
- * AI ツール（claude / codex）実行ファイルの検出と版チェック。
+ * AI ツール（claude / codex / agy）実行ファイルの検出と版チェック。
  * **claude 専用ではない** — ツールは AiToolAdapter で渡す。
  * 探索順: (1) テスト用差し替え口 → (2) PATH 上の which/where（普段使う版を最優先）→
- * (3) 既知の置き場（~/.local/bin 等） → (4) エディタ管理ディレクトリ（.claude-runtime・
- * 自動導入対象のツールのみ） → (5) ログインシェル（最後の手段）。
- * 検出のみを担い、導入は claudeInstallJob が行う。
+ * (3) 既知の置き場（~/.local/bin 等） → (4) 管理フォルダの今の版（managedTools.ts の current.json）→
+ * (4') 旧の共用の置き場（<管理フォルダ>/node_modules/.bin） → (5) ログインシェル（最後の手段）。
+ * 最低の版（minVersion）より古い候補は飛ばして次を見る（全部古ければ最初の候補）。
+ * 検出のみを担い、導入は toolInstallJob が行う。
  */
 import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import type { AiToolAdapter } from './aiTools';
+import { legacyManagedBin, managedBin, managedRuntimeDir, managedVersionDir, readCurrent } from './managedTools';
 
 /**
  * `execFile` を手で Promise 化する（`promisify(execFile)` は使わない）。
@@ -65,7 +67,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, onTimeout: T): Promise<T> 
 
 /**
  * ツール名として受け付ける形。**外部プロセスの起動経路に入る前に**弾く（Critical 1）。
- * 現行の binName（claude / codex）は全てこの形。空白・引用符・`;`・`$` などを含む名前は
+ * 現行の binName（claude / codex / agy）は全てこの形。空白・引用符・`;`・`$` などを含む名前は
  * ログインシェル経路で意味を持ちうるため、探索そのものを行わない。
  */
 const SAFE_BIN_NAME = /^[A-Za-z0-9._-]+$/;
@@ -88,7 +90,8 @@ export interface ToolLocation {
   args: string[];
   /** 採用した実行ファイルの絶対パス。UI の「見つかった場所」に出す。 */
   path: string;
-  source: 'test-override' | 'path' | 'known-dir' | 'managed' | 'login-shell';
+  /** 'managed' は管理フォルダの今の版（current.json が指す版）、'managed-legacy' は旧の共用の置き場。 */
+  source: 'test-override' | 'path' | 'known-dir' | 'managed' | 'managed-legacy' | 'login-shell';
 }
 export type ToolStatus = 'ready' | 'outdated' | 'missing' | 'unverified';
 
@@ -103,6 +106,8 @@ export interface FindToolOptions {
    * （Important 7）。本番経路では使わない。
    */
   bypassCache?: boolean;
+  /** 候補ごとの版の確かめ（`--version`）の差し替え口。注入した時は版のキャッシュを使わない（checkToolVersion と同じ）。 */
+  exec?: (file: string, args: string[]) => Promise<string>;
 }
 
 /**
@@ -112,16 +117,11 @@ export interface FindToolOptions {
 const BIN_OVERRIDE_ENV: Record<string, string> = {
   claude: 'SME_CLAUDE_BIN',
   codex: 'SME_CODEX_BIN',
+  antigravity: 'SME_AGY_BIN',
 };
 
-export function managedRuntimeDir(editorDir: string): string {
-  return process.env.HARNESS_MANAGED_AI_DIR || join(editorDir, '.claude-runtime');
-}
-
-function managedToolPath(tool: AiToolAdapter, editorDir: string): string {
-  const bin = process.platform === 'win32' ? `${tool.binName}.cmd` : tool.binName;
-  return join(managedRuntimeDir(editorDir), 'node_modules', '.bin', bin);
-}
+// 管理フォルダの形は managedTools.ts に置く（導入の仕事と共有するため）。既存の呼び出し元のためにここからも出す。
+export { managedRuntimeDir };
 
 /** ランチャー経由でない起動でも見つかるように、実績のある置き場を並べる（PATH の次に見る）。 */
 export function knownToolDirs(env: NodeJS.ProcessEnv): string[] {
@@ -131,6 +131,7 @@ export function knownToolDirs(env: NodeJS.ProcessEnv): string[] {
   const home = env.HOME ?? env.USERPROFILE ?? '';
   const fromHome = (...parts: string[]): string => (home === '' ? '' : join(home, ...parts));
   const appData = env.APPDATA ?? '';
+  // ~/.local/bin は Antigravity（agy）の導入スクリプトの置き場でもある（2026-11-28 に実機の ~/.local/bin/agy で確かめた）。
   const dirs = process.platform === 'win32'
     ? [appData === '' ? '' : join(appData, 'npm'), fromHome('AppData', 'Roaming', 'npm')]
     : [fromHome('.local', 'bin'), fromHome('.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin',
@@ -215,7 +216,7 @@ let cacheGeneration = 0;
 
 /**
  * findTool / checkToolVersion のキャッシュを明示的に無効化する。
- * - claudeInstallJob が導入完了（exit code 0）を検知した箇所から呼ぶ（「導入したのに
+ * - toolInstallJob が導入を終えた箇所（成功・失敗とも）から呼ぶ（「導入したのに
  *   『入っていません』と出る」を防ぐ。TTL 満了を待たせない）。
  * - テストからも呼べるようにしてある。各テストの前後で呼ぶことで、tool.id が同じでも
  *   editorDir・loc が違う別テストの結果を誤って再利用しない。
@@ -242,29 +243,51 @@ async function findToolUncached(tool: AiToolAdapter, opts: FindToolOptions): Pro
   const accept = (file: string | null, source: ToolLocation['source']): ToolLocation | null =>
     file !== null && file !== '' && isAbsolute(file) && executable(file)
       ? { file: resolve(file), args: [], path: resolve(file), source } : null;
+  // 計画 B1 Task 2: 各候補は、実行できる事に加えて、版が最低の版以上の時だけ採る。
+  // PC に古い claude・codex があっても、管理フォルダの新しい版で起動できるようにするため
+  // （古い版は起動の引数を知らずに落ちる）。版を読めない候補は採る（今の 'unverified' の扱い）。
+  // 全部が古い時は最初に見つかった候補を返す（呼び出し側が「古い」と出す。今と同じ）。
+  // 版の確かめは checkToolVersion と同じ --version の実行・キャッシュを使うので、
+  // この後に呼び出し側が同じ候補の checkToolVersion を呼んでも、もう 1 回は走らない。
+  let firstOutdated: ToolLocation | null = null;
+  const tried = new Set<string>();
+  const take = async (loc: ToolLocation | null): Promise<ToolLocation | null> => {
+    if (loc === null || tried.has(loc.file)) return null;
+    tried.add(loc.file);
+    if (tool.minVersion === null) return loc;
+    const version = await checkToolVersion(tool, loc, { exec: opts.exec, bypassCache: opts.bypassCache });
+    if (version.ok === false) { firstOutdated ??= loc; return null; }
+    return loc;
+  };
   // (2) PATH。ユーザーが普段使う版を最優先する。which/where の結果も**候補にすぎない**ので
   // 他の段と同じく accept() を通す（Windows の `where` は cwd を先に見る・stale な
   // シムを返す等があり、存在しないパスを spawn すると pty が即死する — Important 3）。
   const pathResult = await withTimeout(which(tool.binName), CANDIDATE_TIMEOUT_MS, null);
-  const onPath = accept(pathResult, 'path');
+  const onPath = await take(accept(pathResult, 'path'));
   if (onPath) return onPath;
   // (3) 既知の置き場。
   const bin = process.platform === 'win32' ? `${tool.binName}.cmd` : tool.binName;
   for (const dir of opts.knownDirs ?? knownToolDirs(process.env)) {
-    const found = accept(join(dir, bin), 'known-dir');
+    const found = await take(accept(join(dir, bin), 'known-dir'));
     if (found) return found;
   }
-  // (4) 管理ディレクトリ（自動導入の対象のみ）。
-  if (tool.installPackage !== null) {
-    const managed = accept(managedToolPath(tool, opts.editorDir), 'managed');
+  // (4) 管理フォルダの今の版（current.json が指す版）。どの道具でも見る（導入できる道具かどうかに関係なく、
+  // 入っている物は使う）。指す版のフォルダが無い時は accept() が落として次へ進む。
+  const current = readCurrent(opts.editorDir, tool.id);
+  if (current !== null) {
+    const managed = await take(accept(managedBin(managedVersionDir(opts.editorDir, tool.id, current.version), tool.binName), 'managed'));
     if (managed) return managed;
   }
+  // (4') 旧: 道具をまたいだ共用の置き場。今の利用者の Claude Code が、入れ直さなくても見つかり続けるように。
+  const legacy = await take(accept(legacyManagedBin(opts.editorDir, tool.binName), 'managed-legacy'));
+  if (legacy) return legacy;
   // (5) ログインシェル（最後の手段）。起動設定まで実行するので必ず上限を掛ける。
-  const viaLoginShell = accept(await withTimeout(loginShell(tool.binName), CANDIDATE_TIMEOUT_MS, null), 'login-shell');
+  const viaLoginShell = await take(accept(await withTimeout(loginShell(tool.binName), CANDIDATE_TIMEOUT_MS, null), 'login-shell'));
   if (viaLoginShell) return viaLoginShell;
+  if (firstOutdated !== null) return firstOutdated;
   // T24 Minor: 検出失敗（全段で見つからず）は warn しておく。「入っていない」のか
   // 「探索経路自体が壊れている」のかを、ユーザーからの問い合わせ時にログから区別できるようにする。
-  console.warn(`[sme] ${tool.id}（${tool.binName}）が見つかりませんでした（PATH・既知の置き場・ログインシェルいずれも不在）`);
+  console.warn(`[sme] ${tool.id}（${tool.binName}）が見つかりませんでした（PATH・既知の置き場・管理フォルダ・ログインシェルいずれも不在）`);
   return null;
 }
 
@@ -283,7 +306,7 @@ export function findTool(tool: AiToolAdapter, opts: FindToolOptions): Promise<To
   // 注入の有無もキーに含める: 注入結果と本番経路の結果が同じキーで混ざらないようにする
   // （Minor 14。テスト同士の混線は editorDir が毎回 mkdtemp で違うことと beforeEach の
   // clearToolCache() で断つ）。
-  const injected = opts.which !== undefined || opts.loginShell !== undefined || opts.knownDirs !== undefined;
+  const injected = opts.which !== undefined || opts.loginShell !== undefined || opts.knownDirs !== undefined || opts.exec !== undefined;
   const key = `${tool.id}::${opts.editorDir}${injected ? '::injected' : ''}`;
   const cached = findToolCache.get(key);
   if (cached !== undefined && cached.expiresAt > Date.now()) return Promise.resolve(cached.value);

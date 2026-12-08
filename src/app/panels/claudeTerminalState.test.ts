@@ -36,4 +36,21 @@ describe('nextTerminalPhase', () => {
   it('connected からの restart（ツール切替）で starting に戻る', () => {
     expect(nextTerminalPhase('connected', { type: 'restart' })).toBe('starting');
   });
+
+  describe('recheck（「AI の準備」の後の読み直し・計画 B2c）', () => {
+    it('導入・ログインの案内の段だけ checking へ戻る', () => {
+      for (const from of ['need-install', 'install-failed', 'need-login'] as const) {
+        expect(nextTerminalPhase(from, { type: 'recheck' })).toBe('checking');
+      }
+    });
+    it('それ以外の段は変えない（動いている端末を止めない・導入中の進み方を変えない）', () => {
+      for (const from of ['checking', 'installing', 'starting', 'connected', 'exited', 'takeover', 'failed'] as const) {
+        expect(nextTerminalPhase(from, { type: 'recheck' })).toBe(from);
+      }
+    });
+    it('戻った後は、読み直した状態で先へ進む', () => {
+      const back = nextTerminalPhase('need-login', { type: 'recheck' });
+      expect(nextTerminalPhase(back, { type: 'status', installed: true, login: 'ok' })).toBe('starting');
+    });
+  });
 });

@@ -1,4 +1,5 @@
-import type { ClipVisual, SequenceClip } from '../../core/sequence/model';
+import type { ReactNode } from 'react';
+import type { ClipVisual, SequenceClip, VisualKeyframeProperty, VisualKeyframeValue } from '../../core/sequence/model';
 import type { ElementAnim, ImageType, ShapeKind, ShapeThickness } from '../../core/types';
 import type { Motion, MotionState } from '../../core/motion';
 import { ColorField, NumberField,SelectField } from './NativeInspectorFields';
@@ -26,12 +27,22 @@ export function visualSettingsHasContent(part:'look'|'place'|'motion'|'all',clip
   return show('motion');
 }
 
-export function NativeVisualSettings({clip,visual,onContent,onVisual,resolution,part='all'}:{clip:SequenceClip;visual:ClipVisual;onContent:ChangeContent;onVisual:ChangeVisual;resolution:{width:number;height:number};
+export interface PropertyClockControls{
+  value<P extends VisualKeyframeProperty>(property:P,base:VisualKeyframeValue<P>):VisualKeyframeValue<P>;
+  change<P extends VisualKeyframeProperty>(property:P,edit:(value:VisualKeyframeValue<P>)=>VisualKeyframeValue<P>):Promise<boolean>;
+  field(property:VisualKeyframeProperty,children:ReactNode):ReactNode;
+}
+export function NativeVisualSettings({clip,visual,onContent,onVisual,resolution,clockControls,part='all'}:{clip:SequenceClip;visual:ClipVisual;onContent:ChangeContent;onVisual:ChangeVisual;resolution:{width:number;height:number};
   /** F14: 調整タブの群ごとに必要な節だけを描く。既定（'all'）は全部（単体テスト・旧呼び出し）。 */
-  part?:'look'|'place'|'motion'|'all'}) {
+  part?:'look'|'place'|'motion'|'all';clockControls?:PropertyClockControls}) {
   const show=(p:'look'|'place'|'motion')=>part==='all'||part===p;
   const content=clip.content;
   const positionPolicy=visualPositionPolicy(clip);
+  const position=clockControls?.value('position',visual.layout.position)??visual.layout.position;
+  const scale=clockControls?.value('scale',visual.layout.scale)??visual.layout.scale;
+  const opacity=clockControls?.value('opacity',visual.opacity)??visual.opacity;
+  const rotation=clockControls?.value('rotation',visual.layout.rotation)??visual.layout.rotation;
+  const field=(property:VisualKeyframeProperty,children:ReactNode)=>clockControls?clockControls.field(property,children):children;
   if(content.kind==='audio'||content.kind==='scene-fade')return null;
   // Legacy text motion uses the text's own anchor. Keep it there across edits and cuts.
   const motion=content.kind==='telop'?content.data.motion:visual.motion;
@@ -80,17 +91,24 @@ export function NativeVisualSettings({clip,visual,onContent,onVisual,resolution,
       <p className="native-subtle">文字や図形の元の形を保ち、レイヤー全体を移動・拡縮します。</p>
       {visual.keyframes.length>0&&<p className="native-subtle">この欄は基本配置です。位置キーが有効な再生位置では、直接操作は現在のキーを変更します。数値は「位置キーフレーム」の点の欄で調整してください。範囲外を「元の配置」にすると、点の外では基本配置が使われます。</p>}
       {/* T17: 使える／使えないは NativeInspector の囲い（fieldset disabled）が決める。 */}
-      <NativePositionPresets preset="layer" current={{x:visual.layout.position.x,y:visual.layout.position.y}}
-        onPick={position=>void onVisual(current=>{current.layout.position.x=position.x;current.layout.position.y=position.y;})}/>
-      <NativePositionField label="レイヤーの横位置" value={visual.layout.position.x} policy={positionPolicy} onCommit={value=>onVisual(current=>{current.layout.position.x=value;})}/>
-      <NativePositionField label="レイヤーの縦位置" value={visual.layout.position.y} policy={positionPolicy} onCommit={value=>onVisual(current=>{current.layout.position.y=value;})}/>
-      <NumberField label="レイヤーのスケール（%）" value={visual.layout.scale*100} min={Math.min(5,visual.layout.scale*100)} max={Math.max(800,visual.layout.scale*100)} onCommit={value=>onVisual(current=>{current.layout.scale=value/100;})}/>
-      <NumberField label="レイヤーの不透明度（%）" value={visual.opacity*100} min={0} max={100} onCommit={value=>onVisual(current=>{current.opacity=value/100;})}/>
-      <NumberField label="レイヤーの回転（°）" value={visual.layout.rotation} min={Math.min(-360,visual.layout.rotation)} max={Math.max(360,visual.layout.rotation)} onCommit={rotation=>onVisual(current=>{current.layout.rotation=rotation;})}/>
+      <NativePositionPresets preset="layer" current={position}
+        onPick={next=>void (clockControls?clockControls.change('position',()=>next):onVisual(current=>{current.layout.position=next;}))}/>
+      {field('position',<>
+        <NativePositionField label="レイヤーの横位置" value={position.x} policy={positionPolicy}
+          onCommit={x=>clockControls?clockControls.change('position',point=>({...point,x})):onVisual(current=>{current.layout.position.x=x;})}/>
+        <NativePositionField label="レイヤーの縦位置" value={position.y} policy={positionPolicy}
+          onCommit={y=>clockControls?clockControls.change('position',point=>({...point,y})):onVisual(current=>{current.layout.position.y=y;})}/>
+      </>)}
+      {field('scale',<NumberField label="レイヤーのスケール（%）" value={scale*100} min={Math.min(5,scale*100)} max={Math.max(800,scale*100)}
+        onCommit={value=>clockControls?clockControls.change('scale',()=>value/100):onVisual(current=>{current.layout.scale=value/100;})}/>)}
+      {field('opacity',<NumberField label="レイヤーの不透明度（%）" value={opacity*100} min={0} max={100}
+        onCommit={value=>clockControls?clockControls.change('opacity',()=>value/100):onVisual(current=>{current.opacity=value/100;})}/>)}
+      {field('rotation',<NumberField label="レイヤーの回転（°）" value={rotation} min={Math.min(-360,rotation)} max={Math.max(360,rotation)}
+        onCommit={value=>clockControls?clockControls.change('rotation',()=>value):onVisual(current=>{current.layout.rotation=value;})}/>)}
     </section>}
     {show('motion')&&<section><h3>動き</h3>
       {visual.keyframes.length>0&&<p className="native-subtle">位置キーフレームは下の欄で調整できます。</p>}
-      <fieldset disabled={visual.keyframes.length>0&&content.kind!=='telop'}>
+      <fieldset disabled={(visual.keyframes.length>0||!!visual.propertyKeyframes)&&content.kind!=='telop'}>
         <SelectField label="動き方" value={motion?.preset??''} onCommit={value=>setMotion((_,anchor)=>value?{preset:value as Motion['preset'],...(value==='keyframes'?{keys:[{t:0,...anchor},{t:1,...anchor}]}:{})}:undefined)}><option value="">なし</option>{presets.map(([value,label])=><option key={value} value={value}>{label}</option>)}</SelectField>
         {motion&&motion.preset!=='custom'&&motion.preset!=='keyframes'&&<NumberField label="動きの強さ（%）" value={(motion.intensity??.5)*100} min={0} max={100} onCommit={value=>editMotion(current=>{current.intensity=value/100;})}/>}
         {motion?.preset==='custom'&&(['from','to'] as const).map(edge=><details key={edge}><summary>{edge==='from'?'開始時':'終了時'}</summary>{stateFields(motion[edge]??{},(axis,value)=>editMotion(current=>{current[edge]??={};current[edge]![axis]=value;}),edge==='from'?'開始':'終了')}</details>)}

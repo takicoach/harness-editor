@@ -2,6 +2,7 @@
  * タイムラインの横スクロール挙動（再生追従・ホイール判定）を担う純粋関数群。
  * DOM に触れず数値だけで完結させ、ユニットテストで挙動を固定する。
  */
+import { clampZoom } from './timelineGeometry';
 
 /**
  * 再生追従スクロール。再生ヘッドの X（コンテンツ座標・ガター込み）を、可視域の左から
@@ -199,6 +200,8 @@ export interface WheelLike {
   shiftKey: boolean;
   deltaX: number;
   deltaY: number;
+  /** 0 = px（既定）/ 1 = 行 / 2 = ページ。 */
+  deltaMode?: number;
 }
 
 /**
@@ -210,10 +213,102 @@ export interface WheelLike {
  */
 export function wheelAction(e: WheelLike): WheelAction {
   if (e.ctrlKey || e.metaKey) {
-    return { kind: 'zoom', factor: e.deltaY < 0 ? 1.2 : 1 / 1.2 };
+    return { kind: 'zoom', factor: wheelZoomFactor(e.deltaY, e.deltaMode) };
   }
   if (e.shiftKey && e.deltaY !== 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
     return { kind: 'pan', dx: e.deltaY };
   }
   return { kind: 'native' };
+}
+
+/**
+ * ホイールの量 100px で倍率 e（Chromium はトラックパッドのピンチを deltaY = -100·ln(指の倍率) の ctrl+wheel で送るので、
+ * 指の開き具合とタイムラインの伸び方が 1 対 1 になる）。
+ */
+export const WHEEL_ZOOM_PX_PER_E = 100;
+/** 1 回のイベントで動く倍率の上限。マウスの 1 目盛り（量が大きい）は前の段階式と同じ ×1.2。 */
+export const WHEEL_ZOOM_MAX_STEP = 1.2;
+const WHEEL_LINE_PX = 16, WHEEL_PAGE_PX = 800;
+
+/**
+ * ホイールの量（deltaY。負＝上＝拡大）→ ズームの倍率（タイムラインを滑らかにする 段階 1-6）。
+ * 倍率の対数が量に比例する（半分の量を 2 回送ると 1 回ぶんと同じ倍率）。1 回の量は ±100·ln(1.2) px で頭打ち。
+ */
+export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 1;
+  const px = deltaY * (deltaMode === 1 ? WHEEL_LINE_PX : deltaMode === 2 ? WHEEL_PAGE_PX : 1);
+  const limit = WHEEL_ZOOM_PX_PER_E * Math.log(WHEEL_ZOOM_MAX_STEP);
+  return Math.exp(-Math.max(-limit, Math.min(limit, px)) / WHEEL_ZOOM_PX_PER_E);
+}
+
+/** ホイールがこの時間来なければ、伸び縮みを止まったものとして確定する（ms）。 */
+export const ZOOM_SETTLE_MS = 150;
+/** 伸び縮みがこの倍率を越えたら、指を動かしている途中でも確定する（引き伸ばした絵が粗くなり過ぎない・縮めた時に描いていない所が広がり過ぎない）。 */
+export const ZOOM_STRETCH_MAX = 4;
+export const ZOOM_STRETCH_MIN = 0.5;
+
+/**
+ * 指を動かしている間の伸び縮み。from は確定しているズーム、zoom は確定する時のズーム。
+ * 中身の座標 x（今の配置）は、見た目では zoomStretchScale(s)·x + shift の位置に見える（scaleX と移動の 2 つで表す）。
+ */
+export interface ZoomStretch { from: number; zoom: number; shift: number }
+/** 伸び縮みの計算に使う画面の値（伸び縮みの間は送り量を変えない）。 */
+export interface ZoomStretchViewport {
+  gutter: number; scrollLeft: number; clientWidth: number; scrollWidth: number;
+  /**
+   * そのズームでの中身の幅（名前欄を含む。NativeTimeline の最小 800px も含む）。あれば確定の後の送れる幅をこれで数える。
+   * 無ければ scrollWidth を倍率で伸ばす（画面に収まっている短いタイムラインでは scrollWidth が画面の幅になり、無い送り幅を作る）。
+   */
+  contentWidthAt?: (zoom: number) => number;
+  /**
+   * 縮める下限（全体が画面に収まる倍率。useNativeTimelineViewport の床と同じ）。これより小さく縮めると、右に何も無い所が見えた後、
+   * 確定で床へ引き上げられて跳ぶ。今の倍率が既に下限より小さい時は、今の倍率より小さくしない。
+   */
+  minZoom?: number;
+}
+
+export const startZoomStretch = (zoom: number): ZoomStretch => ({ from: zoom, zoom, shift: 0 });
+export const zoomStretchScale = (s: ZoomStretch): number => s.zoom / s.from;
+
+/** 確定する時の送り量（中身の座標が今の見た目どおりに並ぶ位置。先頭・末尾で止める）。 */
+export function zoomStretchScrollLeft(s: ZoomStretch, viewport: ZoomStretchViewport): number {
+  const scale = zoomStretchScale(s), { gutter, scrollLeft, clientWidth, scrollWidth } = viewport;
+  const width = viewport.contentWidthAt ? viewport.contentWidthAt(s.zoom) : gutter + (scrollWidth - gutter) * scale;
+  const max = Math.max(0, width - clientWidth);
+  return Math.max(0, Math.min(max, scrollLeft + gutter * (1 - scale) - s.shift));
+}
+
+/**
+ * ホイール 1 回ぶん伸び縮みさせる。pointerX はポインターの位置（中身の座標 = 送り量 + 画面の左からの距離）で、その点は動かない。
+ * ズームの上限・下限、先頭・末尾の送り量で止めた値を返すので、見た目はいつでも確定した時と同じ（確定の瞬間に跳ばない）。
+ */
+export function stretchZoom(s: ZoomStretch, pointerX: number, factor: number, viewport: ZoomStretchViewport): ZoomStretch {
+  const floor = viewport.minZoom === undefined ? 0 : Math.min(viewport.minZoom, s.zoom);
+  const zoom = Math.max(floor, clampZoom(s.zoom * factor));
+  if (zoom === s.zoom) return s;
+  const step = zoom / s.zoom, scale = zoom / s.from;
+  const next = { from: s.from, zoom, shift: step * s.shift + pointerX * (1 - step) };
+  const left = zoomStretchScrollLeft(next, viewport);
+  return { ...next, shift: viewport.scrollLeft + viewport.gutter * (1 - scale) - left };
+}
+
+/**
+ * 縮める伸び縮みで、見えている時間の領域（幅 visibleWidth）の外に新しく見えてくる幅の上限（片側）。確定する ZOOM_STRETCH_MIN 倍まで縮めても、
+ * ポインターがどこにあっても、見えてくる範囲は今の見える範囲の左右にこの幅までに収まる。目盛りはこの分を余分に描く（区画の余白だけでは欠ける）。
+ */
+export const zoomStretchReach = (visibleWidth: number): number => Math.max(0, visibleWidth) * (1 / ZOOM_STRETCH_MIN - 1);
+
+export function zoomStretchOutOfRange(s: ZoomStretch): boolean {
+  const scale = zoomStretchScale(s);
+  return scale > ZOOM_STRETCH_MAX || scale < ZOOM_STRETCH_MIN;
+}
+
+/** 名前欄（送り量 scrollLeft に留まる）の打ち消しの移動。translateX(これ) scaleX(1/倍率) で、見た目の位置と幅が伸び縮みの前と同じ。 */
+export function zoomStretchLabelShift(scrollLeft: number, s: ZoomStretch): number {
+  return (scrollLeft - s.shift) / zoomStretchScale(s) - scrollLeft;
+}
+
+/** 伸び縮みの中の座標で、見える名前欄の右端に当たる送り量（名前欄の下を切る値 toneScrollClip.ts に渡す）。 */
+export function zoomStretchEdgeScroll(scrollLeft: number, gutter: number, s: ZoomStretch): number {
+  return (scrollLeft + gutter - s.shift) / zoomStretchScale(s) - gutter;
 }

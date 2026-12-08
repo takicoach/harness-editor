@@ -24,7 +24,7 @@ export interface ExportTraceFrame {
 }
 export interface ExportTraceSink {
   frame?(frame: ExportTraceFrame): void;
-  /** Overrides the export's per-source retention (EXPORT_RETAIN_FRAMES) to compare values; 0 = byte budget only, no release. */
+  /** Overrides the export's minimum per-source retention (EXPORT_RETAIN_FRAMES); 0 uses preview limits without export source release. */
   retainFrames?: number;
   /** Called once after the last frame, before encoding finishes. decode: the drawing page's decoder counters,
    * an array per worker when more than one worker drew. stats: queue and manager waits, block starts. */

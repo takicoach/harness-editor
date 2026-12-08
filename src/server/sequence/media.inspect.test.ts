@@ -28,6 +28,20 @@ async function project(): Promise<string> { const dir = await mkdtemp(join(await
 /** 案件フォルダへ置いて、登録時と同じ検査（probeSequenceAsset）にかける。 */
 async function probeCopy(source: string) { const dir = await project(), name = basename(source); await copyFile(source, join(dir, name)); return probeSequenceAsset(dir, name, name); }
 
+it('短い iPhone 素材の取り込みは平均49200/841と名目60000/1001を別々に持つ', () => {
+  const stream = { index: 0, codec_type: 'video', codec_name: 'hevc', width: 1920, height: 1080, duration: '4',
+    avg_frame_rate: '49200/841', r_frame_rate: '60000/1001' };
+  expect(mediaStreamsFromProbe({ streams: [stream] }).streams[0]).toMatchObject({
+    frameRate: { num: 49200, den: 841 }, nominalFrameRate: { num: 60000, den: 1001 },
+  });
+  for (const rate of ['0/0', '49200/841', '100000000000000000000/1']) {
+    expect(mediaStreamsFromProbe({ streams: [{ ...stream, r_frame_rate: rate }] }).streams[0]).not.toHaveProperty('nominalFrameRate');
+  }
+  const withoutAverage = mediaStreamsFromProbe({ streams: [{ ...stream, avg_frame_rate: '0/0' }] }).streams[0];
+  expect(withoutAverage?.frameRate).toEqual({ num: 60000, den: 1001 });
+  expect(withoutAverage).not.toHaveProperty('nominalFrameRate');
+});
+
 describe('新規登録: 表紙画像（attached_pic）を映像として登録しない（設計 M4・M4b）', () => {
   it.each(['coverMp3', 'coverM4a'] as const)('%s は音声 1 本だけの素材になり、音声の番号は元のまま', async (key) => {
     const dir = await project(), asset = await importSequenceAsset(dir, samples[key]);

@@ -24,7 +24,8 @@ const python=pythonCandidates.find(candidate=>{
   return result.status===0&&version&&(Number(version[1])>3||Number(version[1])===3&&Number(version[2])>=10);
 });
 assert.ok(python,'文字起こしの確認には Python 3.10 以上が必要です');
-const env={...process.env,PATH:'/usr/bin:/bin',HARNESS_DESKTOP_TEST:'1',SME_TRANSCRIBE_MOCK:'1',SUPERMOVIE_PYTHON:python,HARNESS_DESKTOP_USER_DATA:join(testRoot,'settings'),HARNESS_DESKTOP_PROJECT_ROOT:join(testRoot,'projects')};
+// HARNESS_AI_SETUP=0: 初回の「AI の準備」の全画面（計画 B2b）をホームに出さない（起動の確認の操作を遮らない）。チュートリアルの設定は今までどおり。
+const env={...process.env,PATH:'/usr/bin:/bin',HARNESS_DESKTOP_TEST:'1',HARNESS_AI_SETUP:'0',SME_TRANSCRIBE_MOCK:'1',SUPERMOVIE_PYTHON:python,HARNESS_DESKTOP_USER_DATA:join(testRoot,'settings'),HARNESS_DESKTOP_PROJECT_ROOT:join(testRoot,'projects')};
 let app,origin;
 async function launch(){
   app=await electron.launch({executablePath:join(build.appPath,'Contents/MacOS/Harness Editor'),env,timeout:90000});
@@ -62,6 +63,8 @@ try{
   const current=async()=>await (await page.request.post(`${origin}/api/sequence/session?id=DesktopSmoke`,{data:{}})).json();
   await app.evaluate(({Menu})=>Menu.getApplicationMenu().items.find(item=>item.label==='編集').submenu.items.find(item=>item.label==='元に戻す').click());
   await expect.poll(async()=>(await current()).document.clips[0].name).toBe('sample.mp4');
+  // サーバーが戻した後、画面がその版を受け取るまで待つ。受け取る前の「やり直す」は画面に無視される（負荷の高い Mac で落ちた・2026-12-04）。
+  await expect(page.locator(`[data-native-clip-id="${session.document.clips[0].id}"]`)).toContainText('sample.mp4');
   await app.evaluate(({Menu})=>Menu.getApplicationMenu().items.find(item=>item.label==='編集').submenu.items.find(item=>item.label==='やり直す').click());
   await expect.poll(async()=>(await current()).document.clips[0].name).toBe('Desktop saved clip');
   session=await current();

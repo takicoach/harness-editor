@@ -5,6 +5,7 @@ import {ceilTime,compareTime,multiplyTime,rational,type Rational} from './time';
 import {DEFAULT_MAIN_LAYOUT} from '../mainLayout';
 import {DEFAULT_MAIN_AUDIO} from '../mainAudio';
 import {mainAppendStart,mainTracks} from './mainTrack';
+import {initialVideoFps} from './videoFrameRate';
 
 /** 設計 §1 の文言（そのまま画面・AI に返す）。 */
 export const MAIN_SPEED_REFUSAL='速度を設定した案件では、まだメインに素材を足せません。素材をすべて並べてから速度を設定してください（速度を設定する前に戻すには「元に戻す」を使います）';
@@ -15,14 +16,14 @@ export type AppendMainPlan=
 
 /** 未初期化＝クリップ・カット保管庫・速度・旧形式の情報・文字起こしが何も無く、長さ0（設計 §1）。この時だけ書式を最初の動画に合わせる。 */
 export function isUninitializedSequence(doc:SequenceDocument):boolean{
-  return !doc.clips.length&&!doc.cutArchive?.entries.length&&!doc.speed&&!doc.insertOwnSpeed&&!doc.legacy&&!doc.transcripts.length&&doc.sequenceEndFrame===0;
+  return !doc.sequenceFormatFixed&&!doc.clips.length&&!doc.cutArchive?.entries.length&&!doc.speed&&!doc.insertOwnSpeed&&!doc.legacy&&!doc.transcripts.length&&doc.sequenceEndFrame===0;
 }
 /** 動画の fps と表示上の大きさ（90°/270° 回転は縦横を入れ替える。buildVideoDocument と同じ規則）。映像が無ければ null。 */
 export function videoSequenceFormat(asset:SequenceAsset):{fps:Rational;width:number;height:number}|null{
   const video=asset.kind==='media'?asset.streams.find(s=>s.kind==='video'):undefined;
   if(!video?.frameRate||!video.width||!video.height)return null;
   const rotated=Math.abs(video.rotation??0)%180===90;
-  return {fps:video.frameRate,width:rotated?video.height:video.width,height:rotated?video.width:video.height};
+  return {fps:initialVideoFps(video.frameRate,video.nominalFrameRate),width:rotated?video.height:video.width,height:rotated?video.width:video.height};
 }
 /**
  * メインの末尾に順に並べる1回の編集（設計 §2-2）。並び順は呼び出し側が受付時に固定したまま。

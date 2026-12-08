@@ -20,9 +20,9 @@ export function archivedEntrySpans(entry:ArchivedEntryLike,trackId:string):Archi
 
 /** The visible slice of each span, with the band placed at `start` on the
  * display axis. Empty means this track draws nothing for this entry. */
-export function visibleArchivedSpans(spans:readonly ArchivedEntrySpan[],start:number,pixels:number,scrollLeft:number,viewportWidth:number):Array<ArchivedEntrySpan&{viewport:WaveformViewport}>{
+export function visibleArchivedSpans(spans:readonly ArchivedEntrySpan[],start:number,pixels:number,scrollLeft:number,viewportWidth:number,labelWidth:number):Array<ArchivedEntrySpan&{viewport:WaveformViewport}>{
   return spans.flatMap(span=>{
-    const viewport=waveformViewport(start+span.from,span.duration,pixels,scrollLeft,viewportWidth);
+    const viewport=waveformViewport(start+span.from,span.duration,pixels,scrollLeft,viewportWidth,labelWidth);
     return viewport?[{...span,viewport}]:[];
   });
 }

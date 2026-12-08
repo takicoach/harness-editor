@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { trackLayoutInstalled } from './trackPlacement';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render} from '@testing-library/react';
 import type {ComponentProps} from 'react';
@@ -6,6 +7,7 @@ import {NativeTimeline} from './NativeTimeline';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
 import {applySequenceCommand} from '../../core/sequence/commands';
+import {labDocument} from './editing/__fixtures__/lab';
 
 let frames:Map<number,FrameRequestCallback>,serial:number;
 beforeEach(()=>{
@@ -40,6 +42,25 @@ function setup(extra:Partial<Props>={}){
 function down(node:Element,x:number){fireEvent.pointerDown(node,{button:0,buttons:1,pointerId:1,clientX:x,clientY:60});}
 function move(x:number){fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:x,clientY:60});}
 function up(x=990){fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:x,clientY:60});}
+
+it.skipIf(!trackLayoutInstalled).each(['hand','zoom'] as const)('moves focus only when %s starts on timeline content',tool=>{
+  const outer=render(<><button type="button">素材</button><input aria-label="素材の検索"/></>), material=outer.getByRole('button');
+  const t=setup({document:labDocument(),mode:'edit',chrome:'track',tool});
+  material.focus();
+  const header=t.ui.container.querySelector('.native-track-label')!;
+  down(header,40);
+  expect(document.activeElement).toBe(material);
+  const ruler=t.ui.container.querySelector('.native-ruler')!;
+  fireEvent.pointerDown(ruler,{button:2,buttons:2,pointerId:1,clientX:400,clientY:60});
+  expect(document.activeElement).toBe(material);
+  down(ruler,400);
+  expect(document.activeElement).toBe(t.scroller);
+  fireEvent.pointerUp(t.scroller,{button:0,pointerId:1,clientX:400,clientY:60});
+  const search=outer.getByRole('textbox');
+  search.focus();
+  down(ruler,400);
+  expect(document.activeElement).toBe(search);
+});
 
 function finishFixture(){
   const doc=applySequenceCommand(fixture(),{type:'ripple-delete',startFrame:330,endFrame:350});
@@ -183,11 +204,59 @@ it('keeps a zoomed timeline following the displayed head only while playing',()=
   t.update({frame:1800,playing:false});expect(t.scroller.scrollLeft).toBe(882);
 });
 it('anchors controlled slider zoom to the head and wheel zoom to the pointer; Shift-wheel pans',()=>{
-  const t=setup({frame:600});t.scroller.scrollLeft=200;t.update({zoom:2});expect(t.scroller.scrollLeft).toBe(800);
-  const wheel=new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-1,clientX:700});fireEvent(t.scroller,wheel);
-  expect(wheel.defaultPrevented).toBe(true);expect(t.props.onZoomChange).toHaveBeenCalledWith(2.4);
-  t.update({zoom:2.4});expect(t.scroller.scrollLeft).toBeCloseTo(1073.6);
-  fireEvent.wheel(t.scroller,{shiftKey:true,deltaY:45});expect(t.scroller.scrollLeft).toBeCloseTo(1118.6);
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+  try{
+    const t=setup({frame:600});t.scroller.scrollLeft=200;t.update({zoom:2});expect(t.scroller.scrollLeft).toBe(800);
+    const wheel=new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-40,clientX:700});fireEvent(t.scroller,wheel);
+    // 指を動かしている間は描き直さず伸び縮みだけ（倍率 1.2・ポインターの中身の座標 1500 が動かない）。止まったら確定する。
+    expect(wheel.defaultPrevented).toBe(true);expect(t.props.onZoomChange).not.toHaveBeenCalled();
+    const content=t.ui.container.querySelector<HTMLElement>('.native-timeline-content')!,label=t.ui.container.querySelector<HTMLElement>('[data-native-track="v"] .native-track-label')!;
+    expect(t.scroller.hasAttribute('data-native-zoom-stretch')).toBe(true);
+    const matrix=/^matrix\(([^,]+), 0, 0, 1, ([^,]+), 0\)$/.exec(content.style.transform)!;
+    expect(Number(matrix[1])).toBeCloseTo(1.2,9);expect(Number(matrix[2])).toBeCloseTo(-300,9);
+    expect(label.style.transform).toMatch(/^translateX\(116\.66\d*px\) scaleX\(0\.833\d*\)$/);
+    // 線（再生ヘッド）は位置だけ伸び縮みに合わせ、幅は 1/倍率 で打ち消す（太くしない）。
+    const playhead=t.ui.container.querySelector<HTMLElement>('.native-playhead')!;
+    expect(playhead.style.transform).toMatch(/^scaleX\(0\.833\d*\)$/);expect(playhead.style.transformOrigin).toBe('0 0');
+    act(()=>{vi.advanceTimersByTime(149);});expect(t.props.onZoomChange).not.toHaveBeenCalled();
+    act(()=>{vi.advanceTimersByTime(1);});expect(t.props.onZoomChange).toHaveBeenCalledWith(2.4);
+    t.update({zoom:2.4});expect(t.scroller.scrollLeft).toBeCloseTo(1073.6);
+    expect(content.style.transform).toBe('');expect(label.style.transform).toBe('');expect(t.scroller.hasAttribute('data-native-zoom-stretch')).toBe(false);
+    expect(playhead.style.transform).toBe('');expect(playhead.style.transformOrigin).toBe('');
+    fireEvent.wheel(t.scroller,{shiftKey:true,deltaY:45});expect(t.scroller.scrollLeft).toBeCloseTo(1118.6);
+  }finally{vi.useRealTimers();}
+});
+it('wheel zoom is proportional to the wheel amount, stretches until the wheel stops and commits early when the stretch grows too large',()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+  try{
+    const t=setup({zoom:2});t.scroller.scrollLeft=800;
+    const content=t.ui.container.querySelector<HTMLElement>('.native-timeline-content')!;
+    // 量 5 を 4 回 = 量 20 を 1 回ぶん（倍率の対数が量に比例）。来続ける間は確定しない。
+    for(let i=0;i<4;i++){fireEvent(t.scroller,new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-5,clientX:700}));act(()=>{vi.advanceTimersByTime(100);});}
+    expect(t.props.onZoomChange).not.toHaveBeenCalled();
+    expect(Number(/matrix\(([\d.]+)/.exec(content.style.transform)![1])).toBeCloseTo(Math.exp(0.2),6);
+    act(()=>{vi.advanceTimersByTime(150);});
+    expect(t.props.onZoomChange).toHaveBeenCalledTimes(1);expect((t.props.onZoomChange as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBeCloseTo(2*Math.exp(0.2),6);
+    // 持ち主がズームを受け取らなかった時は伸び縮みを外して元の見た目に戻す。
+    expect(content.style.transform).toBe('');expect(t.scroller.scrollLeft).toBe(800);
+    // ×1.2 を 8 回（4.3 倍）は 4 倍を越えた所で、止まる前でも確定する。
+    for(let i=0;i<8;i++)fireEvent(t.scroller,new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-40,clientX:700}));
+    expect(t.props.onZoomChange).toHaveBeenCalledTimes(2);expect((t.props.onZoomChange as ReturnType<typeof vi.fn>).mock.calls[1]![0]).toBeCloseTo(2*1.2**8,6);
+  }finally{vi.useRealTimers();}
+});
+it('a pointer press during the stretch commits it before the press is handled; while playing the wheel zooms at once',()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+  try{
+    const t=setup({zoom:2});t.scroller.scrollLeft=800;
+    fireEvent(t.scroller,new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-40,clientX:700}));
+    expect(t.props.onZoomChange).not.toHaveBeenCalled();
+    fireEvent.pointerDown(t.scroller,{button:0,pointerId:1,clientX:500,clientY:60});
+    expect(t.props.onZoomChange).toHaveBeenCalledWith(2.4);
+    cleanup();
+    const p=setup({zoom:2,frame:600,playing:true});
+    fireEvent(p.scroller,new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-40,clientX:700}));
+    expect(p.props.onZoomChange).toHaveBeenCalledWith(2.4);
+  }finally{vi.useRealTimers();}
 });
 it('lets an edge button adjust one frame without bubbling to workspace seek, and blocks while busy',async()=>{
   const t=setup();const edge=t.ui.getByRole('button',{name:'字幕Aの終了位置を調整'}),bubble=vi.fn();window.addEventListener('keydown',bubble);
@@ -281,4 +350,241 @@ it('keeps a selected caption clip rendered as a clip instead of collapsing it in
   const t=setup({document:{...fixture(),clips:telopClips},zoom:0.1,selected:['t0']});
   expect(t.ui.container.querySelector('.native-density-lane')).toBeNull();
   expect(t.ui.container.querySelectorAll('[data-native-clip-id]').length).toBe(10);
+});
+
+it('映像と音声をまとめて選ぶは対応クリップも選び、OFF と Option では押したクリップだけを選ぶ', () => {
+  const doc = fixture();
+  const first = doc.clips[0]!;
+  first.linkGroupId = 'pair';
+  doc.clips.push({...first,id:'paired',startFrame:440});
+  const view = setup({document:doc,mode:'edit',chrome:'track',linkedSelection:true});
+  const press = (altKey = false) => {
+    fireEvent.pointerDown(view.clip(),{button:0,buttons:1,pointerId:1,clientX:530,clientY:60,altKey});
+    up(530);
+  };
+  press();
+  expect(view.props.onSelect).toHaveBeenLastCalledWith(['c','paired']);
+  press(true);
+  expect(view.props.onSelect).toHaveBeenLastCalledWith(['c']);
+  view.update({linkedSelection:false});
+  press();
+  expect(view.props.onSelect).toHaveBeenLastCalledWith(['c']);
+});
+
+it('extends the optional layout selection with just the Shift-clicked clip', () => {
+  const doc=fixture();
+  doc.clips.push(...[450,600].map((startFrame,index)=>({...doc.clips[0]!,id:'other-'+index,startFrame})));
+  const view=setup({document:doc,mode:'edit',chrome:'track',selected:['c']});
+  const last=view.ui.container.querySelector('[data-native-clip-id="other-1"]')!;
+  fireEvent.pointerDown(last,{button:0,pointerId:1,clientX:805,clientY:60,shiftKey:true});
+  up(805);
+  expect(view.props.onSelect).toHaveBeenLastCalledWith(['c','other-1']);
+  expect(view.props.onSeek).not.toHaveBeenCalled();
+});
+
+it.skipIf(!trackLayoutInstalled)('Option-drag previews a copy and inserts it without moving the original', async () => {
+  const view=setup({mode:'edit',chrome:'track'});
+  const sourceLeft=view.clip().style.left;
+  fireEvent.pointerDown(view.clip(),{button:0,buttons:1,pointerId:1,clientX:530,clientY:60,altKey:true});
+  fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:650,clientY:60,altKey:true});
+  expect(view.clip().style.left).toBe(sourceLeft);
+  expect(view.ui.container.querySelector('[data-native-duplicate-preview]')).not.toBeNull();
+  await act(async()=>up(650));
+  expect(view.props.onCommand).toHaveBeenCalledWith({type:'insert',clips:[
+    expect.objectContaining({id:expect.not.stringMatching(/^c$/),trackId:'v',startFrame:420,durationFrames:100}),
+  ]});
+});
+
+it.skipIf(!trackLayoutInstalled)('routes context presses to the clip, track, ruler and empty track without changing the selection', () => {
+  const open=vi.fn(), view=setup({mode:'edit',chrome:'track',onEditContextMenu:open});
+  const press=(node:Element,x:number)=>fireEvent.contextMenu(node,{clientX:x,clientY:60});
+  expect(press(view.clip(),530)).toBe(true); // The handler did not open a custom menu.
+  press(view.ui.container.querySelector('[data-native-track="v"] .native-track-label')!,40);
+  press(view.ui.container.querySelector('.native-ruler')!,310);
+  press(view.ui.container.querySelector('[data-native-track="v"]')!,780);
+  expect(open.mock.calls.map(([, target])=>target)).toEqual([
+    {kind:'clip',id:'c',frame:326},
+    {kind:'track',id:'v',resetHeight:expect.any(Function)},
+    {kind:'ruler',frame:106},
+    {kind:'empty',trackId:'v',frame:576},
+  ]);
+  expect(view.props.onSelect).not.toHaveBeenCalled();
+});
+
+it.skipIf(!trackLayoutInstalled)('selects and moves the whole saved group when a member is dragged', async () => {
+  const doc=fixture(), first={...doc.clips[0]!,editGroupId:'together'};
+  doc.clips=[first,{...first,id:'c2',startFrame:650}];
+  const view=setup({document:doc,mode:'edit',chrome:'track'});
+  down(view.clip(),525);
+  expect(view.props.onSelect).toHaveBeenCalledWith(['c','c2']);
+  move(555);
+  await act(async()=>up(555));
+  expect(view.props.onCommand).toHaveBeenCalledWith({type:'move',clipIds:['c','c2'],deltaFrames:30});
+});
+
+it.skipIf(!trackLayoutInstalled)('resizes Track video and audio rows together, and Option-wheel affects only the pointed header', () => {
+  const t=setup({document:labDocument(),mode:'edit',chrome:'track'});
+  const height=(name:string)=>Number(t.ui.getByRole('separator',{name:`${name}のトラック高さ`}).getAttribute('aria-valuenow'));
+  expect([height('V1'),height('A1')]).toEqual([40,40]);
+  const header=t.ui.container.querySelector('[data-native-track="a1"] .native-track-label')!;
+  expect(fireEvent.wheel(header,{altKey:true,deltaY:-1})).toBe(false);
+  expect([height('V1'),height('A1')]).toEqual([40,50]);
+  expect(fireEvent.wheel(header,{deltaY:-1})).toBe(true);
+  expect([height('V1'),height('A1')]).toEqual([40,50]);
+  t.update({trackTrackHeightOverride:{height:64}});
+  expect([height('V1'),height('A1')]).toEqual([64,64]);
+  t.update({trackTrackHeightOverride:{height:28}});
+  expect([height('V1'),height('A1')]).toEqual([28,28]);
+  expect(fireEvent.wheel(header,{altKey:true,deltaY:1})).toBe(false);
+  expect(height('A1')).toBe(28);
+  t.update({chrome:'harness'});
+  expect(fireEvent.wheel(t.ui.container.querySelector('[data-native-track="a1"] .native-track-label')!,{altKey:true,deltaY:-1})).toBe(true);
+  expect(height('V1')).toBe(46);
+});
+
+it.skipIf(!trackLayoutInstalled).each(['ctrlKey','metaKey','shiftKey'] as const)('keeps %s wheel from also resizing the Alt-hovered track', modifier => {
+  const t=setup({document:labDocument(),mode:'edit',chrome:'track'});
+  const header=t.ui.container.querySelector('[data-native-track="a1"] .native-track-label')!;
+  const separator=t.ui.getByRole('separator',{name:'A1のトラック高さ'});
+  fireEvent.wheel(header,{altKey:true,[modifier]:true,deltaY:-20,clientX:300});
+  expect(separator.getAttribute('aria-valuenow')).toBe('40');
+});
+
+it.skipIf(!trackLayoutInstalled)('leaves horizontal-dominant Option wheel input to native scrolling',()=>{
+  const t=setup({document:labDocument(),mode:'edit',chrome:'track'});
+  const header=t.ui.container.querySelector('[data-native-track="a1"] .native-track-label')!;
+  const separator=t.ui.getByRole('separator',{name:'A1のトラック高さ'});
+  expect(fireEvent.wheel(header,{altKey:true,deltaX:60,deltaY:3})).toBe(true);
+  expect(separator.getAttribute('aria-valuenow')).toBe('40');
+  expect(fireEvent.wheel(header,{altKey:true,deltaX:3,deltaY:-60})).toBe(false);
+  expect(separator.getAttribute('aria-valuenow')).toBe('50');
+});
+
+it.skipIf(!trackLayoutInstalled).each([[3,46,46],[6,46,50],[6,43,43],[10,43,50]] as const)('uses a %i pixel snap distance for a clip drag of %i px', async (snapDistancePx,delta,expected) => {
+  const t=setup({mode:'edit',chrome:'track',frame:450,snap:true,snapDistancePx});
+  down(t.clip(),530);move(530+delta);
+  await act(async()=>up(530+delta));
+  expect(t.props.onCommand).toHaveBeenCalledWith(expect.objectContaining({type:'move',deltaFrames:expected}));
+});
+
+it.skipIf(!trackLayoutInstalled)('changes the result of the same drag when the snap distance changes',async()=>{
+  const view=setup({mode:'edit',chrome:'track',frame:450,snap:true,snapDistancePx:3});
+  const drag=async()=>{
+    down(view.clip(),530);move(573);
+    await act(async()=>up(573));
+  };
+  await drag();
+  view.update({snapDistancePx:10});
+  await drag();
+  expect(vi.mocked(view.props.onCommand).mock.calls.map(([command])=>command)).toEqual([
+    expect.objectContaining({type:'move',deltaFrames:43}),
+    expect.objectContaining({type:'move',deltaFrames:50}),
+  ]);
+});
+
+it.skipIf(!trackLayoutInstalled)('clamps an Option-drag past the left limit at the sequence start', async () => {
+  const view=setup({mode:'edit',chrome:'track'});
+  fireEvent.pointerDown(view.clip(),{button:0,buttons:1,pointerId:1,clientX:530,clientY:60,altKey:true});
+  fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:140,clientY:60,altKey:true});
+  await act(async()=>up(140));
+  expect(view.props.onCommand).toHaveBeenCalledWith({type:'insert',clips:[expect.objectContaining({startFrame:0})]});
+});
+
+it.skipIf(!trackLayoutInstalled).each([false,true])('Option-drag copies the linked picture and sound together, with any other selection (%s)', async multiple => {
+  const doc=labDocument();
+  const [video,audio]=['v1','a1'].map(trackId=>doc.clips.find(clip=>clip.trackId===trackId)!);
+  const pair=[video!,audio!].map((clip,index)=>({...clip,id:index===0?'c':'audio',startFrame:300,durationFrames:100,linkGroupId:'pair'}));
+  const extra={...pair[0]!,id:'extra',startFrame:250,durationFrames:20,linkGroupId:undefined};
+  doc.clips=[...pair,extra];
+  const view=setup({document:doc,mode:'edit',chrome:'track',linkedSelection:true,
+    selected:multiple?['c','audio','extra']:[]});
+  fireEvent.pointerDown(view.clip(),{button:0,buttons:1,pointerId:1,clientX:530,clientY:60,altKey:true});
+  fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:750,clientY:60,altKey:true});
+  expect(view.ui.container.querySelectorAll('[data-native-duplicate-preview]')).toHaveLength(multiple?3:2);
+  await act(async()=>up(750));
+  const command=vi.mocked(view.props.onCommand).mock.calls[0]?.[0];
+  expect(command?.type).toBe('insert');
+  if(command?.type!=='insert')throw new Error('insert command expected');
+  expect(command.clips.map(clip=>[clip.trackId,clip.startFrame])).toEqual([
+    ['v1',520],['a1',520],...(multiple?[['v1',470]]:[]),
+  ]);
+  expect(command.clips[0]!.linkGroupId).toBeTruthy();
+  expect(command.clips[0]!.linkGroupId).not.toBe('pair');
+  expect(command.clips[1]!.linkGroupId).toBe(command.clips[0]!.linkGroupId);
+  expect(view.props.onSelect).toHaveBeenLastCalledWith(command.clips.map(clip=>clip.id));
+});
+
+it('moves a linked picture and sound in time when dropped onto a different video track', async () => {
+  const doc = labDocument();
+  doc.tracks.push({id:'v2',kind:'visual',name:'映像2',enabled:true});
+  doc.clips = doc.clips.filter(clip => clip.linkGroupId === 'link-a');
+  const view = setup({document:doc,mode:'edit',chrome:'track',linkedSelection:true});
+  const source=view.ui.container.querySelector('[data-native-clip-id="a-v"]')!;
+  const destination=view.ui.container.querySelector('[data-native-track="v2"]')!;
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>destination});
+
+  down(source,210);move(225);await act(async()=>up(225));
+  const operation=vi.mocked(view.props.onCommand).mock.calls[0]?.[0];
+  expect(operation).toMatchObject({type:'move',clipIds:['a-v','a-a'],deltaFrames:15});
+  if(operation?.type!=='move')throw new Error('移動の命令がありません');
+  expect(applySequenceCommand(doc,operation).clips.map(clip=>[clip.trackId,clip.startFrame])).toEqual([['v1',15],['a1',15]]);
+});
+
+it('moves an ungrouped multiple selection horizontally on the original track', async () => {
+  const doc=labDocument();
+  doc.clips=doc.clips.filter(clip=>clip.trackId==='v1').map(({linkGroupId:_link,...clip})=>clip);
+  const view=setup({document:doc,mode:'edit',chrome:'track',selected:['a-v','b-v']});
+  const source=view.ui.container.querySelector('[data-native-clip-id="a-v"]')!;
+  const row=view.ui.container.querySelector('[data-native-track="v1"]')!;
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>row});
+
+  down(source,210);move(225);await act(async()=>up(225));
+  expect(view.props.onCommand).toHaveBeenCalledWith({type:'move',clipIds:['a-v','b-v'],deltaFrames:15});
+});
+
+it.skipIf(!trackLayoutInstalled).each(['group','compound:group'])('refuses to overwrite on the source tracks when an edit group (%s) is dropped onto a different track', async (groupId) => {
+  const doc = labDocument();
+  doc.tracks.push({id: 'v2', kind: 'visual', name: '映像2', enabled: true});
+  doc.clips[0]!.editGroupId = groupId;
+  doc.clips[2]!.editGroupId = groupId;
+  const view = setup({document: doc, mode: 'edit', chrome: 'track', linkedSelection: true});
+  const clip = view.ui.container.querySelector('[data-native-clip-id="a-v"]')!;
+  const target = view.ui.container.querySelector('[data-native-track="v2"]')!;
+  Object.defineProperty(document, 'elementFromPoint', {configurable: true, value: () => target});
+
+  down(clip, 210);
+  move(225);
+  await act(async () => up(225));
+  expect(view.props.onCommand).not.toHaveBeenCalled();
+  expect(view.ui.getByRole('status').textContent).toBe('複数のクリップは別のトラックに移動できません。');
+});
+
+it('uses the rate stretch tool from a keyboard-focused clip handle',async()=>{
+  const doc=labDocument(), t=setup({document:doc,mode:'edit',chrome:'track',tool:'fit-duration-by-speed'});
+  const clip=t.ui.container.querySelector('[data-native-clip-id="a-v"]')!;
+  const edge=clip.querySelector<HTMLButtonElement>('button[aria-label$="終了位置を調整"]')!;
+  await act(async()=>{fireEvent.keyDown(edge,{key:'ArrowLeft'});});
+  const command=vi.mocked(t.props.onCommand).mock.calls[0]![0];
+  if(command.type==='undo'||command.type==='redo')throw new Error(command.type);
+  const after=applySequenceCommand(doc,command);
+  expect(after.clips.find(item=>item.id==='a-v')).toMatchObject({
+    startFrame:0,durationFrames:1199,content:{rate:r(1200,1199)},
+  });
+});
+
+it.skipIf(!trackLayoutInstalled)('highlights a compatible effect drop and uses the same edit command as the effects panel',async()=>{
+  const t=setup({document:labDocument(),mode:'edit',chrome:'track'});
+  const video=t.ui.container.querySelector('[data-native-clip-id="a-v"]')!;
+  const audio=t.ui.container.querySelector('[data-native-clip-id="a-a"]')!;
+  const dataTransfer={types:['application/x-harness-effect-color-brightness'],dropEffect:'none'};
+  fireEvent.dragOver(audio,{dataTransfer});
+  expect(audio.getAttribute('data-native-effect-drop')).toBeNull();
+  expect(t.ui.getByRole('status').textContent).toContain('音');
+  fireEvent.drop(audio,{dataTransfer});
+  expect(t.props.onCommand).not.toHaveBeenCalled();
+  fireEvent.dragOver(video,{dataTransfer});
+  expect(video.getAttribute('data-native-effect-drop')).toBe('true');
+  await act(async()=>{fireEvent.drop(video,{dataTransfer});});
+  expect(t.props.onCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'update-clip',clipId:'a-v'}));
+  expect(video.getAttribute('data-native-effect-drop')).toBeNull();
 });

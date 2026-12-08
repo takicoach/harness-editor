@@ -22,6 +22,16 @@ it('keeps repeated source occurrences distinct and maps through their saved spee
   expect(sourceToCutLocal(owners[1]!,r(4),doc.fps)).toEqual(r(65));
   expect(sourceToCutLocal(owners[0]!,r(7,2),doc.fps)).toEqual(r(35,2));
 });
+it('maps reverse and variable source review back to the matching boundary',()=>{
+  const doc=fixture(),clip=cutSourceOwners(doc,'cut')[0]!;
+  if(clip.content.kind!=='video')throw new Error('映像が必要です');
+  clip.content.direction='reverse';
+  expect(sourceToCutLocal(clip,r(5),doc.fps)).toEqual(r(10));
+  expect(sourceToCutLocal(clip,r(7,2),doc.fps)).toEqual(r(65,2));
+  clip.content.rateRamp={start:r(1),end:r(3),lengthFrames:30,offsetFrames:0};
+  expect(cutSourceExtent(clip,doc.fps)).toEqual({start:r(3),end:r(5)});
+  expect(sourceToCutLocal(clip,r(59,16),doc.fps)).toEqual(r(25));
+});
 it('uses the chosen audio stream and source rotation, and rejects missing ownership instead of another occurrence',()=>{
   const doc=fixture(),entry=doc.cutArchive!.entries[0]!;
   doc.assets[0]!.streams[0]!.rotation=90;

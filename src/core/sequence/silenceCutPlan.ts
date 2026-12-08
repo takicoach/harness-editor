@@ -1,3 +1,4 @@
+import { hasMappedMedia } from './mediaSourceTime';
 import {clipEnd,sourceTimeAt,type SequenceDocument,type SequenceClip} from './model';
 import {addTime,subtractTime,multiplyTime,divideTime,compareTime,rational as r,rationalFromDecimal,ceilTime,floorTime,type Rational} from './time';
 import {silenceSettings,validateSilenceRanges,type SilenceRange,type SilenceSettings} from '../../shared/silenceCut';
@@ -25,6 +26,7 @@ export function silenceSources(doc:SequenceDocument,trackIds:string[]):SequenceC
     const items=doc.clips.filter(c=>c.trackId===id);
     if(!items.length)throw new Error('空の音声トラックは判定対象にできません');
     for(const c of items){
+      if(hasMappedMedia(c))throw new Error('逆再生・途中の速度変更を使う音声は無音カットの判定に使えません');
       if(c.content.kind!=='audio'||c.content.role!=='speech'||c.content.loop)throw new Error('主音声だけのトラックを選んでください（BGM・効果音・ループは対象外）');
       const content=c.content,asset=doc.assets.find(a=>a.id===content.assetId),stream=asset?.streams.find(s=>s.index===content.streamIndex&&s.kind==='audio');
       if(!stream||!stream.channels||stream.channels>2)throw new Error('モノラルまたはステレオの原音を選んでください');

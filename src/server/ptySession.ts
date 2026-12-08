@@ -19,11 +19,12 @@ import { chmodSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, parse, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { resolveToolForPty, checkToolVersion } from './aiToolBin';
 import { buildPtyPath } from './ptyPath';
 import { stripTerminalControls } from './terminalText';
-import { AI_TOOLS, DEFAULT_AI_TOOL, type AiToolId } from './aiTools';
+import { noteAiOutput } from './keepAwake';
+import { aiHookScript, AI_TOOLS, DEFAULT_AI_TOOL, claudeHookSettings, type AiToolAdapter, type AiToolId } from './aiTools';
 import { createOscColorResponder } from './oscColorReply';
 import { terminalColorsFor } from '../shared/terminalColors';
 
@@ -125,15 +126,17 @@ export interface EnsureOpts {
   /** 起動する AI ツール（既定 claude）。 */
   tool?: AiToolId;
   /**
-   * 起動の引数の最後に渡す最初の依頼（AI タブの土台）。spawn する時だけ使うので、起動 1 回につき 1 回だけ。
-   * 起動中の pty への ensure（別ウィンドウ・再読み込み）では渡らない。null・未指定なら渡さない（ログインのための起動）。
+   * 起動の引数の最後に渡す最初の依頼（道具に promptArgs があればその形で）。編集指示の依頼が、AI が動いていない時に依頼文をここで渡す。spawn する時だけ使うので、起動 1 回につき 1 回だけ。
+   * 起動中の pty への ensure（別ウィンドウ・再読み込み）では渡らない。null・未指定なら渡さない（AI タブを開いただけの起動・ログインのための起動）。
    */
   firstPrompt?: string | null;
-  /** login はログインのための起動。ツールに loginArgs があればそれで起動する（Codex は `codex login`）。 */
+  /** login はログインのための起動。ツールに loginArgs があればそれで起動する（Codex は `codex login`、Antigravity は引数なしの agy）。 */
   purpose?: 'work' | 'login';
 }
 
 /** 終了の理由。auth はログインが切れていた（ツールの authFailure に当たった）。 */
+/** 起動の知らせ（AI の状態の台帳が受ける）。hooks は知らせが届きうるか（Claude に --settings で入れた・試験の偽物）。 */
+export interface PtySpawnInfo { sessionId: string; tool: AiToolId; withPrompt: boolean; hooks: boolean }
 export type PtyExitReason = 'auth' | null;
 
 export type EnsureResult =
@@ -150,6 +153,20 @@ export type EnsureResult =
 export type SwitchResult =
   | { ok: true; actualTool: AiToolId; sessionId: string; notes: string[] }
   | { ok: false; error: string; code?: 'not-found' | 'too-old' };
+
+/**
+ * 道具が見つからない時の文言。以前は `npm i -g` を案内していたが、PC 全体へ入れると管理者の権限を求められる事があり、
+ * 入れた版がエディタの起動の引数に合う保証も無い。管理フォルダへ入れて起動を確かめる「インストール」へ案内する（計画 B1）。
+ */
+export function toolMissingMessage(adapter: AiToolAdapter): string {
+  return `${adapter.label} が見つかりません。${adapter.installPackage === null ? '' : 'AI タブの「インストール」から入れられます。'}`;
+}
+
+/** 道具が最低の版より古い時の文言（上と同じ理由で「インストール」へ案内する。管理フォルダの新しい版は PC の古い版より優先される）。 */
+export function toolTooOldMessage(adapter: AiToolAdapter, found: string | null): string {
+  return `${adapter.label} が古すぎます（見つかった版: ${found ?? '不明'} / 必要: ${adapter.minVersion} 以上）。` +
+    (adapter.installPackage === null ? '' : 'AI タブの「インストール」から新しい版を入れられます。');
+}
 
 export function createPtySessionManager() {
   let pty: IPty | null = null;
@@ -183,8 +200,17 @@ export function createPtySessionManager() {
    * 新しい世代を spawn するたびに false へ戻す（下記 `pty = ptySpawn(...)` 直後）。
    */
   let ptyDead = false;
-  /** 今の起動の開始時刻。この時刻より後に AI タブの MCP 接続が来たら「つながった」とみなす（/api/ai/presence）。 */
+  /** 今の起動の開始時刻。この時刻より後に AI が harness-editor コマンドでエディタを呼んだら「呼んだ」とみなす（/api/ai/presence の called）。 */
   let startedAtMs: number | null = null;
+  /** 今の起動の hooks の合言葉（64 桁の 16 進）。終了で捨てる。古い世代の知らせは通さない。 */
+  let hookSecret: string | null = null;
+  /** 今の起動の harness-editor コマンドの合言葉（64 桁の 16 進）。終了で捨てる。hooks の合言葉とは別にする。 */
+  let cliSecret: string | null = null;
+  /** 今の端末に渡した PATH・接続先・合言葉（端末を開いた直後の試し打ちが、同じ環境で harness-editor を実行するのに使う）。 */
+  let cliEnv: { PATH: string; HARNESS_EDITOR_URL: string; HARNESS_EDITOR_TOKEN: string } | null = null;
+  const spawnFns = new Set<(info: PtySpawnInfo) => void>();
+  /** 入力欄に貼った知らせ（AI の状態の台帳の「入力欄の記録」が受ける）。 */
+  const pasteFns = new Set<() => void>();
   /**
    * 「この世代の終了を既に確定・通知した」ラッチ。onExit（本物の終了イベント）と
    * markPtyDead（fd が死んでいると分かった瞬間）のどちらが先に来ても、
@@ -205,6 +231,9 @@ export function createPtySessionManager() {
     pty = null;
     tool = null;
     sid = null;
+    hookSecret = null;
+    cliSecret = null;
+    cliEnv = null;
     liveDataSub?.dispose();
     liveDataSub = null;
     for (const fn of exitFns) fn(code, exitReason);
@@ -295,19 +324,16 @@ export function createPtySessionManager() {
         return {
           ok: false,
           error:
-            'プロジェクト置き場（HARNESS_PROJECT_ROOT）がホームやドライブ直下を指しています。専用フォルダを指定してください。',
+            'プロジェクトの保存先（HARNESS_PROJECT_ROOT）がホームやドライブ直下を指しています。専用フォルダを指定してください。',
         };
       }
       if (!existsSync(opts.projectRoot)) {
-        return { ok: false, error: `プロジェクト置き場が見つかりません: ${opts.projectRoot}` };
+        return { ok: false, error: `プロジェクトの保存先が見つかりません: ${opts.projectRoot}` };
       }
       const adapter = AI_TOOLS[wanted];
       const loc = await resolveToolForPty(adapter, opts.editorDir, opts.env);
       if (loc === null) {
-        const hint = adapter.installPackage === null
-          ? `ターミナルで npm i -g @openai/codex を実行してください。`
-          : '先に導入してください。';
-        return { ok: false, error: `${adapter.binName} が見つかりません。${hint}`, code: 'not-found' };
+        return { ok: false, error: toolMissingMessage(adapter), code: 'not-found' };
       }
       if (loc.source !== 'test-override') {
         const v = await checkToolVersion(adapter, loc);
@@ -315,9 +341,7 @@ export function createPtySessionManager() {
           return {
             ok: false,
             code: 'too-old',
-            error:
-              `${adapter.label} が古すぎます（見つかった版: ${v.found ?? '不明'} / 必要: ${adapter.minVersion} 以上）。` +
-              'ターミナルで npm i -g @openai/codex を実行して更新してください。',
+            error: toolTooOldMessage(adapter, v.found),
           };
         }
       }
@@ -372,22 +396,35 @@ export function createPtySessionManager() {
       prepareNotes = prep?.notes ?? [];
       const { env, removed } = sanitizeEnv(opts.env, adapter.billingEnvKeys);
       removedEnvKeys = removed;
+      const port = opts.port ?? 2109;
+      const secret = randomBytes(32).toString('hex');
+      const cliToken = randomBytes(32).toString('hex');
+      // 編集指示の送り方（設計）: hooks は Claude にだけ入れる。パスがシェルで解釈される形なら入れない（状態は「分からない」）。
+      const hookScript = wanted === 'claude' && claudeHookSettings(aiHookScript()) !== null ? aiHookScript() : null;
       const spawnEnv = {
         ...env,
         ...(prep?.env ?? {}),
-        PATH: buildPtyPath(env.PATH ?? env.Path, loc.file, process.execPath),
+        // src/cli/bin: AI が使う harness-editor コマンドの置き場（tools/ は setup が ffmpeg を置く追跡外のフォルダなので使わない）。接続先と合言葉は、この端末の中の harness-editor だけが使う。
+        PATH: buildPtyPath(env.PATH ?? env.Path, loc.file, process.execPath, undefined, [join(opts.editorDir, 'src', 'cli', 'bin')]),
+        SME_AI_HOOK_URL: `http://127.0.0.1:${port}/api/ai/hooks`,
+        SME_AI_HOOK_TOKEN: secret,
+        HARNESS_EDITOR_URL: `http://127.0.0.1:${port}`,
+        HARNESS_EDITOR_TOKEN: cliToken,
       };
       // Windows は `Path` と `PATH` が別キーで届くことがある。片方だけ書き戻すと
       // node-pty へ渡る環境が食い違う（実際の子プロセスが見るのは大文字小文字を
       // OS が同一視する片方のみとは限らない）ため、両方を揃える。
       if (process.platform === 'win32') (spawnEnv as Record<string, string>).Path = spawnEnv.PATH;
-      const tail = opts.firstPrompt ? [opts.firstPrompt] : [];
+      // 最初の依頼。道具が引数の形を決める時（Antigravity は位置引数を読まないので --prompt-interactive）はそれに従い、無ければ末尾に足す。
+      // 試験の偽物（test-override）にも同じ形で渡す（偽物で引数の形を確かめられるように）。
+      const firstPrompt = opts.firstPrompt || null;
+      const tail = adapter.promptArgs ? adapter.promptArgs(firstPrompt) : firstPrompt ? [firstPrompt] : [];
       const args =
         opts.purpose === 'login' && adapter.loginArgs !== null
           ? [...loc.args, ...adapter.loginArgs]
           : loc.source === 'test-override'
             ? [...loc.args, ...tail]
-            : [...loc.args, ...adapter.launchArgs(opts.port ?? 2109, theme), ...tail];
+            : [...loc.args, ...adapter.launchArgs(theme, hookScript ? { script: hookScript } : undefined), ...(prep?.args ?? []), ...tail];
       ptyDead = false;
       try {
         pty = ptySpawn(loc.file, args, {
@@ -423,6 +460,8 @@ export function createPtySessionManager() {
       const respondOsc = createOscColorResponder(() => terminalColorsFor(theme));
       const dataSub = self.onData((chunk) => {
         if (isStale()) return; // 旧インスタンスの遅延 data を新セッションの ring/リスナーに混ぜない
+        // 「スリープさせない」: AI の端末が出力している間は、知らせの途絶える長い自走でも作業中とみなす（keepAwake.ts の aiKnownWorking）。
+        noteAiOutput();
         // OSC 10/11 の問い合わせに即答する。ring への蓄積・リスナー配布より先に判定する
         // （クライアントの xterm はこの時点でまだ存在しないため間に合わない）。
         for (const reply of respondOsc(chunk)) {
@@ -450,6 +489,11 @@ export function createPtySessionManager() {
         finalizeExit(code);
       });
       liveDataSub = dataSub;
+      hookSecret = secret;
+      cliSecret = cliToken;
+      cliEnv = { PATH: spawnEnv.PATH, HARNESS_EDITOR_URL: spawnEnv.HARNESS_EDITOR_URL, HARNESS_EDITOR_TOKEN: cliToken };
+      const spawnedInfo: PtySpawnInfo = { sessionId: sid!, tool: wanted, withPrompt: firstPrompt !== null, hooks: hookScript !== null || loc.source === 'test-override' };
+      for (const fn of spawnFns) fn(spawnedInfo);
       return { ok: true };
     },
     write(data: string): void {
@@ -481,6 +525,7 @@ export function createPtySessionManager() {
         markPtyDead('write', err);
         return { ok: false, error: 'AI が起動していません' };
       }
+      for (const fn of pasteFns) fn();
       return { ok: true };
     },
     onData(fn: (c: string) => void): () => void {
@@ -512,6 +557,31 @@ export function createPtySessionManager() {
     },
     sessionId(): string | null {
       return sid;
+    },
+    /** hooks の知らせの合言葉を確かめる。今の起動の合言葉と一致すれば端末のセッション ID、違えば null。 */
+    verifyHook(token: string): string | null {
+      if (hookSecret === null || sid === null || pty === null) return null;
+      const given = Buffer.from(token), expected = Buffer.from(hookSecret);
+      return given.length === expected.length && timingSafeEqual(given, expected) ? sid : null;
+    },
+    /** harness-editor コマンドの合言葉を確かめる。今の起動の合言葉と一致すれば端末のセッション ID、違えば null。 */
+    verifyCli(token: string): string | null {
+      if (cliSecret === null || sid === null || pty === null) return null;
+      const given = Buffer.from(token), expected = Buffer.from(cliSecret);
+      return given.length === expected.length && timingSafeEqual(given, expected) ? sid : null;
+    },
+    /** 今の端末に渡した PATH・接続先・合言葉。端末が無ければ null。 */
+    cliCheckEnv(): { PATH: string; HARNESS_EDITOR_URL: string; HARNESS_EDITOR_TOKEN: string } | null {
+      return pty === null ? null : cliEnv;
+    },
+    onSpawn(fn: (info: PtySpawnInfo) => void): () => void {
+      spawnFns.add(fn);
+      return () => { spawnFns.delete(fn); };
+    },
+    /** 入力欄に貼れた時に呼ぶ（ボタンの依頼・サーバーの依頼など paste を通るもの全部）。 */
+    onPaste(fn: () => void): () => void {
+      pasteFns.add(fn);
+      return () => { pasteFns.delete(fn); };
     },
     /** prepare が出した注意書き（隔離できなかった等）。UI がそのまま表示する。 */
     notes(): string[] {

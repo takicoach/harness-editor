@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePythonBin } from '../src/server/resolvePython';
@@ -37,6 +37,44 @@ describe('scripts/transcribe.py', () => {
       expect(typeof written.duration_ms).toBe('number');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('--serve --mock-backend は準備完了を出し、依頼ごとに id つきで答え、stdin が閉じたら終わる', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'transcribe-serve-'));
+    const wav = join(dir, 'voice.wav');
+    try {
+      writeFileSync(wav, 'not really audio');
+      const input = [
+        JSON.stringify({ id: '1', wav, params: { initial_prompt: 'ゴルフ', model: 'tiny' } }),
+        'not json',
+        JSON.stringify({ id: '2', wav: join(dir, 'missing.wav'), params: {} }),
+      ].join('\n') + '\n';
+      const stdout = execFileSync(resolvePythonBin(), [SCRIPT, '--serve', '--mock-backend'], { encoding: 'utf8', input });
+      const lines = stdout.trim().split('\n').map((l) => JSON.parse(l));
+      expect(lines[0]).toMatchObject({ phase: 'ready' });
+      expect(lines[1]).toEqual({ id: '1', text: 'ゆる素振り', prompt: 'ゴルフ' });
+      expect(lines[2]).toMatchObject({ id: '2', error: { code: 'unknown' } });
+      expect(lines).toHaveLength(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('音声の常駐は turbo が手元に無ければ取りに行かず、文字起こし設定のモデル（無ければ既定）を使う', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'transcribe-voice-model-'));
+    try {
+      const code = [
+        'import importlib.util, json, sys',
+        `spec = importlib.util.spec_from_file_location("tr", ${JSON.stringify(SCRIPT)})`,
+        'tr = importlib.util.module_from_spec(spec); spec.loader.exec_module(tr)',
+        'print(json.dumps([tr.voice_model("mlx-whisper", {"model": "mlx-community/whisper-small-mlx"}), tr.voice_model("mlx-whisper", {}),',
+        '  tr.voice_model("openai-whisper", {"model": "small"}), tr.voice_model("openai-whisper", {})]))',
+      ].join('\n');
+      const stdout = execFileSync(resolvePythonBin(), ['-B', '-c', code], { encoding: 'utf8', env: { ...process.env, HOME: empty, HF_HUB_CACHE: empty, HF_HUB_OFFLINE: '1' } });
+      expect(JSON.parse(stdout.trim().split('\n').pop()!)).toEqual(['mlx-community/whisper-small-mlx', 'mlx-community/whisper-large-v3-mlx', 'small', 'large-v3']);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
     }
   });
 

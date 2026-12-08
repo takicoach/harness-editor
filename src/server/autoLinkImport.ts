@@ -21,7 +21,7 @@ export type CopyReason =
   | 'requested'
   | 'no-symlink-support'
   | 'search-failed'
-  /** 実行段（assertBrowsablePath / createProjectLinked）で失敗し、コピーへ落ちた。 */
+  /** リンク取り込みの実行段で失敗し、コピーへ切り替えた。 */
   | 'link-failed'
   | Extract<MatchOutcome, { matched: false }>['reason'];
 

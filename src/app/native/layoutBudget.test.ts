@@ -1,25 +1,45 @@
 import {describe,it,expect} from 'vitest';
-import {timelineBottom,isNarrow,rightColumnWidth,lowStage,toolbarFit,fitPanelGains,TOOLBAR_FIT_INITIAL,TOOLBAR_RESTORE_MARGIN,BOTTOM_MIN,BOTTOM_MAX,PREVIEW_CHROME,RAIL_ROW,STAGE_MIN} from './layoutBudget';
+import {timelineBottom,isNarrow,rightColumnWidth,trackLibraryWidth,lowStage,toolbarFit,fitPanelGains,TOOLBAR_FIT_INITIAL,TOOLBAR_RESTORE_MARGIN,BOTTOM_MIN,BOTTOM_MAX,PREVIEW_CHROME,RAIL_ROW,STAGE_MIN} from './layoutBudget';
 
 describe('timelineBottom（F1）',()=>{
   it('自動: 窓の高さの 34% を 180〜320px に収める',()=>{
     expect(timelineBottom({windowHeight:1249,bottom:null})).toBe(BOTTOM_MAX);  // 425 → 320
     expect(timelineBottom({windowHeight:800,bottom:null})).toBe(272);         // 1280×800（MacBook Air）
   });
-  it('自動: 舞台が 240px を下回るならタイムラインを先に縮める（横 1 列の工具列 38px を見込む）',()=>{
-    // 683: 34% = 232 → 舞台 683-190-232 = 261 < 320 で横 1 列 → 223 < 240 → 232-17 = 215
-    expect(timelineBottom({windowHeight:683,bottom:null})).toBe(215);
+  it('自動: 舞台が 240px を下回るならタイムラインを先に縮める（横 1 列の工具列 32px を見込む）',()=>{
+    // 660: 34% = 224 → 舞台 660-174-224 = 262 < 320 で横 1 列 → 230 < 240 → 224-10 = 214
+    expect(timelineBottom({windowHeight:660,bottom:null})).toBe(214);
+    // 683: 34% = 232 → 舞台 683-174-232 = 277 → 横 1 列でも 245 ≥ 240 なので縮めない
+    expect(timelineBottom({windowHeight:683,bottom:null})).toBe(232);
     expect(timelineBottom({windowHeight:600,bottom:null})).toBe(BOTTOM_MIN);  // 足りなくても 180 より下げない
   });
   it('手動（ドラッグで決めた値）は舞台の最低高が取れる範囲でそのまま',()=>{
     expect(timelineBottom({windowHeight:800,bottom:300})).toBe(300);
-    expect(timelineBottom({windowHeight:600,bottom:300})).toBe(BOTTOM_MIN);   // 600-190-240=170 → 180 で止める
+    expect(timelineBottom({windowHeight:600,bottom:300})).toBe(186);          // 600-174-240=186
+    expect(timelineBottom({windowHeight:580,bottom:300})).toBe(BOTTOM_MIN);   // 580-174-240=166 → 180 で止める
   });
-  it('定数は設計どおりの値',()=>{expect(STAGE_MIN).toBe(240);expect(RAIL_ROW).toBe(38);expect(PREVIEW_CHROME).toBe(190);expect(BOTTOM_MIN).toBe(180);});
+  it('追加の編集配置では自動の下段を広げ、狭い窓と手動の指定を同じ予算で扱う',()=>{
+    expect(timelineBottom({windowHeight:1080,bottom:null,trackLayout:true})).toBe(410);
+    expect(timelineBottom({windowHeight:800,bottom:null,trackLayout:true})).toBe(304);
+    expect(timelineBottom({windowHeight:683,bottom:null,trackLayout:true})).toBe(237);   // 260 → 舞台 249 → 横 1 列 217 → 260-23
+    expect(timelineBottom({windowHeight:1080,bottom:330,trackLayout:true})).toBe(330);
+  });
+  it('定数は設計どおりの値',()=>{expect(STAGE_MIN).toBe(240);expect(RAIL_ROW).toBe(32);expect(PREVIEW_CHROME).toBe(174);expect(BOTTOM_MIN).toBe(180);});
 });
 describe('幅の分岐',()=>{
-  it('1200px 未満で狭い（0 は未計測）',()=>{expect(isNarrow(1199)).toBe(true);expect(isNarrow(1200)).toBe(false);expect(isNarrow(0)).toBe(false);});
+  it('1100px 未満で狭い（0 は未計測。F12: 切り替わりは 1280 と 1100 の 2 段）',()=>{expect(isNarrow(1099)).toBe(true);expect(isNarrow(1100)).toBe(false);expect(isNarrow(1180)).toBe(false);expect(isNarrow(0)).toBe(false);});
   it('狭いときの右カラムは 272px まで',()=>{expect(rightColumnWidth(1000,296)).toBe(272);expect(rightColumnWidth(1000,260)).toBe(260);expect(rightColumnWidth(1400,296)).toBe(296);});
+  it('追加の編集配置では上段の調整欄と下段の素材欄を別々に決める',()=>{
+    expect(rightColumnWidth(1920,296,true)).toBe(424);
+    expect(rightColumnWidth(1920,316,true)).toBe(444);
+    expect(rightColumnWidth(1280,296,true)).toBe(312);
+    expect(rightColumnWidth(1100,296,true)).toBe(276);
+    expect(rightColumnWidth(1100,276,true)).toBe(256);
+    // 既定の左欄（264px）のとき窓の 27%、そこからの差だけ広がる。
+    expect(trackLibraryWidth(1920,264)).toBe(514);
+    expect(trackLibraryWidth(1920,284)).toBe(534);
+    expect(trackLibraryWidth(1100,264)).toBe(293);
+  });
   it('舞台の内容域が 320px 未満なら低い（F6）',()=>{expect(lowStage(319)).toBe(true);expect(lowStage(320)).toBe(false);expect(lowStage(0)).toBe(false);});
 });
 // I-7: 固定閾値 1100 では、ボタン数が違う仕上げモードで溢れたまま退避しなかった。実測で決める。

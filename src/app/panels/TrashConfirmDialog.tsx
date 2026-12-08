@@ -20,6 +20,8 @@ export interface TrashConfirmDialogProps {
   mode: 'trash' | 'purge';
   /** 送信中。両ボタンを無効化して連打・二重送信と、警告を読む前の確定を防ぐ。 */
   busy?: boolean;
+  /** 確認文を差し替える（新しい編集画面の素材のゴミ箱は戻し方を案内する文言にする）。省略時は mode・usedCount からの既定文。 */
+  message?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -27,11 +29,11 @@ export interface TrashConfirmDialogProps {
 /** 件名一覧に出す上限。これを超えたら「ほか N 件」に畳む（ダイアログを画面外へ伸ばさない）。 */
 const NAME_LIST_LIMIT = 10;
 
-export function TrashConfirmDialog({ name, usedCount, names, mode, busy = false, onConfirm, onCancel }: TrashConfirmDialogProps) {
+export function TrashConfirmDialog({ name, usedCount, names, mode, busy = false, message, onConfirm, onCancel }: TrashConfirmDialogProps) {
   // status-ia-12: 閉じ方をヘルプ・作成モーダルと揃える。送信中は誤操作を避けて無効。
   useDialogEscape(onCancel, !busy);
   const bulk = names !== undefined && names.length > 0;
-  const text = bulk
+  const text = message !== undefined ? message : bulk
     ? mode === 'purge'
       ? `選択した ${names.length} 件を完全に削除します。元に戻せません。`
       : `選択した ${names.length} 件をゴミ箱へ移動します。あとで復元できます。`

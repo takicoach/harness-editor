@@ -1,9 +1,10 @@
 import {afterEach,expect,it} from 'vitest';
-import {mkdtemp,mkdir,writeFile,rename,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,rename,rm,readFile,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {registerSequenceReference,reconnectSequenceReference} from './references';
 import {preflightSequenceExport} from './exportPreflight';
+import {importSequenceAsset} from './assets';
 import type {SequenceDocument} from '../../core/sequence/model';
 const owned:string[]=[];
 afterEach(async()=>{for(const dir of owned.splice(0))await rm(dir,{recursive:true,force:true});});
@@ -30,4 +31,26 @@ it('reports all missing or modified sources by name and accepts an explicit reli
 });
 it('propagates cancellation instead of reporting a successful check',async()=>{
  const f=await fixture(),controller=new AbortController();controller.abort();await expect(preflightSequenceExport(f.project,f.document,controller.signal)).rejects.toThrow();
+});
+
+it.each(['delete', 'move', 'corrupt'])('reports a LUT by name before export and resumes when the original is restored (%s)',async mode=>{
+ const {root,project,document}=await fixture();
+ const source=join(root,'colors.cube'), original='LUT_3D_SIZE 2\n'+'0 0 0\n'.repeat(8);
+ await writeFile(source,original);
+ const lut=await importSequenceAsset(project,source);
+ const input={...document,assets:[lut]}, saved=join(project,lut.file);
+ if(mode==='delete') await unlink(saved);
+ else if(mode==='move') await rename(saved,saved+'.moved');
+ else await writeFile(saved,'LUT_3D_SIZE 2\n0 0 0\n');
+ expect((await preflightSequenceExport(project,input)).issues).toEqual([
+   {assetId:lut.id,name:'colors.cube',message:expect.stringMatching(/LUT.*(戻す|取り除く)/)},
+ ]);
+ await writeFile(saved,original);
+ expect((await preflightSequenceExport(project,input)).issues).toEqual([]);
+});
+
+it('refuses a corrupt cube on import without registering its bytes',async()=>{
+ const {root,project}=await fixture(), source=join(root,'bad.cube');
+ await writeFile(source,'LUT_3D_SIZE 2\n0 0 0\n');
+ await expect(importSequenceAsset(project,source)).rejects.toThrow('格子サイズ');
 });

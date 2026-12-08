@@ -19,7 +19,12 @@ test('案件を切り替える途中でサムネの保存に失敗したら、�
     await page.goBack();
     await expect(page.getByText('サムネを保存できなかったため、移動を止めました')).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`project=${b.id}`));
+    // 1 回目の「ホームに戻る」は flush と setTimeout(0) を挟んで約 50ms 後に保存を出す。その要求が下の unroute より
+    // 後に出ると 500 にならずに移動してしまい、2 回目のクリックが消えたボタンを待ち続けて落ちていた（起点でも約 3 割）。
+    // 失敗させた保存（500）の応答を待ってから先へ進む。
+    const failedSave = page.waitForResponse(response => new URL(response.url()).pathname === '/api/thumbnail/save' && response.status() === 500);
     await page.getByRole('button', { name: 'ホームに戻る' }).click();
+    await failedSave;
     await expect(page).toHaveURL(new RegExp(`project=${b.id}`));
     const kept = await thumbnailState(request, b.id);
     expect(kept.dirty).toBe(true);

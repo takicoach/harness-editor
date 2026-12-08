@@ -27,8 +27,8 @@ export interface SlidesTarget { projectId: string; documentId: string; sessionId
 export interface SlidesValidation { ok: boolean; issues: SlideIssue[]; pages: Array<{ key: string | null; index: number; ok: boolean; issues: SlideIssue[] }> }
 type ApplyInput = SlidesTarget & { operationId: string; route: SlidesRoute; model?: string; payload: unknown };
 
-/** 照合・再送判定は共通の関数（src/server/agentHandoff.ts）を使う。読み直しの道具はスライドでは slides_read。 */
-const READER = 'slides_read';
+/** 照合・再送判定は共通の関数（src/server/agentHandoff.ts）を使う。読み直しの命令はスライドでは harness-editor slides read（直し方の文に入る）。 */
+const READER = 'harness-editor slides read';
 const fail: HandoffFail = (code, message, recovery) => new SlidesAgentError(code, message, recovery);
 /** 同じ要求かどうか。セッション ID は再起動で変わるので含めない（再送の照合ができるように）。 */
 const requestHash = (tool: SlidesTool, input: Record<string, unknown>) => handoffRequestHash(tool, input, READER, fail);
@@ -43,11 +43,11 @@ function isImageFile(file: string): boolean {
   return read >= 12 && head.toString('latin1', 0, 4) === 'RIFF' && head.toString('latin1', 8, 12) === 'WEBP';
 }
 const isInside = (parent: string, child: string) => { const path = relative(parent, child); return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)); };
-/** MCP で受け取る画像の置き場所として認めるフォルダ（スライドの案件フォルダと、利用者のホーム）。 */
+/** harness-editor の命令（経路の印 'mcp'）で受け取る画像の置き場所として認めるフォルダ（スライドの案件フォルダと、利用者のホーム）。 */
 const defaultImageRoots = (directory: string) => [directory, homedir()];
-const NOT_FOUND_RECOVERY = 'slides_read を引数なしで呼んで、スライドの一覧から projectId を確かめてください';
+const NOT_FOUND_RECOVERY = 'harness-editor slides read を引数なしで呼んで、スライドの一覧から projectId を確かめてください';
 
-/** 生成の受け口。MCP の道具と貼り付けの経路（HTTP /apply）が同じ検証器・同じ記録を通る。 */
+/** 生成の受け口。harness-editor の命令と貼り付けの経路（HTTP /apply）が同じ検証器・同じ記録を通る。 */
 export class SlidesAgent {
   constructor(private readonly root: () => string = getProjectRoot, private readonly service: SlidesService = slidesService,
     private readonly importImage: (directory: string, file: string) => Promise<SequenceAsset> = (directory, file) => importSequenceAsset(directory, file),
@@ -109,7 +109,7 @@ export class SlidesAgent {
     const replay = this.replay(log, input.operationId, hash);
     if (replay) return replay;
     const { state } = this.target(input), document = state.document, generation = document.generation;
-    if (!generation || generation.runId !== input.runId) throw new SlidesAgentError('RUN_MISMATCH', '生成の ID（runId）が違います', 'slides_read で generation.runId を確かめてください');
+    if (!generation || generation.runId !== input.runId) throw new SlidesAgentError('RUN_MISMATCH', '生成の ID（runId）が違います', 'harness-editor slides read で generation.runId を確かめてください');
     if (generation.status === 'outline') throw new SlidesAgentError('RUN_STATE', '構成案がまだ確定していません', '画面で構成案を確かめて「この構成で作る」を押してもらってから、本文を作ってください');
     if (generation.status === 'cancelled') throw new SlidesAgentError('RUN_STATE', '生成は中止されています', '画面の「続きから作る」で再開してもらってから、本文を作ってください');
     const checked = validatePageBodies(document, input.payload, { regenerate });
@@ -130,6 +130,7 @@ export class SlidesAgent {
       const notes: string[] = [], images: Record<string, string> = {};
       for (const slot of page.body.imageSlots) {
         if (!slot.file) continue;
+        // 'mcp' は harness-editor の命令の経路の印（操作の記録に保存される値なので名前を変えない）。
         if (input.route !== 'mcp') { notes.push(`画像枠「${slot.slot}」のファイルは貼り付けの経路では受け取れません。画面の「取り込み」から入れてください`); continue; }
         try {
           // シンボリックリンクは辿った先で判断する。認めるフォルダの外・画像でない中身は、素材台帳に登録する前に断る。
@@ -165,8 +166,8 @@ export class SlidesAgent {
     const replay = this.replay(log, input.operationId, hash);
     if (replay) return replay;
     const { state } = this.target(input), generation = state.document.generation;
-    if (!generation || generation.runId !== input.runId) throw new SlidesAgentError('RUN_MISMATCH', '生成の ID（runId）が違います', 'slides_read で generation.runId を確かめてください');
-    if (generation.status !== 'outline' && generation.status !== 'generating') throw new SlidesAgentError('RUN_STATE', '中止できる生成がありません', 'slides_runs で今の状態を確かめてください');
+    if (!generation || generation.runId !== input.runId) throw new SlidesAgentError('RUN_MISMATCH', '生成の ID（runId）が違います', 'harness-editor slides read で generation.runId を確かめてください');
+    if (generation.status !== 'outline' && generation.status !== 'generating') throw new SlidesAgentError('RUN_STATE', '中止できる生成がありません', 'harness-editor slides runs で今の状態を確かめてください');
     const saved = this.service.agentApply(directory, { sessionId: input.sessionId, expectedRevision: input.expectedRevision, executionId: `agent-${input.operationId}`,
       command: { type: 'cancel-generation', runId: input.runId } });
     return this.finish(log, hash, {}, this.result(input, 'cancel', 'applied', input.runId, saved, [], []));
@@ -177,7 +178,7 @@ export class SlidesAgent {
     if (query.operationId) {
       const found = log.find(query.operationId);
       return found ? { operation: found.result }
-        : { operation: null, note: 'この operationId の記録はありません（届いていないか、記録の前に止まりました）。slides_read で今の状態を確かめてから、新しい operationId で送り直してください' };
+        : { operation: null, note: 'この operationId の記録はありません（届いていないか、記録の前に止まりました）。harness-editor slides read で今の状態を確かめてから、新しい operationId で送り直してください' };
     }
     const generation = this.service.open(directory).document.generation, page = log.list({ runId: query.runId }, Math.max(0, query.offset ?? 0), Math.min(100, Math.max(1, query.limit ?? 20)));
     return {
@@ -206,5 +207,5 @@ export class SlidesAgent {
     return result;
   }
 }
-/** MCP の道具と HTTP が共有する。案件ルートは環境変数（HARNESS_PROJECT_ROOT）で決まる。 */
+/** harness-editor の命令と HTTP が共有する。案件ルートは環境変数（HARNESS_PROJECT_ROOT）で決まる。 */
 export const slidesAgent = new SlidesAgent();

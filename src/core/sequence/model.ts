@@ -1,5 +1,8 @@
 import type { ColorGrade } from '../colorGrade';
+import type { CompletionV2Wire, ScopeV2Wire } from './rippleOwnershipV2Wire';
 import type { MainAudioSettings } from '../mainAudio';
+import type { ClipAudioEffects } from './clipAudioEffects';
+import type { ChromaKey } from './chromaKey';
 import type { ScriptDocument } from '../scriptAlignment';
 import type { Motion } from '../motion';
 import type { EditorTelop, EditorTitle, EditorShape, ElementAnim, ImageType, MainLayout, TitleStyle } from '../types';
@@ -11,6 +14,8 @@ export interface MediaStream {
   duration: Rational;
   codec: string;
   frameRate?: Rational;
+  /** 名目の映像 fps。取り込み時に検出し、frameRate と異なる場合にだけ記録する。 */
+  nominalFrameRate?: Rational;
   width?: number;
   height?: number;
   sampleRate?: number;
@@ -27,6 +32,7 @@ export interface SequenceAsset {
   name: string;
   fingerprint: string;
   streams: MediaStream[];
+  materialFolderId?: string;
   /** Content-immutable lineage. An audio fix registers a new asset; it never rewrites bytes in place. */
   origin?: { kind: 'audio-fix'; from: string; fix: 'denoise' | 'normalize' }
     | { kind: 'import'; role: 'music' | 'effect' };
@@ -43,11 +49,13 @@ export interface SequenceAsset {
     /** 部品が `export const TELOP_ANIMATIONS` で宣言した対応アニメーション。未定義＝「不明」＝全種非対応。 */
     animations?: string[] };
 }
+export interface AudioTrackMix { gainDb:number; pan:number }
 export interface SequenceTrack {
   id: string;
   kind: 'visual' | 'audio';
   name: string;
   enabled: boolean;
+  mix?: AudioTrackMix;
 }
 
 /** Remains tied to the original effect interval when a clip is sliced. */
@@ -63,6 +71,31 @@ export interface SourceAnchor {
   clipOccurrenceId: string;
   sourceStart: Rational;
   sourceEnd: Rational;
+}
+/** 仕上げの編集指示。書き出し・描画・学習の対象外。 */
+export type EditNoteStatus = 'open' | 'requested' | 'ai-done' | 'confirmed';
+export type EditNoteResolution = 'exact' | 'ambiguous' | 'lost' | 'frame-only';
+/** 置いた時のメインの映像の使用箇所・素材・素材の中の時刻。 */
+export interface EditNoteAnchor { clipOccurrenceId: string; sourceAssetId: string; sourceTime: Rational }
+export interface EditNoteMarkerDetails { color?: SequenceLabelColor; durationFrames?: number; comment?: string }
+export interface EditNote {
+  /** 変えない識別子。表示番号（時刻順）とは別。AI との受け渡しはこれで行う。 */
+  id: string;
+  text: string;
+  createdAt: string;
+  /** 本文を書き直した時刻。状態の変更では変えない。 */
+  updatedAt: string;
+  /** 本文を書き直すたびに増える。依頼に固定し、AI の記録はこの値が同じ時だけ通る。 */
+  version: number;
+  status: EditNoteStatus;
+  /** 今の完成の時刻。命令のたびに付け替える。 */
+  frame: number;
+  anchor?: EditNoteAnchor;
+  resolution: EditNoteResolution;
+  aiRequestId?: string;
+  /** AI の編集の実行（harness-editor video apply の operationId）。 */
+  aiRunId?: string;
+  aiSummary?: string;
 }
 export type ClipAnchor = SourceAnchor | { kind: 'timeline' };
 /** Private native registration basis; HTTP/UI exposure requires command rebinding first. */
@@ -145,23 +178,52 @@ export type NativeClipSpeedMetadata = NativeClipSpeedBasis & {
   captions?: SpeedCaptionLedger[];
   captionBaselines?: SpeedCaptionBaseline[];
 };
+export type KeyInterpolation='linear'|'hold'|'ease-in'|'ease-out'|'ease-in-out';
 export interface TransformKey {
   /** Position on the original effect clock, NOT the sliced clip's normalized length. */
   frame: Rational;
   value: Partial<Omit<MainLayout, 'background'>> & {opacity?:number};
   /** Legacy global layout keys use cubic easing; new keys default to linear. */
   easing?: 'linear' | 'easeInOut';
+  interpolation?: KeyInterpolation;
+}
+export const VISUAL_KEYFRAME_PROPERTIES = ['position', 'scale', 'rotation', 'opacity'] as const;
+export type VisualKeyframeProperty = (typeof VISUAL_KEYFRAME_PROPERTIES)[number];
+export type VisualKeyframeValue<P extends VisualKeyframeProperty> = NonNullable<TransformKey['value'][P]>;
+export const CROP_EDGES = ['top','right','bottom','left'] as const;
+export type ClipCrop = Record<typeof CROP_EDGES[number],number>;
+export const EMPTY_CROP: Readonly<ClipCrop> = {top:0,right:0,bottom:0,left:0};
+
+export interface VisualMask {kind:'rect'|'ellipse';x:number;y:number;width:number;height:number;feather:number}
+export const CLIP_BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'add'] as const;
+export type ClipBlendMode = (typeof CLIP_BLEND_MODES)[number];
+export interface TrackMatte { trackId: string; mode: 'alpha' | 'luma' }
+export function isClipBlendMode(value: unknown): value is ClipBlendMode {
+  return CLIP_BLEND_MODES.some(mode => mode === value);
 }
 export interface ClipVisual {
+  /** Scale the full decoded media to fill the output before applying placement. */
+  frameFill?: true;
+  mask?: VisualMask;
+  extraMasks?: {anchor:VisualMask;shapes:VisualMask[]};
+  /** The shape to which inversion was applied. Older readers still see the ordinary mask. */
+  maskInverted?: VisualMask;
+  crop?: ClipCrop;
+  blendMode?: ClipBlendMode;
+  trackMatte?: TrackMatte;
   layout: MainLayout;
   opacity: number;
   keyframes: TransformKey[];
+  /** Optional independent tracks measured on the same retained effect clock as legacy keys. */
+  propertyKeyframes?: Partial<Record<VisualKeyframeProperty, TransformKey[]>>;
   keyframeClock?: EffectClock;
   keyframesOutside?: 'base' | 'hold';
+  propertyKeyframesOutside?: Partial<Record<VisualKeyframeProperty,'base'|'hold'>>;
   motion?: Motion;
   enter?: ElementAnim;
   exit?: ElementAnim;
   colorGrade?: ColorGrade;
+  chromaKey?: ChromaKey;
   lut?: { assetId: string; intensity: number };
   look?: VisualLook;
 }
@@ -201,10 +263,21 @@ export const DEFAULT_TEXT_APPEARANCE: TextAppearance = {
   color: '#ffffff', strokeColor: '#000000', strokeWidth: 0, background: 'transparent',
   align: 'center', lineHeight: 1.4, letterSpacing: 0,
 };
+export interface VolumePoint { at:number; level:number; interpolation?:KeyInterpolation }
+export interface AdjustmentLook { brightness:number; saturation:number; blur:number }
+/** Omitted direction retains the existing forward playback. sourceIn is the lower endpoint. */
+export interface MediaRateRamp {
+  start: Rational;
+  end: Rational;
+  /** Original timeline span and the current lower source edge on that clock. */
+  lengthFrames: number;
+  offsetFrames: number;
+}
+type MediaDirection = { direction?: 'reverse'; rateRamp?: MediaRateRamp };
 export type ClipContent =
-  | { kind: 'video'; assetId: string; streamIndex: number; sourceIn: Rational; rate: Rational; endBehavior?: 'hold' }
-  | { kind: 'audio'; assetId: string; streamIndex: number; sourceIn: Rational; rate: Rational;
-      role: 'speech' | 'music' | 'effect'; settings: MainAudioSettings; loop: boolean; endBehavior?: 'silence' }
+  | ({ kind: 'video'; assetId: string; streamIndex: number; sourceIn: Rational; rate: Rational; endBehavior?: 'hold'; heldSourceTime?: Rational } & MediaDirection)
+  | ({ kind: 'audio'; assetId: string; streamIndex: number; sourceIn: Rational; rate: Rational;
+      role: 'speech' | 'music' | 'effect'; settings: MainAudioSettings; loop: boolean; endBehavior?: 'silence'; volumeCurve?: VolumePoint[]; audioEffects?: ClipAudioEffects } & MediaDirection)
   | { kind: 'image'; assetId: string; style?: ImageType; legacyId?: number }
   /** Legacy fades cover the complete composed scene, including subtitles. */
   | { kind: 'scene-fade'; color: string; phase: 'head' | 'tail' | 'join' }
@@ -216,7 +289,14 @@ export type ClipContent =
   | { kind: 'title'; data: ElementData<EditorTitle>; style: TitleStyle; legacyId?: number }
   | { kind: 'shape'; data: ElementData<EditorShape>;
       /** 塗り・線の太さ（px）・角丸（px）は任意。data は書き出し先の部品型なので足さない。 */
-      fill?: ShapeFill; strokeWidth?: number; cornerRadius?: number };
+      fill?: ShapeFill; strokeWidth?: number; cornerRadius?: number;
+      /** A transparent shape remains a valid, invisible clip in older documents. */
+      adjustment?: AdjustmentLook };
+
+export const SEQUENCE_LABEL_COLORS = ['slate','sky','violet','rose','coral','amber','leaf','teal'] as const;
+export type SequenceLabelColor = typeof SEQUENCE_LABEL_COLORS[number];
+export const isSequenceLabelColor = (value: unknown): value is SequenceLabelColor =>
+  SEQUENCE_LABEL_COLORS.some(color => color === value);
 
 export interface SequenceClip {
   id: string;
@@ -224,6 +304,10 @@ export interface SequenceClip {
   name: string;
   startFrame: number;
   durationFrames: number;
+  enabled?: boolean;
+  labelColor?: SequenceLabelColor;
+  editGroupId?: string;
+  cameraAngle?: {groupId:string;number:number};
   content: ClipContent;
   clock: EffectClock;
   visual?: ClipVisual;
@@ -285,13 +369,16 @@ export interface CutArchiveBoundary {
 }
 export interface CutArchiveEntry {
   id:string;
+  /** Positive participation and ordinary completion in this band's local coordinates. */
+  rippleScope?:{version:1;trackIds:string[];referenceParticipates:boolean;
+    completion:{trackId:string;floorFrames:number}[];referenceFloorFrames:number} | ScopeV2Wire;
   durationFrames:number;
   /** Ordinary completion within this band; excludes a temporary insert-own extension. */
   completionFloorFrames:number;
   origin:{cutId:string;startFrame:number;endFrame:number};
   boundary:CutArchiveBoundary;
-  /** Explicit insertion witnesses for fixed tracks after partial restoration.
-   * Canonical boundary remains on the completed AV axis; absent means legacy canonical placement. */
+  /** Per-track insertion witnesses. Scoped entries include empty participating tracks.
+   * Canonical boundary uses the saved reference axis or an editable fallback. */
   trackBoundaries?:{trackId:string;destinationTrackId?:string;boundary:CutArchiveBoundary}[];
   /** Local frame zero is the beginning of this deleted interval. No media bytes. */
   clips:SequenceClip[];
@@ -308,8 +395,25 @@ export interface CutArchiveEntry {
 /** Explicit left-to-right deletion lineage. Members keep their own saved frame
  * and speed basis; this is not a shared time axis or an asset occurrence guess. */
 export interface CutArchiveGroup {id:string;entryIds:string[]}
+export interface RippleCompletionAxis {
+  endFrame:number;
+  speedAxis:'main-offset'|'fixed';
+}
+/** Ordinary completed intervals; independent of clip visibility and temporary own extension. */
+export interface RippleCompletionV1 {
+  version:1;
+  reference:RippleCompletionAxis & {trackId?:string};
+  tracks:Array<RippleCompletionAxis & {trackId:string}>;
+}
+export type RippleCompletion = RippleCompletionV1 | CompletionV2Wire;
+export const MAX_MATERIAL_FOLDERS = 100;
+export const MAX_MATERIAL_FOLDER_NAME = 64;
+export const normalizeMaterialFolderName = (name:unknown):string => typeof name==='string'?name.trim().normalize('NFC'):'';
+export interface MaterialFolder {id:string;name:string;parentId?:string}
 export interface SequenceDocument {
-  schemaVersion: 2;
+  schemaVersion: 2|3;
+  sequenceFormatFixed?: true;
+  rippleCompletion?:RippleCompletion;
   id: string;
   name: string;
   revision: number;
@@ -322,6 +426,8 @@ export interface SequenceDocument {
   insertOwnSpeed?: {version:1;fpsBasis:Rational;endFloor:number};
   background: string;
   assets: SequenceAsset[];
+  /** Presentation metadata for the project's material list. */
+  materialFolders?: MaterialFolder[];
   /** Low-to-high compositing order. UI presents visual tracks in reverse. */
   tracks: SequenceTrack[];
   clips: SequenceClip[];
@@ -340,12 +446,30 @@ export interface SequenceDocument {
   main?: { videoTrackId: string; audioTrackId?: string };
   /** スタイル一覧の「使わない」。キーは component asset の id、値は非表示のスタイル番号。表示だけの設定で描画には効かない。 */
   textStylePrefs?: { hidden: Record<string, number[]> };
+  /** 仕上げの編集指示。描画の中身ではない（ScenePlan が外す）。旧い版のアプリは知らない項目として残す。 */
+  editNotes?: EditNote[];
+  editNoteMarkerDetails?: Record<string, EditNoteMarkerDetails>;
+  /** IDs created by the marker tools or imported as markers. */
+  markerNoteIds?: string[];
 }
 
 export function clipEnd(clip: SequenceClip): number { return clip.startFrame + clip.durationFrames; }
+
+/** A locked survivor can retain its stored ID without acting as a group. */
+export function activeEditGroupIds(clips:readonly SequenceClip[]):Set<string> {
+  const seen=new Set<string>(),active=new Set<string>();
+  for(const {editGroupId} of clips){
+    if(!editGroupId)continue;
+    if(seen.has(editGroupId))active.add(editGroupId);
+    else seen.add(editGroupId);
+  }
+  return active;
+}
+
 export function isMediaContent(content: ClipContent): content is Extract<ClipContent, { kind: 'video' | 'audio' }> {
   return content.kind === 'video' || content.kind === 'audio';
 }
+/** Position in the forward storage interval. Playback and edit boundaries use mediaSourceTime. */
 export function sourceTimeAt(clip: SequenceClip, frame: number, fps: Rational): Rational {
   if (!isMediaContent(clip.content)) throw new Error('A media clip is required');
   return addTime(clip.content.sourceIn, multiplyTime(frameSeconds(frame - clip.startFrame, fps), clip.content.rate));

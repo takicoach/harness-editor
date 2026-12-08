@@ -1,4 +1,8 @@
 /** @vitest-environment jsdom */
+// Canvas text measurement is unavailable in this scoped jsdom harness, including module initialization.
+vi.hoisted(()=>{HTMLCanvasElement.prototype.getContext=()=>null;});
+import {enableProModeForTest} from './proModeForTest';
+import { trackLayoutInstalled } from './trackPlacement';
 import {forwardRef,useEffect,useImperativeHandle} from 'react';
 import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
@@ -21,7 +25,7 @@ vi.mock('./NativePreview',()=>({NativePreview:forwardRef((props:any,ref)=>{
 vi.mock('./NativeInspector',()=>({NativeInspector:forwardRef((props:any,ref)=>{
   h.inspector=props;useImperativeHandle(ref,()=>({blurDraft:()=>{},flush:()=>h.flush()}));return null;
 })}));
-vi.mock('./NativeTimeline',()=>({NativeTimeline:(props:any)=>{h.timeline=props;return null;}}));
+vi.mock('./NativeTimeline',()=>({NativeTimeline:forwardRef<import('./NativeTimeline').NativeTimelineHandle,any>((props,ref)=>{h.timeline=props;useImperativeHandle(ref,()=>({flush:async()=>true,restoreCut:async()=>false,fitZoom:()=>{},revealClipRow:()=>{}}));return null;})}));
 vi.mock('./NativeExportControl',()=>({NativeExportControl:(props:any)=>{h.exportProps=props;return null;}}));
 vi.mock('./NativeCaptionPanel',()=>({NativeCaptionPanel:forwardRef((_props,ref)=>{useImperativeHandle(ref,()=>({flush:async()=>true}));return null;})}));
 vi.mock('./NativeCutPanel',()=>({NativeCutPanel:forwardRef((_props,ref)=>{useImperativeHandle(ref,()=>({flush:async()=>true}));return null;})}));
@@ -78,6 +82,15 @@ const start=async(assetId='img-b',clipId='pic')=>{
 };
 const AUTO_END='内容が更新されたため試し表示を終了しました',LOCKED='試し表示中は編集できません。採用するか戻してから操作してください';
 
+it.skipIf(!trackLayoutInstalled)('retires the Track independent trim choice when a real trial begins and does not revive it on return',async()=>{
+  localStorage.setItem('sme-edit-style-v1','{"v":1,"style":"track"}');enableProModeForTest();
+  const view=setup();fireEvent.click(view.getByLabelText('連動せずにトリム'));expect(h.timeline.unlinkedTrim).toBe(true);
+  await start();expect(h.timeline.unlinkedTrim).toBe(false);expect(view.getByLabelText('連動せずにトリム')).toHaveProperty('disabled',true);
+  await act(async()=>fireEvent.click(view.getByRole('button',{name:'戻す'})));
+  expect(h.timeline.unlinkedTrim).toBe(false);expect(view.getByLabelText('連動せずにトリム')).toHaveProperty('checked',false);
+  localStorage.removeItem('sme-edit-style-v1');
+});
+
 beforeEach(()=>{
   sessionStorage.clear();h.frame=0;h.flushOk=true;h.busy=false;h.flush=async()=>h.flushOk;h.documents=[];
   for(const fn of [h.pause,h.cutStop,h.executeAt,h.execute,h.save,h.request,h.refreshStatus])fn.mockReset();
@@ -87,7 +100,7 @@ beforeEach(()=>{
     return {status:'unchanged'};
   });
   vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({status:'unchanged',autoSaveDefaultEnabled:false})})));
-});
+enableProModeForTest();});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 it('開始すると他の確認表示が消え、使用箇所の外にいれば先頭へ移ってプレビューに試し用文書が渡る',async()=>{
@@ -305,8 +318,9 @@ it('節の無効は、試し中は採用中だけ。試し中でなければ処�
   expect(h.inspector.trialSwap.disabled).toBe(false);
 });
 
-it('試し中も工具・スナップのキーは通し、編集のキー・詰める・ドロップ・タイムラインの編集は止めて知らせる',async()=>{
-  const v=setup();
+// Harness のキー（C・S・R・Delete・⌘Z・⌘K）と「詰める」の切替は仕上げタブにある（2026-11-29 段 5 で編集タブは常にトラック配置）。
+it('仕上げタブの試し中も工具・スナップのキーは通し、編集のキー・詰める・ドロップ・タイムラインの編集は止めて知らせる',async()=>{
+  const v=setup(baseDoc(),{mode:'finish',selected:['pic']});
   await start();
   const ripple=v.getByRole('button',{name:'詰める'}) as HTMLButtonElement;
   expect(ripple.disabled).toBe(true);

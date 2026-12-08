@@ -32,20 +32,20 @@ const setup=()=>{const b=new ImportBatches();return {b,a:createEditorImportAdapt
 const swap=(folder:string)=>{renameSync(join(allowed,folder),join(allowed,`${folder}-old`));symlinkSync(outside,join(allowed,folder));};
 
 it('never returns a path to the AI when preparing fails after the file moved',async()=>{
-  const {a,b}=setup(),path=place('moved'),view=a.start({projectId:'case',operationId:'op-moved',paths:[path],placement:'append-main'});
+  const {a,b}=setup(),path=place('moved'),view=await a.start({projectId:'case',operationId:'op-moved',paths:[path],placement:'append-main'});
   renameSync(path,join(root,'gone.mp4'));await b.idle(project,view.batchId);
   // 記録には fs の例外文（パス入り）が残る＝この試験は本当に漏れうる文を通している。
   expect(b.get(project,view.batchId).items[0]!.error).toContain(root);
-  for(const answer of [a.runs('case',view.batchId)[0]!,a.runs('case')[0]!,a.start({projectId:'case',operationId:'op-moved',paths:[path],placement:'append-main'})]){
+  for(const answer of [a.runs('case',view.batchId)[0]!,a.runs('case')[0]!,await a.start({projectId:'case',operationId:'op-moved',paths:[path],placement:'append-main'})]){
     expect(answer.items[0]).toMatchObject({phase:'failed',error:'この素材を読み込めませんでした'});
     const text=JSON.stringify(answer);expect(text).not.toContain('/');expect(text).not.toContain(homedir());
   }
 });
 it('prepares an untouched authorized video (control), but refuses one whose folder became a link to the outside after acceptance',async()=>{
-  const {a,b}=setup(),ok=a.start({projectId:'case',operationId:'op-ok',paths:[place('ok')],placement:'append-main'});
+  const {a,b}=setup(),ok=await a.start({projectId:'case',operationId:'op-ok',paths:[place('ok')],placement:'append-main'});
   await b.idle(project,ok.batchId);expect(a.runs('case',ok.batchId)[0]!.items[0]!.phase).toBe('ready');
   for(const mode of ['link','copy'] as const){
-    const view=a.start({projectId:'case',operationId:`op-swap-${mode}`,paths:[place(`swap-${mode}`)],placement:'append-main',mode});
+    const view=await a.start({projectId:'case',operationId:`op-swap-${mode}`,paths:[place(`swap-${mode}`)],placement:'append-main',mode});
     swap(`swap-${mode}`);await b.idle(project,view.batchId);
     expect(b.get(project,view.batchId).items[0]).toMatchObject({phase:'failed',error:expect.stringContaining('受け付けた時から変わりました')});
   }
@@ -67,7 +67,7 @@ it('imports a Japanese name saved in NFD but given in NFC, and a case-different 
   expect(NFC).not.toBe(NFD);expect(given.every(path=>existsSync(path))).toBe(true);
   const {a,b}=setup();
   for(const [index,path] of given.entries()){
-    const view=a.start({projectId:'case',operationId:`op-name-${index}`,paths:[path],placement:'append-main'});await b.idle(project,view.batchId);
+    const view=await a.start({projectId:'case',operationId:`op-name-${index}`,paths:[path],placement:'append-main'});await b.idle(project,view.batchId);
     expect(a.runs('case',view.batchId)[0]!.items[0]).toMatchObject({phase:'ready'});expect(b.get(project,view.batchId).items[0]).not.toHaveProperty('error');
   }
 });

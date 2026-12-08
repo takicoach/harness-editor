@@ -13,6 +13,9 @@ function step(id: string): NativeTutorialStep {
 }
 
 describe('新画面の手順表（設計書の表どおり）', () => {
+  it('素材の案内で画像のカーブと LUT の場所を伝える', () => {
+    expect(resolveText(step('materials'), ctx())).toContain('画像を選ぶと「調整」の「見た目」でカーブや LUT');
+  });
   it('16 手順がこの順に並ぶ', () => {
     expect(NATIVE_TUTORIAL_STEPS.map((s) => s.id)).toEqual([
       'welcome', 'home-intro', 'board', 'create', 'modes', 'materials', 'ai-panel', 'ai-work',
@@ -45,15 +48,17 @@ describe('新画面の手順表（設計書の表どおり）', () => {
     expect(resolveTarget(step('home-intro'), ctx({ hasProjects: false }))).toBe('[data-tutorial="home"]');
   });
 
-  it('前提の画面状態（編集モード・左パネルの素材・右パネル）', () => {
+  it('前提の画面状態（仕上げモード・左パネルの素材・右パネル。2026-11-29 段 4: 編集タブはプロモードの時だけ）', () => {
     expect(Object.fromEntries(NATIVE_TUTORIAL_STEPS.filter((s) => s.prep).map((s) => [s.id, s.prep]))).toEqual({
-      modes: { mode: 'edit' },
-      materials: { mode: 'edit', left: 'materials' },
-      'ai-panel': { mode: 'edit', right: true },
-      timeline: { mode: 'edit' },
-      'add-button': { mode: 'edit' },
-      'telop-try': { mode: 'edit' },
+      modes: { mode: 'finish' },
+      materials: { mode: 'finish', left: 'materials' },
+      'ai-panel': { mode: 'finish', right: true },
+      timeline: { mode: 'finish' },
+      'add-button': { mode: 'finish' },
+      'telop-try': { mode: 'finish' },
     });
+    expect(resolveText(step('modes'), ctx())).toContain('「編集タブを出す」');
+    expect(resolveText(step('modes'), ctx())).not.toContain('プロモード');
   });
 
   it('welcome は「はじめる」「あとで」で、動画ファイルの用意を添える', () => {
@@ -121,4 +126,14 @@ it('adds the approved line and the published link to the last free-edition step 
   expect(resolveText(finish,ctx({edition:'paid',paidOfferEnabled:true}))).not.toContain('有料プラグインを追加すると');
   expect(resolveText(finish,ctx({edition:'free',paidOfferEnabled:false}))).not.toContain('有料プラグインを追加すると');
   expect(finish.nextLabel).toBe('おわる');
+});
+
+it.each(['add-button', 'telop-try', 'materials'])('「%s」の案内は仕上げタブの並び（プレビューの左の道具列・「見た目」）だけを示す', id => {
+  for (const trackLayout of [false, true]) {
+    const text = resolveText(step(id), ctx({ trackLayout }));
+    expect(text).not.toContain('タイムラインの「追加」');
+    expect(text).not.toContain('「調整」の「カーブ」');
+  }
+  expect(resolveText(step('materials'), ctx())).toContain('「調整」の「見た目」でカーブや LUT');
+  expect(NATIVE_TUTORIAL_STEPS).toHaveLength(16);
 });

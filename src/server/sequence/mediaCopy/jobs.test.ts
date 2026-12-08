@@ -377,16 +377,37 @@ describe('the check of the card that the copy held (Task 9)',()=>{
     expect(await sequenceReferenceStatus(p!.project,clip)).toEqual({state:'ok'});
   });
   it('after reusing a copy already there (the card was not read), drops the held check instead of reading the whole card',async()=>{
-    const {clip,reads}=await heldCheck();await mkdir(folder(),{recursive:true});await copyFile(p!.sources[0]!,join(folder(),'clip-1.wav'));
-    const {jobs}=make();await start(jobs,[clip]);await jobs.idle();delete process.env.HARNESS_TEST_DIGEST_DELAY_MS;await referenceVerificationTesting.idle();
+    p=await copyProject({files:[{name:'clip-1.wav',mib:0.125},{name:'other.wav',mib:0.125}]});
+    const clip=p.assets[0]!, [source, other]=p.sources;
+    const later=new Date(Date.now()+5000);await utimes(source!,later,later);
+    await mkdir(folder(),{recursive:true});await copyFile(source!,join(folder(),'clip-1.wav'));
+    // A claim on the same card keeps the target's check queued until explicitly released.
+    const blocker=await claimReferenceCopy(other!,(await stat(other!)).dev);
+    const reads=referenceVerificationTesting.fullReads;
+    const {jobs}=make();
+    try{
+      expect((await sequenceReferenceStatus(p.project,clip)).state).toBe('checking');
+      await start(jobs,[clip]);await jobs.idle();
+    }finally{blocker.release();}
+    await referenceVerificationTesting.idle();
     expect((await view(jobs)).items[0]!.phase).toBe('done');expect(referenceVerificationTesting.fullReads).toBe(reads);
     expect(p!.faulty.calls.filter(call=>call.op==='read'&&call.path===p!.sources[0]).length).toBe(0);expect(await referenceTarget(p!.project,clip.file)).toBe(join(folder(),'clip-1.wav'));
   });
 });
 it('runs one file at a time across jobs: a second job waits for the first',async()=>{
-  p=await copyProject();const sources=p.sources;let open=0,most=0;
-  p.faults.push({op:'open',match:call=>call.flags===READ_ONLY&&sources.includes(call.path),before:()=>{open++;most=Math.max(most,open);}},{op:'close',match:call=>sources.includes(call.path),before:()=>{open--;}});
-  const {jobs}=make();await start(jobs,[p.assets[0]!]);await start(jobs,[p.assets[1]!]);await jobs.idle();
+  p=await copyProject({files:[{name:'clip-1.wav',mib:0.125},{name:'clip-2.wav',mib:0.125}]});
+  const sources=p.sources;let open=0,most=0;
+  let entered!:()=>void,release!:()=>void;
+  const reading=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;});
+  p.faults.push({op:'open',match:call=>call.flags===READ_ONLY&&sources.includes(call.path),before:()=>{open++;most=Math.max(most,open);}},
+    {op:'close',match:call=>sources.includes(call.path),before:()=>{open--;}},
+    {op:'read',match:call=>call.path===sources[0],nth:1,before:async()=>{entered();await gate;}});
+  const {jobs}=make();
+  try{
+    await start(jobs,[p.assets[0]!]);await reading;
+    await start(jobs,[p.assets[1]!]);
+    expect(p.faulty.calls.some(call=>call.op==='open'&&call.path===sources[1]&&call.flags===READ_ONLY)).toBe(false);
+  }finally{release();await jobs.idle();}
   expect(most).toBe(1);expect((await jobs.list(p.project)).map(job=>job.state)).toEqual(['finished','finished']);expect(await files()).toEqual(['clip-1.wav','clip-2.wav']);
 });
 it('refuses a second job for an asset that is already being copied',async()=>{

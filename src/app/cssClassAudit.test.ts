@@ -19,8 +19,10 @@ describe('CSS class audit', () => {
   it('本計画で足したクラスは、定義済みの変数だけを使う', () => {
     // 全体走査にしない（`var(--native-left, 248px)` のように**既定値つきで JS が注入する**変数が
     // 既存 CSS に在り、恒常的な赤になる）。**本計画が足したクラスの本文だけ**を見る。
+    // 余白の段（--sp-*）は鋼の節（native-mg.css）に定義する（2026-11-30）。
     const css = readFileSync(resolve('src/app/native/native-polish.css'), 'utf8')
-      + readFileSync(resolve('src/app/styles.css'), 'utf8');
+      + readFileSync(resolve('src/app/styles.css'), 'utf8')
+      + readFileSync(resolve('src/app/native/native-mg.css'), 'utf8');
     const defined = new Set([...css.matchAll(/^\s*(--[A-Za-z0-9-]+)\s*:/gm)].map(match => match[1]!));
     const added = [...css.matchAll(/\.(native-pack-update[a-z-]*|native-animation-note-line|tb-pack-note)[^{]*\{([^}]*)\}/g)];
     expect(added.length, '対象クラスが見つからない（名前を変えたらここも直す）').toBeGreaterThanOrEqual(4);

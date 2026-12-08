@@ -7,8 +7,8 @@ export const MATERIAL_TAB_LABELS: Record<MaterialListTab, string> = {video: '動
 export const MATERIAL_TAB_EMPTY: Record<MaterialListTab, string> = {
   video: '動画の素材がありません。「素材を追加」で読み込みます。',
   image: '画像がありません。「素材を追加」で読み込みます。',
-  bgm: 'BGM がありません。「＋ BGM を追加」で読み込みます。',
-  se: '効果音がありません。「＋ 効果音を追加」で読み込みます。',
+  bgm: 'BGM がありません。「BGM を追加」で読み込みます。',
+  se: '効果音がありません。「効果音を追加」で読み込みます。',
 };
 
 /**

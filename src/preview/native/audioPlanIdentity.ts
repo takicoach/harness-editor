@@ -13,12 +13,12 @@ function canonical(value: unknown): unknown {
  * Keep silent clips too: a later unmute/enabled-track change must be detected. */
 export function audioPlanIdentity(document: SequenceDocument): string {
   const clips = document.clips.filter(clip => clip.content.kind === 'audio')
-    .map(({ visual: _visual, ...clip }) => clip);
+    .map(({ visual: _visual, labelColor:_labelColor, editGroupId:_editGroupId, ...clip }) => clip);
   const clipIds = new Set(clips.map(clip => clip.id)), trackIds = new Set(clips.map(clip => clip.trackId));
   const assetIds = new Set(clips.flatMap(clip => clip.content.kind === 'audio' ? [clip.content.assetId] : []));
   return JSON.stringify(canonical({
     fps: document.fps, sequenceEndFrame: document.sequenceEndFrame, clips,
-    tracks: document.tracks.filter(track => trackIds.has(track.id)).map(({ id, kind, enabled }) => ({ id, kind, enabled })),
+    tracks: document.tracks.filter(track => trackIds.has(track.id)).map(({ id, kind, enabled, mix }) => ({ id, kind, enabled, mix })),
     assets: document.assets.filter(asset => assetIds.has(asset.id)),
     // An unspecified audioCurve also applies in ScenePlan.audioGain.
     transitions: document.transitions.filter(transition => transition.audioCurve !== 'none'

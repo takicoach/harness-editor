@@ -9,6 +9,7 @@ function context(){
   const starts:number[]=[],stops=vi.fn();
   const value={currentTime:10,sampleRate:48000,destination:{},resume:vi.fn(async()=>{}),
     createBuffer:vi.fn((_channels:number,count:number)=>({length:count,copyToChannel:vi.fn()})),
+    createGain:vi.fn(()=>({connect:vi.fn(),disconnect:vi.fn()})),
     createBufferSource:vi.fn(()=>({buffer:null,onended:null,connect:vi.fn(),disconnect:vi.fn(),stop:stops,start:(at:number)=>starts.push(at)}))};
   return {value,starts,stops,audio:value as unknown as AudioContext};
 }

@@ -186,7 +186,7 @@ if defined NATIVE_CHROMIUM_FAILED (
 )
 echo.
 echo 次回からは start.bat をダブルクリックでエディタを起動できます。
-echo 起動後は、画面右の AI タブから AI に編集を頼めます（接続は自動）。
+echo Claude Code でプロジェクトを作っている横で、エディタも開いておくと便利です。
 echo.
 pause
 if defined NATIVE_CHROMIUM_FAILED exit /b 1

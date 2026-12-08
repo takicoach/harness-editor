@@ -9,7 +9,12 @@ export function wireInboxPersistence(server: LifecycleServer | null, inbox: Inst
   file: string, deps: Parameters<InstructionInbox['attachPersistence']>[1], onAttached: (persisted: boolean) => void): void {
   let ownsPersistence = false;
   const attach = () => {
-    ownsPersistence = inbox.attachPersistence(file, deps).persisted;
+    try { ownsPersistence = inbox.attachPersistence(file, deps).persisted; }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!code || !['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EROFS'].includes(code)) throw error;
+      console.warn('[sme] プロジェクトの置き場に受け箱を保存できません:', code);
+    }
     onAttached(ownsPersistence);
   };
   // Vite creates/configures its replacement before closing the old HTTP server.

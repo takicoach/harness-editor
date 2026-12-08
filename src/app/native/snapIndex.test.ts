@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSnapIndex, snapFrame, sourceFrameOccurrences, targetDisplayBias, WORD_GAP_MS } from './snapIndex';
+import { buildSnapIndex, snapFrame, sourceFrameInClip, sourceFrameOccurrences, targetDisplayBias, WORD_GAP_MS } from './snapIndex';
 import { rational as r } from '../../core/sequence/time';
 import { fixture } from '../../core/sequence/fixtures';
 import type { SequenceDocument } from '../../core/sequence/model';
@@ -17,6 +17,17 @@ function spoken(): SequenceDocument {
 }
 
 describe('sourceFrameOccurrences', () => {
+  it.each(['reverse','ramp'] as const)('keeps the clip edges but excludes mapped speech from word and gap snapping (%s)',mode=>{
+    const doc=spoken(),audio=doc.clips.find(clip=>clip.id==='audio')!;
+    if(audio.content.kind!=='audio')throw new Error('音声が必要です');
+    if(mode==='reverse')audio.content.direction='reverse';
+    else audio.content.rateRamp={start:r(1,2),end:r(3,2),lengthFrames:300,offsetFrames:0};
+    expect(sourceFrameOccurrences(doc,'source',1,r(2))).toEqual([]);
+    expect(sourceFrameInClip(doc,audio,r(2))).toBeNull();
+    const points=buildSnapIndex(doc,null,[]);
+    expect(points.filter(point=>point.kind==='word'||point.kind==='gap')).toEqual([]);
+    expect(points.filter(point=>point.kind==='clip').map(point=>point.frame)).toEqual(expect.arrayContaining([0,300]));
+  });
   it('素材時刻をタイムラインフレームへ写す', () => {
     expect(sourceFrameOccurrences(spoken(), 'source', 1, r(2))).toEqual([60]);
   });

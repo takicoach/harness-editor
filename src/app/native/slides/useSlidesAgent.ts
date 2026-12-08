@@ -4,7 +4,6 @@ import { slidesRequestText } from '../../../shared/agentPrompts';
 import type { InstructionInput, InstructionRecord } from '../../../shared/types';
 import { useEventChannel } from '../../eventBus';
 import { fetchJson, putJsonPost } from '../../fetchJson';
-import { focusAiTerminal } from '../../panels/aiTerminalFocus';
 import { useAiPresence } from '../../useAiPresence';
 import { slidesAiHealth, type SlidesAiRecord } from './aiHealth';
 import type { SlidesRequestIntent } from './requestIntent';
@@ -28,7 +27,8 @@ export function useSlidesAgent(projectId: string, session: SlidesSessionHook) {
   const receive = useCallback((message: unknown) => {
     const event = message as { type?: string; record?: InstructionRecord }, next = event.type === 'update' ? event.record : undefined;
     if (!next || !isSlidesRecord(next, projectId)) return;
-    setRecord(previous => isNewer(previous, next) ? { id: next.id, status: next.status, reply: next.reply, createdAt: next.createdAt, updatedAt: next.updatedAt } : previous);
+    setRecord(previous => isNewer(previous, next) ? { id: next.id, status: next.status, reply: next.reply, createdAt: next.createdAt, updatedAt: next.updatedAt,
+      ...(next.delivery ? { delivery: next.delivery } : {}) } : previous);
   }, [projectId]);
   useEventChannel('claude', receive, projectId);
   useEffect(() => {
@@ -52,12 +52,22 @@ export function useSlidesAgent(projectId: string, session: SlidesSessionHook) {
     const request: InstructionInput = { projectId, text: slidesRequestText(intent.kind, intent.keys), context: { frame: 0, timeSec: 0, selection: null },
       requestId: crypto.randomUUID(), requestCreatedAt: Date.now() };
     try {
-      // 入力欄に貼るだけ。送るのは利用者の Enter（設計書 5）。
+      // サーバーが受け箱に入れ、AI が受け付けられる時に送信まで届ける（設計 3.3。待っている理由は欄の状態に出る）。
+      // 端末にカーソルは置かない（打った文字が入力欄の書きかけになり、届けられなくなるため）。
       receive({ type: 'update', record: await putJsonPost<InstructionRecord>('/api/ai/requests', request) });
-      focusAiTerminal();
     }
-    catch (cause) { setError(`AI の入力欄に貼れませんでした（${cause instanceof Error ? cause.message : String(cause)}）。AI の画面で AI が起動してから、もう一度押してください。貼り付けに切り替えても続けられます`); }
+    catch (cause) { setError(`AI に依頼できませんでした（${cause instanceof Error ? cause.message : String(cause)}）。AI の画面で AI が起動してから、もう一度押してください。貼り付けに切り替えても続けられます`); }
     finally { sendingRef.current = false; setSending(false); }
+  }, [projectId, receive]);
+  /** 「今すぐ届ける」: AI が前の依頼の終わりを知らせない時に、待っている依頼を届ける（Codex。確認の画面・書きかけは守る）。 */
+  const deliverNow = useCallback(async () => {
+    const current = recordRef.current;
+    if (!current || current.status !== 'pending' || current.delivery?.state !== 'waiting') return;
+    setError(null);
+    try {
+      const result = await putJsonPost<{ ok: true; record: InstructionRecord | null }>('/api/ai/requests/deliver', { id: current.id, projectId });
+      if (result.record) receive({ type: 'update', record: result.record });
+    } catch (cause) { setError(`届けられませんでした（${cause instanceof Error ? cause.message : String(cause)}）`); }
   }, [projectId, receive]);
   /** 作業中の依頼を打ち切る（受け箱の仕様で、AI がまだ受け取っていない依頼は打ち切れない）。 */
   const abort = useCallback(async () => {
@@ -72,8 +82,8 @@ export function useSlidesAgent(projectId: string, session: SlidesSessionHook) {
     return lastIntent ?? (document.script.paragraphs.length ? { kind: 'outline', keys: [] } : null);
   }, [session.readCurrent, lastIntent]);
   const health = slidesAiHealth({ connected, record, lastProgressAt: progressAt, now });
-  // 貼った直後（Enter 待ち）だけ押せない。AI の作業中に押したら入力欄に貼るだけ（送る時機は利用者が決める）。
+  // 届ける前（待っている・届けた直後）だけ押せない。AI の作業中に押した依頼は、受け箱で待って順番に届く。
   const busy = sending || health.state === 'waiting';
-  return { connected, record, error, lastIntent, health, busy, send, abort, continueIntent };
+  return { connected, record, error, lastIntent, health, busy, send, abort, continueIntent, deliverNow };
 }
 export type SlidesAgentHook = ReturnType<typeof useSlidesAgent>;

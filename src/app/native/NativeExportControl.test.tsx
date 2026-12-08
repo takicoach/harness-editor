@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { projectExportUi } from './availableProjectExport';
 import {act,cleanup,fireEvent,render,waitFor,within} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {NativeExportControl} from './NativeExportControl';
@@ -16,11 +17,64 @@ function setup(){
     if(path==='/export/preflight')return {checked:1,referenceCount:1,issues:[]};
     if(path==='/export/request')return {job:null};
     if(path==='/export')return status;
+    if(path==='/export/track/list')return {jobs:[]};
     throw new Error(path);
   });
   const save=vi.fn(async()=>true),props={projectId:'p',revision:5,resolution:{width:1920,height:1080},disabled:false,save};
   return {props,save};
 }
+
+it('queues another saved export with its own settings while the current job is running',async()=>{
+  const {props,save}=setup(),normal=request.getMockImplementation()!;
+  const active={...status,id:'active',phase:'rendering'};
+  const queued={...status,id:'queued',phase:'queued',notice:'ほかの処理が終わるのを待っています。'};
+  request.mockImplementation(async(...args)=>{
+    if(args[1]==='/export/list')return {jobs:[active],total:1,nextOffset:null};
+    if(args[1]==='/export')return queued;
+    return normal(...args);
+  });
+  const view=render(<NativeExportControl {...props}/>);
+  const button=await view.findByRole('button',{name:'書き出し中…'});
+  fireEvent.click(button);
+  fireEvent.click(view.getByRole('button',{name:'追加の書き出し設定'}));
+  fireEvent.change(view.getByLabelText('書き出し画質'),{target:{value:'light'}});
+  await act(async()=>fireEvent.click(view.getByRole('button',{name:'キューに追加'})));
+  expect(save).toHaveBeenCalledOnce();
+  expect(request.mock.calls.find(call=>call[1]==='/export')?.[2]).toMatchObject({
+    queue:true,expectedRevision:5,settings:{quality:'light'},
+  });
+  expect(view.getByText(queued.notice)).toBeTruthy();
+});
+
+it('moves keyboard focus into export settings and restores it on Escape',async()=>{
+  const {props}=setup(),view=render(<NativeExportControl {...props}/>);
+  const trigger=await view.findByRole('button',{name:/^書き出し$/});
+  await waitFor(()=>expect((trigger as HTMLButtonElement).disabled).toBe(false));
+  trigger.focus();
+  fireEvent.click(trigger,{detail:0});
+  const panel=view.getByRole('region',{name:'動画の書き出し'});
+  expect(document.activeElement).toBe(panel);
+  fireEvent.keyDown(panel,{key:'Escape',code:'Escape'});
+  expect(view.queryByRole('region',{name:'動画の書き出し'})).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+it('leaves the export panel open when Escape belongs to an open select or IME composition', async () => {
+  const {props}=setup(),view=render(<NativeExportControl {...props}/>);
+  const trigger=await view.findByRole('button',{name:/^書き出し$/});
+  await waitFor(()=>expect((trigger as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(trigger);
+  const panel=view.getByRole('region',{name:'動画の書き出し'});
+  const select=view.getByLabelText('書き出し画質');
+  const match=vi.spyOn(select,'matches').mockImplementation(selector=>selector===':open');
+  fireEvent.keyDown(select,{key:'Escape',code:'Escape'});
+  expect(view.getByRole('region',{name:'動画の書き出し'})).toBe(panel);
+  match.mockReturnValue(false);
+  fireEvent.keyDown(panel,{key:'Escape',code:'Escape',isComposing:true});
+  fireEvent.keyDown(panel,{key:'Escape',code:'Escape',keyCode:229});
+  expect(view.getByRole('region',{name:'動画の書き出し'})).toBe(panel);
+  fireEvent.keyDown(select,{key:'Escape',code:'Escape'});
+  expect(view.queryByRole('region',{name:'動画の書き出し'})).toBeNull();
+});
 it('opens settings without saving, then freezes chosen settings only when the user starts',async()=>{
   const {props,save}=setup(),view=render(<NativeExportControl {...props}/>);
   await waitFor(()=>expect((view.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));
@@ -31,7 +85,54 @@ it('opens settings without saving, then freezes chosen settings only when the us
   await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
   expect(save).toHaveBeenCalledTimes(1);
   expect(request.mock.calls.filter(call=>call[1]==='/export')).toEqual([['p','/export',{sessionId:'session',expectedRevision:5,executionId:expect.any(String),settings:{resolution:'720p',quality:'light'}}]]);
-  expect(view.getByText('1280×720 · 軽量')).toBeTruthy();
+  expect(view.getAllByText('720p · 1280×720 · 軽量 · 今までの方式').length).toBeGreaterThan(0);
+});
+it('shows the fallback notice only on a completed export, never on a failed record that carries one',async()=>{
+  const {props}=setup(),normal=request.getMockImplementation()!,notice='速い方式で書き出せなかったので、今までの方式で書き出しました。';
+  for(const [record,shown] of [[{...status,notice},true],[{...status,phase:'failed',error:'boom',notice},false]] as const){
+    request.mockImplementation(async(...args)=>args[1]==='/export'?record:normal(...args));
+    const view=render(<NativeExportControl {...props}/>);await waitFor(()=>expect((view.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(view.getByText('書き出し'));await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
+    await waitFor(()=>expect(view.getByText(/開始/,{selector:'p'})).toBeTruthy());
+    expect(!!view.queryByText(notice)).toBe(shown);if(!shown)expect(view.getByRole('alert').textContent).toContain('boom');
+    view.unmount();sessionStorage.clear();
+  }
+});
+it('explains a full disk and opens settings without starting another video export',async()=>{
+  const {props,save}=setup(),normal=request.getMockImplementation()!;
+  const error='書き出しに必要な空き容量が足りません（必要: 約 3.1 GB・空き: 1.0 GB）。';
+  request.mockImplementation(async(...args)=>args[1]==='/export'?{...status,phase:'failed',error}:normal(...args));
+  const view=render(<NativeExportControl {...props}/>);
+  await waitFor(()=>expect(view.getByRole('button',{name:'書き出し'})).toHaveProperty('disabled',false));
+  fireEvent.click(view.getByRole('button',{name:'書き出し'}));
+  await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
+  const alert=view.getByRole('alert');
+  expect(alert.textContent).toContain('保存先の空き容量が足りません。');
+  expect(alert.textContent).toContain('空きを増やすか、解像度や画質を下げて');
+  expect(within(alert).getByText(error)).toBeTruthy();
+  fireEvent.click(view.getByRole('button',{name:'書き出し設定を見直す'}));
+  const settings=view.getByRole('group',{name:'書き出し設定'});
+  expect(document.activeElement).toBe(settings);
+  expect(within(settings).getByRole('button',{name:'書き出し開始'})).toBeTruthy();
+  expect(save).toHaveBeenCalledOnce();
+  expect(request.mock.calls.filter(call=>call[1]==='/export')).toHaveLength(1);
+});
+it.each([
+  ['素材「main.mp4」が変更されています。保存時の素材を復元してください','書き出しに使う素材が、保存した時から変わっています。'],
+  ['読み取り中に素材が変更されました','書き出しに使う素材が、保存した時から変わっています。'],
+  ['保存時の素材と内容が一致しません','書き出しに使う素材が、保存した時から変わっています。'],
+  ['参照素材を読み取れません。接続と登録情報を確認してください','書き出しに使う素材を読み取れませんでした。'],
+])('names the source as the cause of a failed export (%s), not a generic stop',async(error,cause)=>{
+  const {props}=setup(),normal=request.getMockImplementation()!;
+  request.mockImplementation(async(...args)=>args[1]==='/export'?{...status,phase:'failed',error}:normal(...args));
+  const view=render(<NativeExportControl {...props}/>);
+  await waitFor(()=>expect(view.getByRole('button',{name:'書き出し'})).toHaveProperty('disabled',false));
+  fireEvent.click(view.getByRole('button',{name:'書き出し'}));
+  await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
+  const alert=view.getByRole('alert');
+  expect(within(alert).getByText(cause,{selector:'strong'})).toBeTruthy();
+  expect(alert.textContent).not.toContain('途中で止まりました');
+  expect(within(alert).getByText(error)).toBeTruthy();
 });
 it('shows named offline sources before creating any export request',async()=>{
  const {props}=setup(),normal=request.getMockImplementation()!;
@@ -108,6 +209,31 @@ it('remembers started settings across a new mount, but does not remember an unst
   view.unmount();const next=render(<NativeExportControl {...props}/>);
   await waitFor(()=>expect((next.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));fireEvent.click(next.getByText('書き出し'));
   expect((next.getByLabelText('書き出し解像度') as HTMLSelectElement).value).toBe('720p');expect((next.getByLabelText('書き出し画質') as HTMLSelectElement).value).toBe('light');
+});
+it('restores and exports named resolution, format and bitrate after mounting again',async()=>{
+  const {props}=setup(),view=render(<NativeExportControl {...props}/>);
+  await waitFor(()=>expect((view.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(view.getByText('書き出し'));
+  fireEvent.change(view.getByLabelText('書き出し解像度'),{target:{value:'1080p'}});
+  fireEvent.change(view.getByLabelText('書き出し形式'),{target:{value:'mov'}});
+  fireEvent.change(view.getByLabelText('映像ビットレートの目安'),{target:{value:'12'}});
+  fireEvent.click(view.getByText('プリセットに名前を付けて保存'));
+  fireEvent.change(view.getByLabelText('プリセット名'),{target:{value:'発表会'}});
+  fireEvent.click(view.getByRole('button',{name:'書き出しプリセットを保存'}));
+  expect(view.getByText('「発表会」を保存しました。')).toBeTruthy();
+
+  view.unmount();
+  const reopened=render(<NativeExportControl {...props}/>);
+  await waitFor(()=>expect((reopened.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(reopened.getByText('書き出し'));
+  fireEvent.change(reopened.getByLabelText('保存したプリセット'),{target:{value:'発表会'}});
+  expect((reopened.getByLabelText('書き出し解像度') as HTMLSelectElement).value).toBe('1080p');
+  expect((reopened.getByLabelText('書き出し形式') as HTMLSelectElement).value).toBe('mov');
+  expect((reopened.getByLabelText('映像ビットレートの目安') as HTMLSelectElement).value).toBe('12');
+  await act(async()=>fireEvent.click(reopened.getByRole('button',{name:'書き出し開始'})));
+  expect(request.mock.calls.find(call=>call[1]==='/export')![2].settings).toEqual({
+    resolution:'1080p',quality:'high',container:'mov',bitrateMbps:12,
+  });
 });
 it('does not enqueue export after save rejection and preserves the chosen settings for retry',async()=>{
   const {props,save}=setup();save.mockResolvedValue(false);const view=render(<NativeExportControl {...props}/>);
@@ -325,89 +451,74 @@ function setupEngines(engines:unknown){
   });
   return result;
 }
-const fastToggle=(view:ReturnType<typeof render>)=>view.queryByRole('checkbox',{name:'速い書き出し（試験中）'}) as HTMLInputElement|null;
+const engineRadio=(view:ReturnType<typeof render>,name:string)=>view.queryByRole('radio',{name}) as HTMLInputElement|null;
+const fastRadio=(view:ReturnType<typeof render>)=>engineRadio(view,'速い方式（おすすめ）'),oldRadio=(view:ReturnType<typeof render>)=>engineRadio(view,'今までの方式');
 async function openSettings(view:ReturnType<typeof render>){
   await waitFor(()=>expect((view.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));
   await act(async()=>{});fireEvent.click(view.getByText('書き出し'));
 }
+const exportSettingsSent=()=>request.mock.calls.filter(call=>call[1]==='/export').map(call=>call[2].settings);
 it.each([
   ['the engines answer that this machine cannot',{canvas:{available:false,reason:'速い書き出しは Apple シリコンの Mac でだけ使えます'}}],
   ['the engines request fails',new Error('connection lost')],
   ['the engines answer is not the expected shape',{canvas:null}],
-])('shows no fast-export switch when %s, and exports with the screenshot path as before',async(_case,engines)=>{
-  localStorage.setItem('harness.nativeExport.engine','canvas');
+])('shows no engine choice when %s, and names no engine (the server falls back to the old method)',async(_case,engines)=>{
+  localStorage.setItem('harness.nativeExport.engine','screenshot');
   const {props}=setupEngines(engines),view=render(<NativeExportControl {...props}/>);
   await openSettings(view);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('p','/export/engines',undefined,expect.anything()));await act(async()=>{});
-  expect(fastToggle(view)).toBeNull();
+  expect(fastRadio(view)).toBeNull();
   expect(view.queryByRole('alert')).toBeNull();
   await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
-  expect(request.mock.calls.find(call=>call[1]==='/export')![2].settings).toEqual({resolution:'full',quality:'high'});
-  // The remembered choice stays for a machine (or a moment) where the switch is offered.
-  expect(localStorage.getItem('harness.nativeExport.engine')).toBe('canvas');
+  expect(exportSettingsSent()).toEqual([{resolution:'full',quality:'high'}]);
+  // The remembered choice stays for a machine (or a moment) where the choice is offered.
+  expect(localStorage.getItem('harness.nativeExport.engine')).toBe('screenshot');
 });
-it('offers the fast export when the machine can, sends engine canvas only when checked, and names it in the result and history',async()=>{
+it('offers the fast method as the default (nothing stored), names no engine so the default decides, and shows the method in the result and history',async()=>{
   const {props}=setupEngines({canvas:{available:true}}),view=render(<NativeExportControl {...props}/>);
   await openSettings(view);
-  await waitFor(()=>expect(fastToggle(view)).not.toBeNull());
-  const toggle=fastToggle(view)!;
-  expect(toggle.checked).toBe(false);expect(toggle.disabled).toBe(false);
-  expect(view.getByText('Mac の圧縮回路を使って速く書き出します。解像度「そのまま」の時だけ使えます。')).toBeTruthy();
-  fireEvent.click(toggle);expect(toggle.checked).toBe(true);
+  await waitFor(()=>expect(fastRadio(view)).not.toBeNull());
+  expect(fastRadio(view)!.checked).toBe(true);expect(oldRadio(view)!.checked).toBe(false);
+  expect(view.queryByText('試験中',{exact:false})).toBeNull();
   await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
-  expect(request.mock.calls.filter(call=>call[1]==='/export').map(call=>call[2].settings)).toEqual([{resolution:'full',quality:'high',engine:'canvas'}]);
-  expect(view.getByText('1920×1080 · 高画質 · 速い書き出し')).toBeTruthy();
-  fireEvent.click(view.getByText('書き出し履歴（1件）'));
-  expect(within(view.getByRole('list',{name:'書き出し履歴'})).getAllByRole('button')[0]!.textContent).toContain('そのまま · 1920×1080 · 高画質 · 速い書き出し');
+  expect(exportSettingsSent()).toEqual([{resolution:'full',quality:'high'}]);
+  expect(localStorage.getItem('harness.nativeExport.engine')).toBeNull();
+  // The server's answer carries the engine it chose.
+  const summary='そのまま · 1920×1080 · 高画質 · 今までの方式';
+  expect(view.getByText(summary,{selector:'p'})).toBeTruthy();
+  expect(view.getByText(summary,{selector:'li span'})).toBeTruthy();
   // The old dialog's shared preset never carries the engine.
   expect(JSON.parse(localStorage.getItem('sme:render-preset')!)).toEqual({resolution:'full',quality:'high'});
 });
-it('turns the fast export off with a notice when the resolution leaves full, and keeps it off until chosen again',async()=>{
+it('names the old method only when it is chosen, and remembers that choice under the same key',async()=>{
   const {props}=setupEngines({canvas:{available:true}}),view=render(<NativeExportControl {...props}/>);
   await openSettings(view);
-  await waitFor(()=>expect(fastToggle(view)).not.toBeNull());
-  fireEvent.click(fastToggle(view)!);
-  fireEvent.change(view.getByLabelText('書き出し解像度'),{target:{value:'1080p'}});
-  expect(fastToggle(view)!.checked).toBe(false);
-  expect(view.getByRole('status').textContent).toBe('解像度を変えたので、速い書き出しを切りました');
-  // While the resolution is not full the switch cannot be turned on.
-  expect(fastToggle(view)!.disabled).toBe(true);
-  fireEvent.click(fastToggle(view)!);expect(fastToggle(view)!.checked).toBe(false);
+  await waitFor(()=>expect(oldRadio(view)).not.toBeNull());
+  fireEvent.click(oldRadio(view)!);expect(oldRadio(view)!.checked).toBe(true);
+  expect(localStorage.getItem('harness.nativeExport.engine')).toBeNull();
   await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
-  expect(request.mock.calls.find(call=>call[1]==='/export')![2].settings).toEqual({resolution:'1080p',quality:'high'});
-  expect(view.queryByText('速い書き出し',{exact:false,selector:'p.native-subtle'})).toBeNull();
+  expect(exportSettingsSent()).toEqual([{resolution:'full',quality:'high',engine:'screenshot'}]);
+  expect(localStorage.getItem('harness.nativeExport.engine')).toBe('screenshot');
+  view.unmount();
+  const next=render(<NativeExportControl {...props}/>);
+  await openSettings(next);
+  await waitFor(()=>expect(oldRadio(next)).not.toBeNull());
+  expect(oldRadio(next)!.checked).toBe(true);
+  // Choosing the fast method again forgets the old-method record: the default is the fast method.
+  fireEvent.click(fastRadio(next)!);
+  await act(async()=>fireEvent.click(next.getByRole('button',{name:'書き出し開始'})));
+  expect(localStorage.getItem('harness.nativeExport.engine')).toBeNull();
 });
-it('says why the switch is off at another resolution, and a preset back to full lets it be chosen again without turning it on',async()=>{
+it('treats a choice saved by the old switch ("canvas") as the fast method, and keeps the fast choice at another resolution with a note (the server uses the old method there)',async()=>{
   localStorage.setItem('sme:render-preset',JSON.stringify({resolution:'720p',quality:'light'}));
   localStorage.setItem('harness.nativeExport.engine','canvas');
   const {props}=setupEngines({canvas:{available:true}}),view=render(<NativeExportControl {...props}/>);
   await openSettings(view);
-  await waitFor(()=>expect(fastToggle(view)).not.toBeNull());
-  // A remembered choice does not apply at a resolution where it cannot run, and no change was made to announce.
-  expect(fastToggle(view)!.checked).toBe(false);expect(fastToggle(view)!.disabled).toBe(true);
-  expect(view.queryByRole('status')).toBeNull();
-  expect(view.getByText('今の解像度では使えません。解像度を「そのまま」にすると選べます。')).toBeTruthy();
-  fireEvent.click(view.getByRole('button',{name:'YouTube 投稿用（高画質）'}));
-  expect((view.getByLabelText('書き出し解像度') as HTMLSelectElement).value).toBe('full');
-  expect(fastToggle(view)!.disabled).toBe(false);expect(fastToggle(view)!.checked).toBe(false);
-  expect(view.queryByText('今の解像度では使えません。解像度を「そのまま」にすると選べます。')).toBeNull();
-});
-it('remembers the fast export only once an export starts with it, and forgets it when one starts without it',async()=>{
-  const {props}=setupEngines({canvas:{available:true}}),view=render(<NativeExportControl {...props}/>);
-  await openSettings(view);
-  await waitFor(()=>expect(fastToggle(view)).not.toBeNull());
-  fireEvent.click(fastToggle(view)!);
-  expect(localStorage.getItem('harness.nativeExport.engine')).toBeNull();
+  await waitFor(()=>expect(fastRadio(view)).not.toBeNull());
+  expect(fastRadio(view)!.checked).toBe(true);
+  expect(view.getByText('速い方式は解像度「そのまま」の時だけ使えます。今の解像度では今までの方式で書き出します。')).toBeTruthy();
   await act(async()=>fireEvent.click(view.getByRole('button',{name:'書き出し開始'})));
-  expect(localStorage.getItem('harness.nativeExport.engine')).toBe('canvas');
-  view.unmount();
-  const next=render(<NativeExportControl {...props}/>);
-  await openSettings(next);
-  await waitFor(()=>expect(fastToggle(next)).not.toBeNull());
-  expect(fastToggle(next)!.checked).toBe(true);
-  fireEvent.click(fastToggle(next)!);
-  await act(async()=>fireEvent.click(next.getByRole('button',{name:'書き出し開始'})));
-  expect(localStorage.getItem('harness.nativeExport.engine')).toBeNull();
+  expect(exportSettingsSent()).toEqual([{resolution:'720p',quality:'light'}]);
 });
 it('disabledReason があれば書き出しを押せず、理由を title と見える補足文で示す',async()=>{
   const {props}=setup(),view=render(<NativeExportControl {...props} disabledReason="試し表示中は書き出せません"/>);
@@ -418,6 +529,19 @@ it('disabledReason があれば書き出しを押せず、理由を title と見
   // 理由が外れれば押せる（読み込み中で無効だったのではないことの確認）。
   view.rerender(<NativeExportControl {...props}/>);
   expect(button.disabled).toBe(false);expect(button.title).toBe('');expect(view.queryByText('試し表示中は書き出せません')).toBeNull();
+});
+
+it('shows the target editor heading toggle only when its export panel is installed, and opens it on demand',async()=>{
+  const {props}=setup(),view=render(<NativeExportControl {...props}/>);
+  await waitFor(()=>expect((view.getByText('書き出し') as HTMLButtonElement).disabled).toBe(false));fireEvent.click(view.getByText('書き出し'));
+  expect(view.queryByRole('region',{name:'トラック型 向けに書き出す'})).toBeNull();
+  if(!projectExportUi){expect(view.queryByRole('button',{name:'トラック型 向けに書き出す'})).toBeNull();return;}
+  const toggle=view.getByRole('button',{name:'トラック型 向けに書き出す'});
+  expect(toggle.parentElement).toBe(view.getByRole('button',{name:'書き出しパネルを閉じる'}).parentElement);
+  fireEvent.click(toggle);
+  expect(view.getByRole('region',{name:'トラック型 向けに書き出す'})).toBeTruthy();
+  fireEvent.click(view.getByRole('button',{name:'書き出しパネルを閉じる'}));fireEvent.click(view.getByText('書き出し'));
+  expect(view.getByRole('button',{name:'トラック型 向けに書き出す'}).getAttribute('aria-expanded')).toBe('false');
 });
 
 it('shows one offer for a new successful export and keeps it dismissed on later exports', async()=>{
@@ -438,4 +562,15 @@ it('shows one offer for a new successful export and keeps it dismissed on later 
   await start();
   expect(view.queryByRole('note')).toBeNull();
   expect(claimPaidOffer).toHaveBeenCalledTimes(2);
+});
+
+it('書き出しの方式のそばに図鑑を開くボタンを出し、実行を開始しない', async () => {
+  const { props, save } = setupEngines({canvas:{available:true}}), onOpenHelp = vi.fn();
+  const view = render(<NativeExportControl {...props} onOpenHelp={onOpenHelp} />);
+  await openSettings(view);
+  const section = view.getByText('書き出しの方式').parentElement!;
+  fireEvent.click(within(section).getByRole('button', { name: '書き出しの方式の使い方を見る' }));
+  expect(onOpenHelp).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
+  expect(exportSettingsSent()).toEqual([]);
 });

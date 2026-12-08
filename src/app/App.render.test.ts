@@ -140,7 +140,7 @@ describe('switchProjectWithSave（プロジェクト切替で未保存編集を�
 });
 
 /**
- * 配線を守る本体は `tests/project-switch-unsaved.spec.ts`（実機の往復:
+ * 配線を守る本体は旧 `tests/project-switch-unsaved.spec.ts`（2026-10-15 に退役。新形式の同じ契約は tests/native-save-contracts.spec.ts）（実機の往復:
  * 編集 → 別プロジェクトへ切替 → 戻ると編集が残っている）。
  * ここに残すのは**欠陥そのものの形**を弾く補助検査だけにする。
  * 「こう書いてある」ことを正規表現で固定すると、等価な書き換え（`void` の有無・変数名）で

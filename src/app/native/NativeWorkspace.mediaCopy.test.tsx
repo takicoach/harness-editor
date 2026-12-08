@@ -52,11 +52,17 @@ beforeEach(()=>{
   }));
 });
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+/** 素材の行の「…」を開き「速いドライブへコピー」（コピー中は「コピー中」）の項目を返す（O11: 行の文字ボタンはメニューへ移した）。 */
+const copyItem=async(view:ReturnType<typeof render>,asset:string)=>{
+  fireEvent.click(await view.findByRole('button',{name:`${asset}のその他の操作`}));
+  return view.getByRole('menuitem',{name:/^(速いドライブへコピー|コピー中)$/}) as HTMLButtonElement;
+};
+const closeMenu=(view:ReturnType<typeof render>)=>fireEvent.keyDown(view.getByRole('menu'),{key:'Escape'});
 const open=()=>{const view=render(<NativeWorkspace projectId="linked"/>);fireEvent.click(view.getByRole('tab',{name:'素材'}));fireEvent.click(view.getByRole('tab',{name:'BGM 2'}));return view;};
 
 it('copies a linked file from its row: choose the place, start, and the dialog closes',async()=>{
   const view=open();
-  fireEvent.click(await view.findByRole('button',{name:'SD1.wavを速いドライブへコピー'}));
+  fireEvent.click(await copyItem(view,'SD1.wav'));
   const dialog=await view.findByRole('dialog',{name:'コピー先を選ぶ'});
   await within(dialog).findByText('おすすめ');expect(requests[0]).toEqual({route:'/media-copy/destinations',body:{assetIds:['r1']}});
   fireEvent.click(within(dialog).getByRole('button',{name:'コピーを始める'}));
@@ -66,12 +72,13 @@ it('copies a linked file from its row: choose the place, start, and the dialog c
 it('shows the progress and keeps the row from starting another copy while this editor copies it; a job run elsewhere does not',async()=>{
   jobs=[job({}),job({jobId:'cp-11111111111111111111',notThisProcess:true,items:[{itemId:'c0',name:'SD2.wav',sizeBytes:GiB,phase:'copying',bytesDone:0,assetId:'r2'}]})];states.r1='copying';states.r2='copying';
   const view=open();
-  await waitFor(()=>expect((view.getByRole('button',{name:'SD1.wavを速いドライブへコピー'}) as HTMLButtonElement).disabled).toBe(true));
-  expect(view.getByRole('button',{name:'SD1.wavを速いドライブへコピー'}).textContent).toBe('コピー中');
-  expect((view.getByRole('button',{name:'SD2.wavを速いドライブへコピー'}) as HTMLButtonElement).disabled).toBe(false);
+  await waitFor(()=>expect(view.container.querySelector('[data-native-asset-id="r1"] .native-asset-link-checking')?.textContent).toBe('コピー中'));
+  const own=await copyItem(view,'SD1.wav');expect(own.disabled).toBe(true);expect(own.textContent).toBe('コピー中');closeMenu(view);
+  const other=await copyItem(view,'SD2.wav');expect(other.disabled).toBe(false);closeMenu(view);
   expect(view.container.querySelector('[data-copy-job="cp-00000000000000000000"][data-state="running"]')).not.toBeNull();
   expect(view.getAllByRole('button',{name:'残りを中止'})).toHaveLength(1);
-  await waitFor(()=>expect(view.getAllByText('コピー中')).toHaveLength(2));   // 自分の作業は行のボタン、別のエディターの作業は状態確認の「コピー中」
+  // 自分の作業も別のエディターの作業も、行の 2 行目の札は「コピー中」（O11: 行のボタンはメニューへ移したので札で見せる）。
+  await waitFor(()=>expect(view.container.querySelectorAll('.native-asset-link-checking')).toHaveLength(2));
   expect(view.container.querySelector('.native-reference-notice')).toBeNull();   // コピー中は接続の問題ではない
 });
 it('shows why a finished job could not be closed, and lets it be pressed again',async()=>{
@@ -91,7 +98,7 @@ it('takes a job that is already gone as closed',async()=>{
 });
 it('keeps the row from starting a copy while editing is locked',async()=>{
   h.busy=true;const view=open();
-  expect((await view.findByRole('button',{name:'SD1.wavを速いドライブへコピー'}) as HTMLButtonElement).disabled).toBe(true);
+  expect((await copyItem(view,'SD1.wav')).disabled).toBe(true);
 });
 // 素材の読み直し（プレビュー・タイムラインの作り直し）は作業の終わりにまとめて1回、再生中なら止まってから。終わった作業は通知でも知らせる。
 it('reloads the media once when the job ends, after playback stops, and tells that the copy finished',async()=>{

@@ -17,7 +17,7 @@ it('classifies the selection by the kind of the first selected clip',()=>{
   expect(inspectorSelectionKind(d,['missing'])).toBe('none');
 });
 it('gives the project sections when nothing is selected',()=>{
-  expect(inspectorSections('none')).toEqual(['project-speed','project-ducking','project-audio-fix','project-transitions']);
+  expect(inspectorSections('none')).toEqual(['project-speed','project-ducking','project-audio-fix','project-reference-style','project-transitions']);
 });
 it('shows the style list to a caption but never to a title',()=>{
   expect(inspectorSections('telop')).toContain('text-style-list');

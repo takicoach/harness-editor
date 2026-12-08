@@ -1,0 +1,60 @@
+/* src/app/setup/ai-setup.css — 「AI の準備」のダイアログと中身（計画 B2a）。
+   色は styles.css の変数だけを使う（明るい画面・暗い画面は変数が切り替える）。重ねの面は HelpModal と同じ作り。 */
+.ai-setup-overlay {
+  position: fixed; inset: 0; z-index: 1200;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--bg-0) 55%, transparent); padding: var(--sp-5,24px);
+}
+.ai-setup-dialog {
+  position: relative;
+  width: min(520px, 100%); max-height: 84vh; overflow-y: auto;
+  border-radius: var(--radius-lg);
+  background: var(--bg-1); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop); color: var(--fg-1);
+}
+.ai-setup-dialog:focus { outline: none; }
+.ai-setup-close { position: absolute; top: 10px; right: 10px; }
+
+/* 初回の全画面（計画 B2b）: 後ろのホームを透かさない。カードは中央のまま。 */
+.ai-setup-overlay--first-run { background: var(--bg-0); }
+.ai-setup-overlay--first-run .ai-setup-dialog { max-height: 92vh; }
+
+.ai-setup { display: flex; flex-direction: column; gap: var(--sp-2,8px); padding: var(--sp-4,16px) var(--sp-4,16px) var(--sp-4,16px); }
+/* 見出しの上の小さな 1 行（初回の全画面の「はじめに、AI の準備をします」）。 */
+.ai-setup-eyebrow { margin: 0 0 -6px; font-size: var(--fs-note); font-weight: 600; color: var(--accent); }
+.ai-setup-title { margin: 0; padding-right: 28px; font-size: var(--fs-head); font-weight: 700; color: var(--fg-0); }
+.ai-setup-lead { margin: 0; font-size: var(--fs-body); color: var(--fg-2); line-height: 1.6; }
+.ai-setup-lists { display: flex; flex-direction: column; gap: var(--sp-2,8px); }
+.ai-setup-rows {
+  list-style: none; margin: 0; padding: var(--sp-1,4px) 0;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2);
+}
+.ai-setup-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1,4px) var(--sp-2,8px);
+  padding: var(--sp-2,8px) var(--sp-3,12px); font-size: var(--fs-body);
+}
+.ai-setup-row + .ai-setup-row { border-top: 1px solid var(--border); }
+.ai-setup-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 20px; height: 20px; border-radius: 50%;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  border: 1px solid var(--border-strong); color: var(--fg-3); background: var(--bg-1);
+}
+.ai-setup-mark[data-tone="ok"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.ai-setup-mark[data-tone="run"] { border-color: var(--accent); color: var(--accent); }
+.ai-setup-mark[data-tone="fail"] { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+.ai-setup-name { font-weight: 600; color: var(--fg-0); }
+.ai-setup-state { color: var(--fg-2); margin-right: auto; }
+.ai-setup-row[data-tone="fail"] .ai-setup-state { color: var(--danger); }
+.ai-setup-row-btn { min-height: var(--btn-h-sm); padding: var(--sp-1,4px) var(--sp-2,8px); font-size: var(--fs-note); }
+/* 失敗の理由・直し方は行の下に小さく出す（印の幅だけ字下げ）。 */
+.ai-setup-detail { flex-basis: 100%; padding-left: 30px; font-size: var(--fs-note); color: var(--fg-3); line-height: 1.5; }
+.ai-setup-waiting { display: inline-flex; align-items: center; gap: var(--sp-2,8px); }
+.ai-setup-link { font-size: var(--fs-note); color: var(--accent); text-decoration: underline; }
+.ai-setup-link:hover { color: var(--accent-strong); }
+.ai-setup-error { margin: 0; font-size: var(--fs-note); color: var(--danger); line-height: 1.5; }
+.ai-setup-actions { display: flex; justify-content: flex-end; gap: var(--sp-2,8px); margin-top: 4px; }
+.ai-setup-hint { margin: 0; text-align: right; font-size: var(--fs-note); color: var(--fg-3); }
+
+/* AI タブの「AI の準備を開く」（導入・ログインの案内の下に置く）。 */
+.clt-setup-open { align-self: flex-start; margin: 2px 6px 0; }

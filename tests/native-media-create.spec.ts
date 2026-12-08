@@ -1,3 +1,4 @@
+import { pickAdd } from './native-tool-helpers';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -33,7 +34,9 @@ test.beforeAll(() => {
   copyFileSync(samples.green, PICKED[0]!); copyFileSync(samples.blue, PICKED[1]!);
 });
 test.afterAll(() => { cleanup(); rmSync(SAMPLES_DIR, { recursive: true, force: true }); for (const path of PICKED) rmSync(path, { force: true }); });
-test.afterEach(async ({ page }) => { await page.close(); });
+// /api/config の差し替え（route.fetch で本物へ取り次ぐ）は、取り次ぎの途中でページを閉じると「Target page, context or browser
+// has been closed」で本文が通った試験まで落とす（全件の負荷の高い時に実測）。閉じる前に外し、途中のエラーは捨てる。
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.close(); });
 
 const savedDocument = (name: string) => { const saved = JSON.parse(readFileSync(join(FIXTURES_ROOT, name, '.harness/project.v2.json'), 'utf8')); return saved.document ?? saved; };
 
@@ -74,10 +77,18 @@ function colorAt(file: string, seconds: number): number[] {
   return [...execFileSync(ffmpeg.bin, ['-v', 'error', '-ss', String(seconds), '-i', file, '-frames:v', '1', '-vf', 'scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'])];
 }
 
-/** 学習ループの回帰条件: 新規作成の作品を書き出しても、差分パネルも学習の記録も出ない。 */
+/**
+ * 学習ループの回帰条件: 新規作成の作品を書き出しても、学習候補は出ず、学習の記録も残らない。
+ * 学習の確認画面は書き出しのたびに開く（候補 0 件・比較元なしでも「学習チェックを実行した」と示す。2026-09-26 の変更）。
+ * 新規作成の作品には比較元が無いので「比較できませんでした」と出て、学習するボタンは無い。利用者と同じく「閉じる」で閉じる。
+ */
 async function expectNoLearning(page: Page, request: APIRequestContext, name: string, jobId: string): Promise<void> {
-  await page.waitForTimeout(2000);
-  await expect(page.getByRole('dialog', { name: 'AIとの差分レビュー' })).toHaveCount(0);
+  const review = page.getByRole('dialog', { name: 'AIとの差分レビュー' });
+  await expect(review).toBeVisible({ timeout: 30_000 });
+  await expect(review).toContainText('学習候補を比較できませんでした');
+  await expect(review.getByRole('button', { name: '選択分を学習する' })).toHaveCount(0);
+  await review.getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(review).toHaveCount(0);
   const diff = await (await request.get(`/api/learning/diff?id=${encodeURIComponent(name)}&job=${encodeURIComponent(jobId)}`)).json();
   expect(diff).toMatchObject({ cut: null, telops: null, ses: null });
   for (const file of ['cut_feedback.jsonl', 'telop_feedback.jsonl', 'se_feedback.jsonl']) {
@@ -107,9 +118,9 @@ test('音声1件: 作成 → 文字起こし → ことばのカット → Undo�
   await expect(page.getByRole('button', { name: '元に戻す' })).toBeEnabled();
   await page.getByRole('button', { name: '元に戻す' }).click();
   await page.getByRole('button', { name: 'やり直す' }).click();
-  await page.getByRole('button', { name: 'T テキスト' }).click();
+  await pickAdd(page,'テロップ');
   await expect(page.locator('.native-save-state')).toHaveText('未保存の変更');
-  await page.locator('.native-save-button').click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.locator('.native-save-state')).toHaveText('保存済み', { timeout: 15_000 });
 
   doc = savedDocument(NAMES.audio);
@@ -184,7 +195,7 @@ test('入口: ドロップは画像の複数を受け、混在は案内だけ。
   await expect(page.locator('.home-create-file-note')).toHaveText('素材: 画像 2 枚（a.png ほか）');
   await page.locator('.export-cancel').click();
 
-  await page.locator('.home-create-link-btn').first().click();
+  await page.getByRole('button',{name:'＋ 新しく作る',exact:true}).click();await page.getByRole('menuitem',{name:'フォルダから選ぶ',exact:true}).click();
   await page.locator('.mp-root').first().click();
   await page.locator('.mp-file', { hasText: `picked-b-${W}.png` }).click();
   await page.locator('.mp-file', { hasText: `picked-a-${W}.png` }).click();

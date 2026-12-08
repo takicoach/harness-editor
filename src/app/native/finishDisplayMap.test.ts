@@ -3,7 +3,8 @@ import {applySequenceCommand,previewCutRestoration} from '../../core/sequence/co
 import type {CutArchiveEntry,SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
 import {parseSequence,serializeSequence} from '../../core/sequence/validate';
-import {buildFinishDisplayMap,finishDisplayPoint,finishLiveToDisplay,finishArchivedToDisplay,projectFinishLiveRange} from './finishDisplayMap';
+import {buildFinishDisplayMap,finishDisplayMapFor,finishDisplayPoint,finishLiveToDisplay,finishArchivedToDisplay,projectFinishLiveRange} from './finishDisplayMap';
+import {cutInclusivePreview} from './cutInclusivePreview';
 
 function fixture():SequenceDocument{return {schemaVersion:2,id:'finish',name:'仕上げ',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:120,background:'#000',assets:[],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};}
 function entry(id:string,frame:number,durationFrames:number):CutArchiveEntry{return {id,durationFrames,completionFloorFrames:durationFrames,origin:{cutId:id,startFrame:0,endFrame:durationFrames},boundary:{references:[],hintFrame:frame,ambiguous:false},clips:[],tracks:[]};}
@@ -117,4 +118,15 @@ it('moves display placement only when proven live references move together; mism
 });
 it('defines an empty timeline origin without creating a phantom range',()=>{
  const d=fixture();d.sequenceEndFrame=0;const map=buildFinishDisplayMap(d);expect(map.blocks).toEqual([]);expect(map.displayEnd).toBe(0);expect(finishDisplayPoint(map,0,'after')).toEqual({kind:'live',frame:0});expect(finishLiveToDisplay(map,0,'before')).toBe(0);
+});
+it('leaves a standalone closed-gap trace out of the shared finish map and the inclusive preview, but keeps grouped ones (§4.3)',()=>{
+ const d=twoCuts();   // a・b はどちらもクリップ 0 個の記録＝跡
+ const map=finishDisplayMapFor(d);
+ expect(map.cuts).toEqual([]);expect(map.unresolved).toEqual([]);expect(map.displayEnd).toBe(120);
+ expect(finishDisplayMapFor(d)).toBe(map);expect(finishDisplayMapFor(structuredClone(d))).not.toBe(map);
+ expect(buildFinishDisplayMap(d).cuts).toHaveLength(2);   // 既定の動きは変えない
+ expect(buildFinishDisplayMap(d,{omitEntryIds:new Set(['a'])}).cuts.map(c=>c.entryIds)).toEqual([['b']]);
+ const g=twoCuts();g.cutArchive!.groups=[{id:'g',entryIds:['a']}];   // 組を足す確かめは新しい文書で（同じ文書では最初の表が返る）
+ expect(finishDisplayMapFor(g).cuts.map(c=>c.cut)).toEqual([{kind:'group',id:'g'}]);
+ const preview=cutInclusivePreview(twoCuts());expect(preview.map.cuts).toEqual([]);expect(preview.document.sequenceEndFrame).toBe(120);
 });

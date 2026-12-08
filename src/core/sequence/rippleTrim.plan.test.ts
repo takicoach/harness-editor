@@ -1,4 +1,5 @@
 import {describe,expect,it} from 'vitest';
+import {F3,F4} from './rippleScope.fixture';
 import {clipEnd,type SequenceClip,type SequenceDocument} from './model';
 import {rational as r} from './time';
 import {fixture} from './fixtures';
@@ -142,9 +143,18 @@ describe('性能（Important 3・§6 のドラッグ中評価に耐える）',()
       tracks:[],
     }))};
     const left=onV1(doc,0),iterations=200;
-    const start=performance.now();
-    for(let i=0;i<iterations;i++)rippleTrimPlan(doc,trim(left,'end',200));
-    expect(performance.now()-start).toBeLessThan(1000);
+    // 壁時計ではなく、この試験のプロセスが使った CPU 時間で測る。ほかの試験や重い処理と同時に走ると、壁時計は
+    // 2〜3 倍に延びて落ちた（平常 0.45 秒が、負荷の高い時は 3 回のうち最速でも 1.2 秒）。CPU 時間は順番待ちの時間を含まない。
+    // 3 回測っていちばん速い回で判定する（処理そのものが遅くなった時は 3 回とも遅いので落ちる）
+    let fastest=Infinity;
+    for(let round=0;round<3;round++){
+      const start=process.cpuUsage();
+      for(let i=0;i<iterations;i++)rippleTrimPlan(doc,trim(left,'end',200));
+      const used=process.cpuUsage(start);
+      fastest=Math.min(fastest,(used.user+used.system)/1000);
+    }
+    console.info(JSON.stringify({case:'rippleTrimPlan:1000 captions+100x5 archive,200 calls,best3',cpuMs:fastest,limitMs:1000}));
+    expect(fastest).toBeLessThan(1000);
   });
 });
 
@@ -153,6 +163,13 @@ describe('§4 無損失結合の 9 条件（1 つ欠けると結合しない・r
   it('すべて満たすとき ok',()=>{
     const {doc,left,right}=joinable();
     expect(losslessJoin(doc,left.id,right.id)).toMatchObject({ok:true});
+  });
+  it.each(['reverse','ramp'] as const)('does not combine differently mapped fragments using the affine join (%s)',mode=>{
+    const {doc,left,right}=joinable();
+    if(right.content.kind!=='video')throw new Error('映像が必要です');
+    if(mode==='reverse')right.content.direction='reverse';
+    else right.content.rateRamp={start:r(1,2),end:r(3,2),lengthFrames:150,offsetFrames:0};
+    expect(losslessJoin(doc,left.id,right.id)).toEqual({ok:false,reason:'逆再生・途中の速度変更を使うクリップは結合しません'});
   });
   it('1 時間上で隣接していない（隙間）',()=>{
     const {doc,left,right}=joinable();
@@ -361,5 +378,20 @@ describe('linked:false では結合しない（裁定 8）',()=>{
       .toEqual({kind:'push',atFrame:150,delta:50});      // 導出: 右隣の開始 150、200 − 150 = 50
     expect(rippleTrimPlan(doc,{type:'trim',clipId:right.id,edge:'start',frame:100,ripple:true,linked:false}))
       .toEqual({kind:'clamp',frame:150});                // 導出: 左隣の終端 150
+  });
+});
+describe('scope participation keeps existing trim limits',()=>{
+  it('protected linked audio does not enter video-only lossless checking, but video keyframes still block joining',()=>{
+    const doc=F3(),right=doc.clips.find(c=>c.trackId==='a'&&c.startFrame===60)!;
+    if(right.content.kind!=='audio')throw new Error('audio required');right.content.sourceIn=r(3);
+    const command={type:'trim' as const,clipId:'v1',edge:'end' as const,frame:70,ripple:true,preserveTrackIds:['a','bgm']};
+    expect(rippleTrimPlan(doc,command)).toMatchObject({kind:'join'});
+    doc.clips.find(c=>c.id==='v1')!.visual={layout:structuredClone(DEFAULT_MAIN_LAYOUT),opacity:1,keyframes:[{frame:r(0),value:{opacity:0}}]};
+    expect(rippleTrimPlan(doc,command).kind).toBe('push');
+  });
+  it('scope does not enable left push or trimming registered speed endpoints',()=>{
+    const doc=F3(true),right=doc.clips.find(c=>c.trackId==='v'&&c.startFrame===60)!;
+    expect(rippleTrimPlan(doc,{type:'trim',clipId:right.id,edge:'start',frame:50,ripple:true,preserveTrackIds:['bgm']})).toEqual({kind:'clamp',frame:60});
+    const registered=F4();expect(rippleTrimPlan(registered,{type:'trim',clipId:'v1',edge:'end',frame:50,ripple:true,preserveTrackIds:['bgm']})).toEqual({kind:'reject',reason:'speed'});
   });
 });

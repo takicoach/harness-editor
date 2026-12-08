@@ -14,9 +14,10 @@ import { PassThrough } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { handleApi } from './plugin';
 import { HttpError } from './http';
-import { TRASH_DIR } from './trashStore';
+import { TRASH_DIR, listTrash, moveAssetBundleToTrash, moveToTrash } from './trashStore';
 import { PROJECT_JOB_MANAGERS } from './jobRegistries';
 import { instructionInbox, PROJECT_NOT_FOUND_REPLY } from './instructionInbox';
 
@@ -282,13 +283,12 @@ describe('DELETE /api/project', () => {
 
   /**
    * 再レビュー I-1: pending は削除を止めない（誰も取っていない）代わりに、
-   * 削除が通った瞬間に同一プロセス内で失効させる。失効させないと、直後の poll が
-   * 消えたパス宛の指示を processing にして配送してしまい（エージェントが不在の
-   * ディレクトリで作業を始める）、その stale な processing が hasProcessing を真に
+   * 削除が通った瞬間に同一プロセス内で失効させる。失効させないと、貼ったままの依頼が
+   * 後の送信（Enter）で消えたパス宛の作業中になり、その stale な processing が hasProcessing を真に
    * するため復元後の削除まで弾かれ続ける。
    */
-  it('pending の AI 指示は削除成功で失効し、消えたパスへ配送されない（再レビュー I-1）', async () => {
-    const rec = instructionInbox.enqueue({
+  it('pending の AI 指示は削除成功で失効し、後の送信で作業中にならない（再レビュー I-1）', async () => {
+    const { record: rec } = instructionInbox.enqueuePasted({
       projectId: 'proj',
       projectDir: proj,
       text: 'テロップを直して',
@@ -299,7 +299,7 @@ describe('DELETE /api/project', () => {
     const r = await call('DELETE', '/api/project?id=proj');
     expect(r.status).toBe(200);
 
-    expect(instructionInbox.takeNext({ projectId: 'proj' })).toBeNull();
+    expect(instructionInbox.markPastedSubmitted().filter((x) => x.projectId === 'proj')).toEqual([]);
     const after = instructionInbox.list('proj').find((x) => x.id === rec.id);
     expect(after?.status).toBe('failed');
     // 起動時復元（attachPersistence）と同じ文言に揃える。
@@ -361,6 +361,86 @@ describe('/api/trash/restore・/api/trash/empty（バッチG: 部分反映と契
     const r = await call('POST', '/api/trash/empty', { id: 'proj', entryId: '' });
     expect(r.status).toBe(400);
     expect(trashNames(proj)).toHaveLength(1);
+  });
+
+  /** 新しい編集画面の素材の組（kind 'asset'）をゴミ箱へ入れる。完全削除は編集画面の素材のゴミ箱だけが確かめて行う。 */
+  function trashAssetBundle(): string {
+    mkdirSync(join(proj, 'public', 'media'), { recursive: true });
+    writeFileSync(join(proj, 'public', 'media', 'a.mp4'), 'video');
+    writeFileSync(join(proj, 'public', 'media', 'a.mp4.json'), '{}');
+    return moveAssetBundleToTrash(proj, 'public/media/a.mp4', { companions: ['a.mp4.json'], assetId: 'asset-a', displayName: '素材A', mediaType: 'video' }, { link: false }).id;
+  }
+
+  it('素材の組は旧経路の 1 件削除で完全に消さず 409（編集画面の素材のゴミ箱の確かめを通らない）', async () => {
+    const entryId = trashAssetBundle();
+    const r = await call('POST', '/api/trash/empty', { id: 'proj', entryId });
+    expect(r.status).toBe(409);
+    expect(String(r.body['error'] ?? r.body['message'])).toContain('編集画面の素材のゴミ箱');
+    expect(listTrash(proj).map(entry => entry.id)).toEqual([entryId]);
+    expect(existsSync(join(proj, TRASH_DIR, entryId, 'a.mp4'))).toBe(true);
+  });
+
+  /** 版の履歴に、path を中身に書いた版を 1 つ残す（このアプリの文書の検証は通らないが、パスが書かれた控えは使っているとみなされる）。 */
+  function versionMentioning(path: string): void {
+    const dir = join(proj, '.harness', 'versions'), contentHash = 'a'.repeat(64);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${contentHash}.json.gz`), gzipSync(JSON.stringify({ schemaVersion: 3, clips: 'x', assets: [{ file: path }] })));
+    writeFileSync(join(dir, 'index.json'), JSON.stringify({ format: 'harness-versions', version: 1, entries: [
+      { id: 'v1', at: '2026-12-01T10:00:00.000Z', kind: 'named', label: '旧素材の版', revision: 1, contentHash, counts: { clips: 0, captions: 0, audio: 0, other: 0 }, bytes: 10 }] }));
+  }
+
+  it('旧画面で捨てた素材の元の場所を版が使っていれば、旧経路の 1 件削除は 409 で何も消さない', async () => {
+    const entryId = await trashOne();
+    const [entry] = listTrash(proj);
+    versionMentioning(entry!.originalPath);
+    const r = await call('POST', '/api/trash/empty', { id: 'proj', entryId });
+    expect(r.status).toBe(409);
+    expect(String(r.body['error'])).toContain('「旧素材の版」');
+    expect(listTrash(proj).map(item => item.id)).toEqual([entryId]);
+    expect(trashNames(proj)).toEqual([entryId]);
+  });
+
+  it('旧経路の all:true は、使われている旧画面の素材と素材の組を残して残りを消し、残した物と理由を知らせる', async () => {
+    const used = await trashOne();
+    const [entry] = listTrash(proj);
+    versionMentioning(entry!.originalPath);
+    writeFileSync(join(proj, 'public', 'se', 'extra.mp3'), 'extra');
+    const free = moveToTrash(proj, 'public/se/extra.mp3', 'se');
+    const bundle = trashAssetBundle();
+    const r = await call('POST', '/api/trash/empty', { id: 'proj', all: true });
+    expect(r.status).toBe(200);
+    expect(r.body['removed']).toBe(1);
+    expect(r.body['left']).toBe(2);
+    expect(String(r.body['notice'])).toMatch(/「bgm\.mp3」は版の履歴（「旧素材の版」）で使われているため残しました/);
+    expect(String(r.body['notice'])).toContain('編集画面の素材のゴミ箱にある素材 1 件は残しました');
+    expect(listTrash(proj).map(item => item.id).sort()).toEqual([used, bundle].sort());
+    expect(trashNames(proj).sort()).toEqual([used, bundle].sort());
+    expect(free.id).not.toBe(used);
+  });
+
+  it('本体の保存の鍵を別の処理が持つ間は、旧経路の 1 件削除・全件削除とも 409 で何も消さない', async () => {
+    const entryId = await trashOne();
+    mkdirSync(join(proj, '.harness'), { recursive: true });
+    writeFileSync(join(proj, '.harness', 'sequence.save.lock'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), nonce: 'other-process' }));
+    for (const body of [{ id: 'proj', entryId }, { id: 'proj', all: true }]) {
+      const r = await call('POST', '/api/trash/empty', body);
+      expect(r.status).toBe(409);
+      expect(String(r.body['error'])).toContain('保存が進行中です');
+    }
+    expect(listTrash(proj).map(item => item.id)).toEqual([entryId]);
+    expect(trashNames(proj)).toEqual([entryId]);
+  });
+
+  it('旧経路の all:true は素材の組を残し、それ以外だけを消して、消した数と残した数を返す', async () => {
+    await trashOne();
+    const bundle = trashAssetBundle();
+    const r = await call('POST', '/api/trash/empty', { id: 'proj', all: true });
+    expect(r.status).toBe(200);
+    expect(r.body['removed']).toBe(1);
+    expect(r.body['left']).toBe(1);
+    expect(r.body['bgmLibrary']).toEqual([]);
+    expect(listTrash(proj).map(entry => entry.id)).toEqual([bundle]);
+    expect(existsSync(join(proj, TRASH_DIR, bundle, 'a.mp4'))).toBe(true);
   });
 });
 

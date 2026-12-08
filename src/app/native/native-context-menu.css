@@ -1,0 +1,104 @@
+.native-context-menu {
+  position: fixed;
+  z-index: 350;
+  display: grid;
+  align-content: start;
+  min-inline-size: min(190px, calc(100vw - 16px));
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--menu-radius, 6px);
+  background: var(--bg-2);
+  color: var(--fg-0);
+  box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 24px rgba(0,0,0,.10);
+}
+/* 画面の最上層（body の直下）に出るので鋼の範囲の外。ライトは鋼の白黒の値をここで当てる（O14）。 */
+:root[data-theme=light] .native-context-menu {
+  --bg-2: #fff; --bg-3: #ededed; --fg-0: #0a0a0a; --fg-1: #262626; --fg-2: #696969;
+  --border: #e5e5e5; --border-strong: #d4d4d4; --accent: #0a0a0a;
+}
+:root:not([data-theme=light]) .native-context-menu { box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+.native-context-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--sp-4,16px);
+  padding: var(--sp-1,4px) var(--sp-2,8px) var(--sp-1,4px) var(--sp-5,24px);
+  min-block-size: var(--menu-row, 26px);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  white-space: normal;
+}
+.native-context-item[data-divider] { margin-block-start: 5px; }
+.native-context-item[data-divider]::after {
+  content: '';
+  position: absolute;
+  inset: -3px 4px auto;
+  border-block-start: 1px solid var(--border);
+  pointer-events: none;
+}
+.native-context-item[aria-checked=true]::before { content: '✓'; position: absolute; inset-inline-start: 7px; }
+.native-context-label { overflow-wrap: anywhere; }
+/* 素材の行のメニューの印（O11）: 15px・補助色。文字と同じ行の中で左に置く。 */
+.native-context-label:has(> .native-context-icon) { display: inline-flex; align-items: center; gap: 8px; }
+.native-context-icon { flex: none; color: var(--fg-2); }
+.native-context-shortcut {
+  color: var(--fg-1);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.native-context-swatch {
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  margin-inline-end: 7px;
+  border-radius: 2px;
+}
+.native-context-item:is(:focus-visible, :hover):not(:disabled) { background: var(--bg-3); }
+.native-context-item:focus-visible:not(:disabled) { outline: 1px solid var(--fg-2); outline-offset: -1px; }
+.native-context-item:disabled { opacity: .45; }
+.native-context-menu[data-compact] { min-inline-size: min(128px, calc(100vw - 16px)); }
+.native-context-menu[data-compact] .native-context-item { column-gap: var(--sp-3,12px); }
+
+.native-context-menu[data-flat] {
+  box-shadow: none;
+  border-radius: var(--radius-sm);
+}
+body:has(.tut-native) .native-context-menu[data-flat][id] { z-index: 901; }
+.native-tool-hint {
+  position: fixed;
+  z-index: 349;
+  display: grid;
+  gap: 1px;
+  padding: var(--sp-1,4px) var(--sp-2,8px) var(--sp-2,8px);
+  max-inline-size: min(320px, calc(100vw - 16px));
+  max-block-size: calc(100dvh - 16px);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--fg-2);
+  border-radius: 2px;
+  background: var(--fg-0);
+  color: var(--bg-0);
+  font-size: 11.5px;
+  pointer-events: none;
+}
+.native-tool-hint strong { font-weight: 600; }
+.native-tool-hint kbd { margin-inline-start: 8px; font: 12px var(--font-mono); }
+.native-tool-hint small { font-size: 11px; }
+@media (forced-colors: active) {
+  .native-tool-hint {
+    forced-color-adjust: auto;
+    color: CanvasText;
+    background: Canvas;
+    border-color: CanvasText;
+  }
+}

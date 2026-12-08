@@ -24,7 +24,7 @@ const ORIENTATION_ICON: Record<OrientationCode, IconName> = {
   h: 'landscape',
   sq: 'square',
 };
-const ORIENTATION_LABEL: Record<OrientationCode, string> = {
+export const ORIENTATION_LABEL: Record<OrientationCode, string> = {
   v: '縦',
   h: '横',
   sq: '正方形',
@@ -38,8 +38,8 @@ function workingClass(p: ProjectSummary, now: number): string {
   if (p.activityLabel === undefined || p.activityLabel === '') return '';
   return resolveStatusView(p, now).spinner ? ' fb-working' : ' fb-working stale';
 }
-/** 従来のカードの絵（動画のコマ。無ければ空）。サムネの書き出しが無い・読み込めない時に出す。 */
-function FolderThumb({ project: p }: { project: ProjectSummary }) {
+/** 従来のカードの絵（動画のコマ。無ければ空）。サムネの書き出しが無い・読み込めない時に出す。新しい編集画面の一覧の行（ProjectRow）も使う。 */
+export function FolderThumb({ project: p }: { project: ProjectSummary }) {
   return p.videoAssetId || p.videoFile !== null
     ? <VideoThumb src={p.videoAssetId ? `/api/sequence/asset?${new URLSearchParams({id:p.id,asset:p.videoAssetId})}` : `/api/video?id=${encodeURIComponent(p.id)}&file=${encodeURIComponent(p.videoFile!)}`} />
     : <div className="fb-thumb-inner" />;
@@ -131,7 +131,7 @@ export function FolderBrowser({ open, disabled=false, projects, activeId, error,
               </div>
               {working && (
                 <div className={'fb-activity' + (view.spinner ? '' : ' stale')}>
-                  {view.spinner && <span className="status-spinner" aria-hidden="true" />}
+                  {view.spinner && <span className="fb-activity-tag">作業中</span>}
                   <span className="fb-activity-label">{view.label}</span>
                 </div>
               )}
@@ -146,7 +146,6 @@ export function FolderBrowser({ open, disabled=false, projects, activeId, error,
                 {p.lastEditedAt !== undefined && <span>{formatRelativeTime(p.lastEditedAt, now)}</span>}
               </div>
             </div>
-            {activeId === p.id && <span className="fb-active-dot" />}
           </div>
           );
         })}

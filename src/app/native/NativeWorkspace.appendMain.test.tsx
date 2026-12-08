@@ -31,15 +31,22 @@ beforeEach(()=>{
   vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({status:'unchanged',autoSaveDefaultEnabled:false})})));
 });
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
-it('shows 「メインの末尾に追加」 only for video assets and sends that asset',async()=>{
+/** 素材の行の「…」から項目を探す（O11: 行の文字ボタンはメニューへ移した）。メニューは開くたびに作り直す。 */
+const menuItem=async(view:ReturnType<typeof render>,asset:string,item:string)=>{
+  fireEvent.click(await view.findByRole('button',{name:`${asset}のその他の操作`}));
+  return view.queryByRole('menuitem',{name:item}) as HTMLButtonElement|null;
+};
+const closeMenu=(view:ReturnType<typeof render>)=>fireEvent.keyDown(view.getByRole('menu'),{key:'Escape'});
+it('shows 「メインの末尾に追加」 in the row menu only for video assets and sends that asset',async()=>{
   const view=render(<NativeWorkspace projectId="p1"/>);fireEvent.click(view.getByRole('tab',{name:'素材'}));
-  const button=await view.findByRole('button',{name:'movie.mp4をメインの末尾に追加'});
-  expect(view.queryByRole('button',{name:'song.mp4をメインの末尾に追加'})).toBeNull();
-  fireEvent.click(button);await waitFor(()=>expect(h.append).toHaveBeenCalledWith(['movie']));
+  fireEvent.click((await menuItem(view,'movie.mp4','メインの末尾に追加'))!);await waitFor(()=>expect(h.append).toHaveBeenCalledWith(['movie']));
+  // 音声だけの素材（BGM のタブ）のメニューには出さない。
+  fireEvent.click(view.getByRole('tab',{name:/^BGM/}));
+  expect(await menuItem(view,'song.mp4','メインの末尾に追加')).toBeNull();closeMenu(view);
 });
-it('disables the button while editing is locked',async()=>{
+it('disables the menu item while editing is locked',async()=>{
   h.busy=true;const view=render(<NativeWorkspace projectId="p1"/>);fireEvent.click(view.getByRole('tab',{name:'素材'}));
-  expect((await view.findByRole('button',{name:'movie.mp4をメインの末尾に追加'}) as HTMLButtonElement).disabled).toBe(true);
+  expect((await menuItem(view,'movie.mp4','メインの末尾に追加'))!.disabled).toBe(true);
 });
 it('keeps a timeline drop at the dropped frame and track (not the main end)',async()=>{
   render(<NativeWorkspace projectId="p1"/>);await waitFor(()=>expect(h.timeline).not.toBeNull());
@@ -55,9 +62,9 @@ it('clears the range selection after appending to the main end, and keeps it whe
   const range={trackId:'v-main',startFrame:10,endFrame:20};
   act(()=>{h.timeline!.onRange(range);});expect(h.timeline!.range).toEqual(range);
   h.append.mockResolvedValueOnce({ok:false,message:'速度を設定した案件では、まだメインに素材を足せません。'});
-  fireEvent.click(await view.findByRole('button',{name:'movie.mp4をメインの末尾に追加'}));await waitFor(()=>expect(h.append).toHaveBeenCalledTimes(1));
+  fireEvent.click((await menuItem(view,'movie.mp4','メインの末尾に追加'))!);await waitFor(()=>expect(h.append).toHaveBeenCalledTimes(1));
   await act(async()=>{});expect(h.timeline!.range).toEqual(range);
-  fireEvent.click(await view.findByRole('button',{name:'movie.mp4をメインの末尾に追加'}));await waitFor(()=>expect(h.append).toHaveBeenCalledTimes(2));
+  fireEvent.click((await menuItem(view,'movie.mp4','メインの末尾に追加'))!);await waitFor(()=>expect(h.append).toHaveBeenCalledTimes(2));
   await waitFor(()=>expect(h.timeline!.range).toBeNull());
 });
 // フォルダから作った案件（素材だけで何も置いていない）: 最初の動画は書式まで決めるサーバの経路で置く。

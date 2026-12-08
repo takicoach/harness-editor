@@ -1,3 +1,5 @@
+export const PREVIEW_WEBGL2_UNAVAILABLE = '独自プレビューにはWebGL2が必要です';
+
 /** Serializable across the preview iframe. Do not depend on cross-realm instanceof. */
 export interface NativePreviewFailure {
   kind: 'context-unavailable' | 'resource' | 'render';

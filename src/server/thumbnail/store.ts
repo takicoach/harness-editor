@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SequenceError } from '../../core/sequence/errors';
+import { SaveLock } from '../saveLock';
 import type { ThumbnailDocument } from '../../core/thumbnail/model';
 import { parseThumbnail, serializeThumbnail, thumbnailContentBytes } from '../../core/thumbnail/validate';
 
@@ -13,8 +14,6 @@ function ensureHarnessDirectory(directory: string): void {
 export const THUMBNAIL_FILE = 'thumbnail.v1.json';
 export const THUMBNAIL_BACKUP_FILE = 'thumbnail.v1.bak.json';
 export const THUMBNAIL_LOCK_FILE = 'thumbnail.save.lock';
-/** 保存は数十ミリ秒。pid が生きていてもこれより古いロックは持ち主不在とみなす。 */
-const LOCK_MAX_AGE_MS = 5 * 60_000;
 interface SavedReceipt { executionId: string; requestHash: string; savedRevision: number; contentHash: string }
 interface StoredThumbnail { format: 'harness-thumbnail'; version: 1; document: ThumbnailDocument; receipts: SavedReceipt[] }
 export interface SaveThumbnailRequest { expectedSavedRevision: number | null; executionId: string; document: ThumbnailDocument }
@@ -27,10 +26,8 @@ const hash = (text: string): string => createHash('sha256').update(text).digest(
 export const thumbnailContentHash = (document: ThumbnailDocument): string => hash(thumbnailContentBytes(document));
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-');
 function conflict(message: string): never { throw new SequenceError('REVISION_CONFLICT', message); }
-export function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
-}
+/** ロックの持ち主判定は共通部品（saveLock）へ移した。既存の import 先として名前を残す。 */
+export { saveProcessAlive as processAlive } from '../saveLock';
 function parseStored(raw: string): StoredThumbnail {
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('サムネの保存形式が不正です');
@@ -51,12 +48,14 @@ export class ThumbnailStore {
   readonly file: string;
   readonly backupFile: string;
   readonly lockFile: string;
+  private readonly lock: SaveLock;
   constructor(projectDirectory: string) {
     this.projectDirectory = realpathSync(projectDirectory);
     this.directory = join(this.projectDirectory, '.harness');
     this.file = join(this.directory, THUMBNAIL_FILE);
     this.backupFile = join(this.directory, THUMBNAIL_BACKUP_FILE);
     this.lockFile = join(this.directory, THUMBNAIL_LOCK_FILE);
+    this.lock = new SaveLock(this.lockFile);
     this.assertDirectory();
   }
   private assertDirectory(): void {
@@ -97,7 +96,7 @@ export class ThumbnailStore {
       || (request.expectedSavedRevision !== null && (!Number.isSafeInteger(request.expectedSavedRevision) || request.expectedSavedRevision < 0))) conflict('保存要求の版または実行IDが不正です');
     const contentHash = thumbnailContentHash(document), requestHash = hash(JSON.stringify([request.expectedSavedRevision, document.revision, contentHash]));
     this.assertDirectory(); ensureHarnessDirectory(this.directory);
-    const lock = this.acquireLock();
+    const lock = this.lock.acquire();
     let temporary: string | undefined;
     try {
       const previous = this.read();
@@ -116,7 +115,7 @@ export class ThumbnailStore {
         receipts: [...(stored?.receipts ?? []), { executionId: request.executionId, requestHash, savedRevision: document.revision, contentHash }].slice(-64) };
       if (previous.kind === 'ok') this.writeAtomic(this.backupFile, previous.raw);
       temporary = this.writeTemporary(JSON.stringify(data) + '\n');
-      if (!this.ownsLock(lock.nonce)) conflict('保存の排他が失われました。読み直してから保存してください');
+      if (!this.lock.owns(lock.nonce)) conflict('保存の排他が失われました。読み直してから保存してください');
       renameSync(temporary, this.file); temporary = undefined;
       // rename の後の失敗は「結果不明」。再送は受領記録で照合する。
       this.syncDirectory();
@@ -124,7 +123,7 @@ export class ThumbnailStore {
     } finally {
       if (temporary) { try { unlinkSync(temporary); } catch { /* 元の文書は無傷 */ } }
       closeSync(lock.fd);
-      this.releaseLock(lock.nonce);
+      this.lock.release(lock.nonce);
     }
   }
   recoverFromBackup(executionId: string): SaveThumbnailResult {
@@ -140,63 +139,6 @@ export class ThumbnailStore {
     try { writeFileSync(fd, JSON.stringify({ format: 'harness-thumbnail', version: 1, document, receipts: [] }) + '\n'); fsyncSync(fd); } finally { closeSync(fd); }
     return name;
   }
-  /** ロックには pid・時刻・nonce を書く。解除と回収は nonce で持ち主を確かめる。 */
-  private acquireLock(): { fd: number; nonce: string } {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const nonce = randomUUID();
-      try {
-        const fd = openSync(this.lockFile, 'wx', 0o600);
-        writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), nonce }));
-        return { fd, nonce };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        if (attempt > 0 || !this.reclaimStaleLock()) break;
-      }
-    }
-    return conflict('別の保存処理が進行中です。少し待ってから保存してください');
-  }
-  private readLock(file = this.lockFile): { pid: number | null; startedAt: number | null; nonce: string | null } | 'missing' {
-    let raw: string;
-    try { raw = readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'; return { pid: null, startedAt: null, nonce: null }; }
-    try {
-      const value = JSON.parse(raw) as { pid?: unknown; startedAt?: unknown; nonce?: unknown } | null;
-      const started = typeof value?.startedAt === 'string' ? Date.parse(value.startedAt) : NaN;
-      return { pid: Number.isSafeInteger(value?.pid) ? (value!.pid as number) : null, startedAt: Number.isFinite(started) ? started : null,
-        nonce: typeof value?.nonce === 'string' ? value.nonce : null };
-    } catch { return { pid: null, startedAt: null, nonce: null }; }
-  }
-  private ownsLock(nonce: string): boolean { const lock = this.readLock(); return lock !== 'missing' && lock.nonce === nonce; }
-  /** 自分の nonce のときだけ消す。回収されて他者の新しいロックになっていたら触らない。 */
-  private releaseLock(nonce: string): void {
-    if (!this.ownsLock(nonce)) return;
-    try { unlinkSync(this.lockFile); } catch { /* 既に無い */ }
-  }
-  /** pid が死んでいるか、生きていても保存1回の想定を大きく超えて古いロックだけを回収する（pid の再利用・EPERM 対策）。 */
-  private reclaimStaleLock(): boolean {
-    const judged = this.readLock();
-    if (judged === 'missing') return true;
-    if (judged.pid !== null && judged.pid > 0) {
-      // pid が生きていても古すぎれば持ち主不在（再利用・EPERM）。時刻が読めなければ mtime で見る。
-      const age = judged.startedAt === null ? this.mtimeAge() : Date.now() - judged.startedAt;
-      if (processAlive(judged.pid) && age !== null && age < LOCK_MAX_AGE_MS) return false;
-    } else {
-      const age = this.mtimeAge();
-      if (age !== null && age < 30_000) return false;
-    }
-    const moved = `${this.lockFile}.stale-${randomUUID()}`;
-    try { renameSync(this.lockFile, moved); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true; throw error; }
-    // 判定から rename までに他者が新しいロックを作っていたら、動かしてしまったので元へ戻す（link は上書きしない）。
-    const taken = this.readLock(moved);
-    if (taken !== 'missing' && taken.nonce !== judged.nonce) {
-      try { linkSync(moved, this.lockFile); } catch { /* 別のロックが既にある */ }
-      try { unlinkSync(moved); } catch { /* 無視 */ }
-      return false;
-    }
-    try { unlinkSync(moved); } catch { /* 無視 */ }
-    return true;
-  }
-  private mtimeAge(): number | null { try { return Date.now() - statSync(this.lockFile).mtimeMs; } catch { return null; } }
   private writeTemporary(content: string): string {
     const temporary = join(this.directory, `thumbnail.v1.${randomUUID()}.tmp`), fd = openSync(temporary, 'wx', 0o600);
     try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }

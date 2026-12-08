@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile, mkdir, symlink, readdir } from 'node:fs/promises';
+import { mkdirSync, renameSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile, mkdir, symlink, readdir, rename, statfs } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +13,13 @@ import type { ExportRunInput } from './exportRunner';
 import { findBusyJobs } from '../projectBusy';
 import { SequenceStore } from './store';
 import { resolveProjectSteps } from '../projectSteps';
-import {digest,persistExport,readExportRecord} from './exportRecords';
+import {digest,exportDirectory,persistExport,readExportRecord} from './exportRecords';
+import { HttpError } from '../http';
+
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, statfs: vi.fn(actual.statfs) };
+});
 
 // Lifecycle fixture only. Real codec/frame/audio verification lives in export.e2e.test.ts.
 async function complete(input:ExportRunInput) {
@@ -24,6 +31,155 @@ function state(): SequenceSessionState {
   const doc:SequenceDocument = {schemaVersion:2,id:'export',name:'書き出し',revision:3,fps:{num:30,den:1},resolution:{width:320,height:180},sequenceEndFrame:30,background:'#000000',assets:[],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};
   return {sessionId:'session',document:doc,savedRevision:3,savedContentHash:'saved',dirty:false,canUndo:false,canRedo:false};
 }
+
+it('runs saved snapshots in queue order, skips cancelled entries and continues after a failure', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'native-export-queue-'));
+  const current=state();
+  const started:string[]=[];
+  let unblockFirst!:()=>void;
+  const firstActive=new Promise<void>(resolve=>{unblockFirst=resolve;});
+  const jobs=new SequenceExports(async input=>{
+    const id=input.status.executionId!;
+    started.push(id);
+    if(id==='first')await firstActive;
+    if(id==='failed')throw new Error('映像を読み込めません');
+    expect(input.plan.document.background).toBe('#000000');
+    await complete(input);
+  });
+  const start=(executionId:string,queue?:true)=>jobs.start(directory,'case','unused',
+    {sessionId:'session',expectedRevision:3,executionId,...(queue?{queue}:{})},()=>current);
+  try {
+    const first=await start('first');
+    const failed=await start('failed',true);
+    const skip=await start('skip',true);
+    const last=await start('last',true);
+    expect(started).toEqual(['first']);
+    expect(readExportRecord(directory,last.id).status.phase).toBe('queued');
+    expect((await start('last',true)).id).toBe(last.id);
+    expect(jobs.cancel(directory,skip.id).phase).toBe('cancelled');
+    jobs.cancel(directory,first.id);
+    current.document.background='#ffffff';
+    unblockFirst();
+    await vi.waitFor(()=>expect(jobs.job(directory,last.id).status.phase).toBe('complete'));
+    expect(started).toEqual(['first','failed','last']);
+    expect(jobs.list(directory).find(job=>job.id===failed.id)).toMatchObject({phase:'failed',error:'映像を読み込めません'});
+    expect(jobs.list(directory).find(job=>job.id===first.id)?.phase).toBe('cancelled');
+    expect(jobs.list(directory).find(job=>job.id===skip.id)?.phase).toBe('cancelled');
+    expect(await readFile(await jobs.download(directory,last.id),'utf8')).toBe('verified-output-fixture');
+  } finally {
+    unblockFirst();
+    await jobs.stopAll();
+    await rm(directory,{recursive:true,force:true});
+  }
+});
+
+it('reports admission contention, fails after a bounded wait, and runs the next queued export', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'native-export-admission-wait-'));
+  const current = state(), runner = vi.fn(complete);
+  const jobs = new SequenceExports(runner);
+  const start = (executionId: string, admit?: () => void) => jobs.start(directory, 'case', 'unused',
+    { sessionId: 'session', expectedRevision: 3, executionId, queue: true }, () => current, admit);
+  try {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const waiting = await start('contended', () => { throw new HttpError(429, '処理が混み合っています'); });
+    const next = await start('next');
+    await Promise.resolve();
+    expect(jobs.job(directory, waiting.id).status).toMatchObject({ phase: 'queued', notice: expect.stringContaining('処理が混み合っています') });
+    expect(runner).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(readExportRecord(directory, waiting.id).status).toMatchObject({ phase: 'failed', error: expect.stringContaining('待ち時間') });
+    await jobs.job(directory, next.id).completion;
+    expect(readExportRecord(directory, next.id).status.phase).toBe('complete');
+    expect(runner).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    await jobs.stopAll();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('surfaces a queued cancellation whose record cannot be written and resumes once it can', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'native-export-queue-storage-'));
+  const current = state(), runner = vi.fn(complete), jobs = new SequenceExports(runner);
+  let busy = true;
+  const start = (executionId: string) => jobs.start(directory, 'case', 'unused',
+    { sessionId: 'session', expectedRevision: 3, executionId, queue: true }, () => current,
+    () => { if (busy) throw new HttpError(429, '処理が混み合っています'); });
+  const cancelled = await start('cancelled'), next = await start('next');
+  const record = join(exportDirectory(directory, cancelled.id), 'manifest.json'), backup = record + '.before-test';
+  try {
+    // Keep the first operation out of the runner while replacing one manifest path with a directory.
+    renameSync(record, backup);
+    mkdirSync(record);
+    expect(jobs.cancel(directory, cancelled.id)).toMatchObject({ phase: 'queued', notice: expect.stringContaining('記録を保存できません') });
+    expect(runner).not.toHaveBeenCalled();
+    await rm(record, { recursive: true, force: true });
+    await rename(backup, record);
+    busy = false;
+    await vi.waitFor(() => expect(jobs.job(directory, next.id).status.phase).toBe('complete'), { timeout: 3_000 });
+    expect(readExportRecord(directory, cancelled.id).status.phase).toBe('cancelled');
+    expect(runner).toHaveBeenCalledOnce();
+  } finally {
+    await rm(record, { recursive: true, force: true }).catch(() => {});
+    await rename(backup, record).catch(() => {});
+    await jobs.stopAll();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('cleans failed export scratch files before the next item advances', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'native-export-failed-scratch-'));
+  const current = state();
+  const jobs = new SequenceExports(async input => {
+    await Promise.all(['audio.f32le', 'output.partial.mp4', 'frame-0.png'].map(name => writeFile(join(input.directory, name), 'scratch')));
+    throw new Error('生成に失敗しました');
+  });
+  try {
+    const job = jobs.start(directory, 'case', 'unused', { sessionId: 'session', expectedRevision: 3, executionId: 'scratch' }, () => current);
+    await jobs.job(directory, job.id).completion;
+    expect(readExportRecord(directory, job.id).status).toMatchObject({ phase: 'failed', error: '生成に失敗しました' });
+    expect(await readdir(exportDirectory(directory, job.id))).toEqual(['input.json', 'manifest.json']);
+  } finally {
+    await jobs.stopAll();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('refuses to enqueue a saved snapshot without space for its files', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'native-export-queue-no-space-'));
+  const current = state(), runner = vi.fn(complete), jobs = new SequenceExports(runner);
+  try {
+    vi.mocked(statfs).mockResolvedValueOnce({ bavail: 1, bsize: 4096 } as Awaited<ReturnType<typeof statfs>>);
+    await expect(jobs.start(directory, 'case', 'unused', { sessionId: 'session', expectedRevision: 3, executionId: 'no-space', queue: true }, () => current))
+      .rejects.toThrow('ディスクの空きが足りません');
+    expect(await readdir(join(directory,'.harness','exports'))).toEqual([]);
+    expect(runner).not.toHaveBeenCalled();
+  } finally {
+    await jobs.stopAll();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+it('checks space asynchronously and does not reject a volume that reports zero available blocks', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'native-export-queue-unknown-space-'));
+  const current=state(),jobs=new SequenceExports(complete);
+  let resolveSpace!: (value: Awaited<ReturnType<typeof statfs>>) => void;
+  vi.mocked(statfs).mockReturnValueOnce(new Promise(resolve=>{resolveSpace=resolve;}));
+  try {
+    const job = jobs.start(directory,'case','unused',{sessionId:'session',expectedRevision:3,executionId:'unknown-space',queue:true},()=>current);
+    expect(jobs.lookup(directory,'unknown-space')).toBeUndefined();
+    resolveSpace({bavail:0,bsize:4096} as Awaited<ReturnType<typeof statfs>>);
+    const result=await job;
+    expect(result.phase).toBe('queued');
+    expect(jobs.lookup(directory,'unknown-space')?.id).toBe(result.id);
+  } finally {
+    resolveSpace({bavail:0,bsize:4096} as Awaited<ReturnType<typeof statfs>>);
+    vi.mocked(statfs).mockReset();
+    vi.mocked(statfs).mockImplementation((await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs);
+    await jobs.stopAll();
+    await rm(directory,{recursive:true,force:true});
+  }
+});
 it('freezes selected export settings and rejects replay with a different quality or resolution',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'native-export-settings-'));let release!:()=>void;
   const barrier=new Promise<void>(resolve=>{release=resolve;}),inputs:ExportRunInput[]=[];
@@ -108,7 +264,7 @@ it.skipIf(process.platform!=='darwin'||process.arch!=='arm64')('refuses the canv
     await rm(directory,{recursive:true,force:true});
   }
 });
-it.skipIf(process.platform!=='darwin'||process.arch!=='arm64')('freezes the canvas engine in the record and its proof, and treats a request without it as a different one',async()=>{
+it.skipIf(process.platform!=='darwin'||process.arch!=='arm64')('freezes the canvas engine in the record and its proof, and treats a request naming the other engine as a different one, but one naming none as the same',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'native-export-canvas-'));const inputs:ExportRunInput[]=[];
   const jobs=new SequenceExports(async input=>{inputs.push(input);await complete(input);});
   const request={sessionId:'session',expectedRevision:3,executionId:'canvas',settings:{resolution:'full' as const,quality:'high' as const,engine:'canvas' as const}};
@@ -118,8 +274,114 @@ it.skipIf(process.platform!=='darwin'||process.arch!=='arm64')('freezes the canv
     expect(readExportRecord(directory,started.id)).toMatchObject({version:2,request,status:{phase:'complete',settings:{engine:'canvas'}}});
     const restored=new SequenceExports(()=>{throw new Error('same request must not render again');});
     expect(restored.start(directory,'case','unused',request,()=>{throw new Error('must not read the session');}).id).toBe(started.id);
-    expect(()=>restored.start(directory,'case','unused',{...request,settings:{resolution:'full',quality:'high'}},state)).toThrow(/異なる要求/);
+    expect(()=>restored.start(directory,'case','unused',{...request,settings:{resolution:'full',quality:'high',engine:'screenshot'}},state)).toThrow(/異なる要求/);
+    // Not naming an engine is the default, whichever engine it chose when the export was admitted.
+    expect(restored.start(directory,'case','unused',{...request,settings:{resolution:'full',quality:'high'}},()=>{throw new Error('must not read the session');}).id).toBe(started.id);
     expect(await readFile(await restored.download(directory,started.id),'utf8')).toBe('verified-output-fixture');
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it.skipIf(process.platform!=='darwin'||process.arch!=='arm64')('uses the canvas engine by default at the full resolution, and records it',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-default-canvas-')),inputs:ExportRunInput[]=[];
+  const jobs=new SequenceExports(async input=>{inputs.push(input);await complete(input);});
+  try{
+    const started=jobs.start(directory,'case','unused',{sessionId:'session',expectedRevision:3,executionId:'default-fast'},state);await jobs.job(directory,started.id).completion;
+    expect(inputs[0]!.settings).toEqual({resolution:'full',quality:'high',engine:'canvas'});
+    expect(readExportRecord(directory,started.id)).toMatchObject({status:{phase:'complete',settings:{resolution:'full',quality:'high',engine:'canvas'}}});
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it('falls back to the screenshot path without stopping when the default cannot use canvas, and honors a named screenshot engine; a named canvas engine still refuses',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-default-fallback-')),inputs:ExportRunInput[]=[];
+  const jobs=new SequenceExports(async input=>{inputs.push(input);await complete(input);});
+  try{
+    const scaled=jobs.start(directory,'case','unused',{sessionId:'session',expectedRevision:3,executionId:'default-720p',settings:{resolution:'720p',quality:'high'}},state);await jobs.job(directory,scaled.id).completion;
+    expect(inputs[0]!.settings).toEqual({resolution:'720p',quality:'high'});
+    const named=jobs.start(directory,'case','unused',{sessionId:'session',expectedRevision:3,executionId:'named-old',settings:{resolution:'full',quality:'high',engine:'screenshot'}},state);await jobs.job(directory,named.id).completion;
+    expect(inputs[1]!.settings).toEqual({resolution:'full',quality:'high'});
+    expect(readExportRecord(directory,named.id)).toMatchObject({status:{settings:{resolution:'full',quality:'high'}}});
+    expect(JSON.stringify(readExportRecord(directory,named.id)).includes('screenshot')).toBe(false);
+    expect(()=>jobs.start(directory,'case','unused',{sessionId:'session',expectedRevision:3,executionId:'named-canvas-720p',settings:{resolution:'720p',quality:'high',engine:'canvas'}},state)).toThrow(/速い書き出し/);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+const arm64=process.platform==='darwin'&&process.arch==='arm64';
+/** A canvas attempt that dies while drawing, leaving what a real one leaves behind. */
+async function failDrawing(input:ExportRunInput,reason='boom') {
+  input.status.phase='rendering';input.status.completedFrames=7;
+  await writeFile(join(input.directory,'output.partial.mp4'),'partial');await writeFile(join(input.directory,'frame-0.png'),'ref');await writeFile(join(input.directory,'audio.f32le'),'pcm');
+  throw new Error(reason);
+}
+const fallbackRequest=(executionId:string,engine?:'canvas')=>({sessionId:'session',expectedRevision:3,executionId,settings:{resolution:'full' as const,quality:'high' as const,...(engine?{engine}:{})}});
+it.skipIf(!arm64)('retries once on the screenshot path when the default fast engine fails while drawing, and says so',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-retry-')),seen:Array<{engine?:string;left:string[];completed:number}>=[];
+  const jobs=new SequenceExports(async input=>{
+    seen.push({engine:input.settings?.engine,left:(await readdir(input.directory)).filter(name=>/partial|frame-|audio/.test(name)),completed:input.status.completedFrames});
+    if(input.settings?.engine==='canvas')await failDrawing(input);
+    await complete(input);
+  });
+  try{
+    const started=jobs.start(directory,'case','unused',fallbackRequest('retry'),state);await jobs.job(directory,started.id).completion;
+    expect(seen.map(item=>item.engine)).toEqual(['canvas',undefined]);
+    expect(seen[1]).toMatchObject({left:[],completed:0});
+    const record=readExportRecord(directory,started.id);
+    expect(record).toMatchObject({status:{phase:'complete',settings:{resolution:'full',quality:'high'},notice:'速い方式で書き出せなかったので、今までの方式で書き出しました。'}});
+    expect(JSON.stringify(record).includes('canvas')).toBe(false);
+    expect(await readFile(await jobs.download(directory,started.id),'utf8')).toBe('verified-output-fixture');
+    // Same executionId, no engine named: still the same request after the retry rewrote the record.
+    expect(new SequenceExports(()=>{throw new Error('no render');}).start(directory,'case','unused',fallbackRequest('retry'),state)).toMatchObject({id:started.id,phase:'complete'});
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it.skipIf(!arm64)('does not retry a named canvas engine that fails',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-named-fail-')),calls:string[]=[];
+  const jobs=new SequenceExports(async input=>{calls.push(String(input.settings?.engine));await failDrawing(input);});
+  try{
+    const started=jobs.start(directory,'case','unused',fallbackRequest('named-fail','canvas'),state);await jobs.job(directory,started.id).completion;
+    expect(calls).toEqual(['canvas']);expect(jobs.job(directory,started.id).status).toMatchObject({phase:'failed',error:'boom',settings:{engine:'canvas'}});
+    expect(jobs.job(directory,started.id).status.notice).toBeUndefined();
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it.skipIf(!arm64)('does not retry a default fast export that a person cancelled',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-cancel-')),calls:string[]=[];let started!:()=>void;const running=new Promise<void>(resolve=>{started=resolve;});
+  const jobs=new SequenceExports(async input=>{
+    calls.push(String(input.settings?.engine));input.status.phase='rendering';started();
+    await new Promise<void>(resolve=>input.signal.addEventListener('abort',()=>resolve(),{once:true}));throw new Error('stopped');
+  });
+  try{
+    const job=jobs.start(directory,'case','unused',fallbackRequest('cancel'),state);await running;jobs.cancel(directory,job.id);await jobs.job(directory,job.id).completion;
+    expect(calls).toEqual(['canvas']);expect(jobs.job(directory,job.id).status.phase).toBe('cancelled');
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it.skipIf(!arm64)('does not retry a failure before drawing (preparation is shared by both engines)',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-prepare-fail-')),calls:string[]=[];
+  const jobs=new SequenceExports(async input=>{calls.push(String(input.settings?.engine));input.status.phase='audio';throw new Error('素材がありません');});
+  try{
+    const started=jobs.start(directory,'case','unused',fallbackRequest('prepare-fail'),state);await jobs.job(directory,started.id).completion;
+    expect(calls).toEqual(['canvas']);expect(jobs.job(directory,started.id).status).toMatchObject({phase:'failed',error:'素材がありません'});
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it.skipIf(!arm64)('retries only once: a failing retry ends as failed',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-retry-fails-')),calls:string[]=[];
+  const jobs=new SequenceExports(async input=>{calls.push(String(input.settings?.engine));await failDrawing(input,input.settings?.engine==='canvas'?'fast':'old');});
+  try{
+    const started=jobs.start(directory,'case','unused',fallbackRequest('retry-fails'),state);await jobs.job(directory,started.id).completion;
+    expect(calls).toEqual(['canvas','undefined']);
+    expect(jobs.job(directory,started.id).status).toMatchObject({phase:'failed',error:'old'});
+    expect(readExportRecord(directory,started.id).status.settings).toEqual({resolution:'full',quality:'high'});
+    // A notice that says "exported with the old method" must not sit on a record that exported nothing.
+    expect(jobs.job(directory,started.id).status.notice).toBeUndefined();
+    expect(readExportRecord(directory,started.id).status.notice).toBeUndefined();
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+it.skipIf(!arm64)('leaves no fallback notice when a person cancels during the retry',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'native-export-retry-cancel-')),calls:string[]=[];let started!:()=>void;const retrying=new Promise<void>(resolve=>{started=resolve;});
+  const jobs=new SequenceExports(async input=>{
+    calls.push(String(input.settings?.engine));
+    if(input.settings?.engine==='canvas')await failDrawing(input);
+    input.status.phase='rendering';started();
+    await new Promise<void>(resolve=>input.signal.addEventListener('abort',()=>resolve(),{once:true}));throw new Error('stopped');
+  });
+  try{
+    const job=jobs.start(directory,'case','unused',fallbackRequest('retry-cancel'),state);await retrying;jobs.cancel(directory,job.id);await jobs.job(directory,job.id).completion;
+    expect(calls).toEqual(['canvas','undefined']);expect(jobs.job(directory,job.id).status.phase).toBe('cancelled');
+    expect(jobs.job(directory,job.id).status.notice).toBeUndefined();expect(readExportRecord(directory,job.id).status.notice).toBeUndefined();
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 it('preserves odd-size full rejection while permitting an even scaled output',async()=>{

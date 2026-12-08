@@ -29,7 +29,4 @@ export function thumbnailPreviewUrl(projectId: string, pageId: string, contentHa
 export function thumbnailExportFileUrl(projectId: string, executionId: string): string {
   return `/api/thumbnail/export/file?${new URLSearchParams({ id: projectId, executionId })}`;
 }
-/** 動画側の素材の原本（引き出しの見本とコマ選び用）。 */
-export function sequenceAssetUrl(projectId: string, assetId: string): string {
-  return `/api/sequence/asset?${new URLSearchParams({ id: projectId, asset: assetId })}`;
-}
+export { sequenceAssetUrl } from '../../../shared/sequenceAssetUrl';

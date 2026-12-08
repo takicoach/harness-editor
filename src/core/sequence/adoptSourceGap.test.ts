@@ -48,3 +48,14 @@ it('rejects a stale candidate or an owner from another use, and malformed source
  const adopted=adopt(doc);expect(()=>applySequenceCommand(adopted,{type:'adopt-source-gap',candidateId:gap.id,ownerClipId:gap.ownerChoices[0]!.ownerClipId})).toThrow('使用範囲');
  adopted.cutArchive!.entries[0]!.sourceRecovery!.sources[0]!.end=r(20);expect(()=>validateSequenceDocument(adopted)).toThrow('補完元');
 });
+it('records the tail of an unsplit clip under the owner flow, so it is not offered again after restore (§3.3)',()=>{
+ const trimmed=applySequenceCommand(original(),{type:'trim',clipId:'v1',edge:'end',frame:240});
+ const gap=candidate(trimmed);expect(gap.continuationGroupId).toBe('v1');
+ const adopted=applySequenceCommand(trimmed,{type:'adopt-source-gap',candidateId:gap.id,ownerClipId:gap.ownerChoices[0]!.ownerClipId,atFrame:240});
+ expect(adopted.cutArchive!.entries[0]!.clips.map(c=>c.continuationGroupId).sort()).toEqual(['a1','v1']);
+ expect(inspectNativeSourceGaps(adopted).candidates).toEqual([]);
+ const restored=applySequenceCommand(parseSequence(serializeSequence(adopted)),{type:'restore-cut',entryId:adopted.cutArchive!.entries[0]!.id});
+ validateSequenceDocument(restored);
+ expect(inspectNativeSourceGaps(restored).candidates).toEqual([]);
+ expect(inspectNativeSourceGaps(parseSequence(serializeSequence(restored))).candidates).toEqual([]);
+});

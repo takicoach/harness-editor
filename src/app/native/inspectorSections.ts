@@ -2,7 +2,7 @@ import type {SequenceDocument} from '../../core/sequence/model';
 
 export type InspectorSelectionKind='none'|'telop'|'title'|'video'|'image'|'audio'|'shape'|'scene-fade'|'multi';
 export type InspectorSectionId=
-  |'project-speed'|'project-ducking'|'project-audio-fix'|'project-transitions'
+  |'project-speed'|'project-ducking'|'project-audio-fix'|'project-reference-style'|'project-transitions'
   |'text-body'|'text-style-list'|'text-mode'|'font'|'decoration'|'position-3x3'|'apply-all'
   |'title-body'|'clip-speed'|'layout'|'keyframes'|'color'|'image-style'
   |'audio-volume'|'audio-fade'|'shape'|'shape-palette'|'angle-readout'|'timing';
@@ -17,13 +17,13 @@ export function inspectorSelectionKind(document:SequenceDocument,selected:readon
 }
 
 const SECTIONS:Record<InspectorSelectionKind,InspectorSectionId[]>={
-  none:['project-speed','project-ducking','project-audio-fix','project-transitions'],
+  none:['project-speed','project-ducking','project-audio-fix','project-reference-style','project-transitions'],
   // 字幕はスタイル一覧が主役。title は別描画で component スタイルを受けないので出さない（Codex 裁定 P1-8）。
   // font/decoration は T16 がタイトル向けの専用コントロールへ置き換える予定（暫定で共通フィールドを流用）。
   telop:['project-speed','text-body','text-style-list','text-mode','font','decoration','position-3x3','apply-all','layout','keyframes','timing'],
   title:['project-speed','title-body','font','decoration','layout','position-3x3','keyframes','timing'],
   video:['project-speed','clip-speed','layout','color','keyframes','timing'],
-  image:['project-speed','image-style','layout','position-3x3','keyframes','timing'],
+  image:['project-speed','image-style','layout','color','position-3x3','keyframes','timing'],
   audio:['project-speed','clip-speed','audio-volume','audio-fade','timing'],
   shape:['project-speed','shape','shape-palette','angle-readout','layout','position-3x3','keyframes','timing'],
   'scene-fade':['project-speed','project-transitions','timing'],
@@ -59,7 +59,7 @@ export const INSPECTOR_GROUPS:ReadonlyArray<{id:InspectorGroupId;label:string}>=
  *  `GROUP_LABEL` が NativeTextStyleList（出どころ名）・NativeFontField（書体種別）にも別物として在るため（Rec 3/4）。 */
 export const INSPECTOR_GROUP_LABEL=Object.fromEntries(INSPECTOR_GROUPS.map(g=>[g.id,g.label])) as Record<InspectorGroupId,string>;
 export const SECTION_GROUP:Record<InspectorSectionId,InspectorGroupId>={
-  'project-speed':'project','project-ducking':'project','project-audio-fix':'project','project-transitions':'project',
+  'project-speed':'project','project-ducking':'project','project-audio-fix':'project','project-reference-style':'project','project-transitions':'project',
   'text-body':'content','text-style-list':'content','apply-all':'content','title-body':'content',
   'text-mode':'look','font':'look','decoration':'look','color':'look','image-style':'look','shape':'look','shape-palette':'look','angle-readout':'look','audio-volume':'look',
   'position-3x3':'place','layout':'place',

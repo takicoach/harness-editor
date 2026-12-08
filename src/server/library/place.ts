@@ -29,7 +29,7 @@ export async function placeLibraryItems(directory:string,libraryDir:string,sessi
     throw bad('配置で使える操作は段の追加と配置だけです');
   // 既存の /command と同じ形の検証（形の壊れた操作は 500 ではなく 400 にする）
   // expectedRevision:0・sessionId は形だけを検証するためのダミー値。版と session は sessions.execute が別に確かめる。
-  for(const command of commands)editRequest({sessionId:'x',executionId:'x',expectedRevision:0,command});
+  for(const command of commands)editRequest({sessionId:'x',executionId:'x',expectedRevision:0,command},{libraryPlacement:true});
   try{
     const catalog=await readLibraryCatalog(libraryDir);
     const current=sessions.open(directory),registry=await registeredSequenceAssets(directory),assets:SequenceAsset[]=[];

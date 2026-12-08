@@ -28,6 +28,8 @@ export interface TutorialApi {
   skip: () => void;
   close: () => void;
   start: () => void;
+  /** 入口（choices の to）の手順へ移る。新画面だけが渡す。 */
+  choose?: (stepId: string) => void;
 }
 
 function isDone(): boolean {

@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
 import { availableParallelism } from 'node:os';
+import { ScenePlan } from '../../core/sequence/scenePlan';
+import { fixture } from '../../core/sequence/fixtures';
+import { addTime, rational as r } from '../../core/sequence/time';
+import { presets } from './__fixtures__/exportPresets';
 import { EXPORT_BLOCK_FRAMES_DEFAULT, defaultExportWorkers, exportFrameWorker, exportMachine, exportParallelSettings, isExportFailure, renderExportFrames, type ExportWorker } from './exportParallel';
 
 /** A promise with its settle functions. */
@@ -102,6 +106,40 @@ it('N workers: worker j draws blocks j, j+N… in order; the encoder gets every 
   expect(workers.captured.get(1)).toEqual([2, 3, 8, 9]);
   expect(workers.captured.get(2)).toEqual([4, 5, 10, 11]);
   expect(workers.closed.sort()).toEqual([0, 1, 2]);
+});
+
+it('history 1:60 and 2:30 preserve absolute frames, caption clocks and source windows without reopening at block boundaries', async () => {
+  const doc = fixture(), video = doc.clips[0]!, caption = doc.clips[2]!;
+  doc.fps = presets.history.output.fps; doc.sequenceEndFrame = 170;
+  let start = 0;
+  doc.clips = presets.history.clips.map((cut, index) => {
+    const clip = { ...video, id: `cut-${index}`, startFrame: start, durationFrames: cut.frames,
+      clock: { offset: r(0), rate: r(1), duration: r(cut.frames) },
+      content: { kind: 'video' as const, assetId: 'source', streamIndex: 0, sourceIn: cut.sourceIn, rate: r(1) } };
+    start += cut.frames; return clip;
+  });
+  doc.clips.push({ ...caption, startFrame: 0, durationFrames: 170, anchor: undefined,
+    clock: { offset: r(0), rate: r(1), duration: r(170) } });
+  const reference = new ScenePlan(doc);
+  for (const parallel of [{ workers: 1, blockFrames: 60 }, { workers: 2, blockFrames: 30 }]) {
+    const opened: number[] = [], closed: number[] = [], delivered: number[] = [];
+    await renderExportFrames({ parallel, frames: 170, signal: new AbortController().signal,
+      open: async worker => {
+        opened.push(worker); const plan = new ScenePlan(doc);
+        return { close: async () => { closed.push(worker); }, surface: { capture: async frame => {
+          const scene = plan.frame(frame), main = scene.visuals.find(v => v.clip.content.kind === 'video')!;
+          const cut = presets.history.clips[Number(main.clip.id.slice(4))]!;
+          expect(main.sourceTime).toEqual(addTime(cut.sourceIn, r((frame - main.clip.startFrame) * 1001, 30000)));
+          expect(scene.visuals.find(v => v.clip.id === caption.id)?.effectFrame).toBe(frame);
+          expect(scene).toEqual(reference.frame(frame));
+          expect(plan.videoSourceWindow(main.clip.id)).toEqual(reference.videoSourceWindow(main.clip.id));
+          return Buffer.from([frame]);
+        } } };
+      }, frame: async item => { expect(item.image[0]).toBe(item.frame); delivered.push(item.frame); } });
+    expect(delivered).toEqual(Array.from({ length: 170 }, (_, frame) => frame));
+    expect(opened).toEqual(Array.from({ length: parallel.workers }, (_, worker) => worker));
+    expect(closed.sort()).toEqual(opened);
+  }
 });
 
 it('opens only as many workers as there are blocks', async () => {

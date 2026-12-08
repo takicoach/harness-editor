@@ -2,21 +2,80 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync,
-  symlinkSync, lstatSync, readdirSync, chmodSync,
+  symlinkSync, lstatSync, readdirSync, utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { moveToTrash, listTrash, restoreFromTrash, emptyTrash, TRASH_DIR } from './trashStore';
+import { moveToTrash, listTrash, restoreFromTrash, emptyTrash, TRASH_DIR, moveAssetBundleToTrash, restoreAssetBundleFromTrash } from './trashStore';
 import { HttpError } from './http';
+
+/**
+ * 記録（trash-manifest.json）の読み書きへの割り込み。afterManifestRead は次の 1 回の記録の読みの直後に走る（別のサーバーの書き手の再現）。
+ * failManifestWrite は記録の一時ファイルの書き込みを失敗させる（記録の保存だけが失敗する場面の再現）。
+ */
+const fsHooks = vi.hoisted(() => ({ afterManifestRead: undefined as (() => void) | undefined, failManifestWrite: false, partialManifestWrite: false,
+  duringTombstoneRemove: undefined as (() => void) | undefined,
+  /** 真を返す場所の読み取り（readFileSync・statSync・lstatSync）を EIO で失敗させる。existsSync は本物と同じく false を返す。 */
+  unreadable: undefined as ((path: string) => boolean) | undefined,
+  /** 真の間、次の 1 回の記録の読み取りを途中までにする（一時的に途中までしか読めなかった場面）。 */
+  truncateManifestOnce: false }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const eio = (path: unknown) => fsHooks.unreadable?.(String(path)) === true;
+  const fail = (path: unknown) => { throw Object.assign(new Error(`EIO: i/o error, ${String(path)}`), { code: 'EIO' }); };
+  const statSync = ((...args: Parameters<typeof actual.statSync>) => eio(args[0]) ? fail(args[0]) : actual.statSync(...args)) as typeof actual.statSync;
+  const lstatSync = ((...args: Parameters<typeof actual.lstatSync>) => eio(args[0]) ? fail(args[0]) : actual.lstatSync(...args)) as typeof actual.lstatSync;
+  const existsSync = ((path: Parameters<typeof actual.existsSync>[0]) => eio(path) ? false : actual.existsSync(path)) as typeof actual.existsSync;
+  const readFileSync = ((...args: Parameters<typeof actual.readFileSync>) => {
+    if (eio(args[0])) fail(args[0]);
+    if (fsHooks.truncateManifestOnce && String(args[0]).endsWith(`${sep}trash-manifest.json`)) {
+      fsHooks.truncateManifestOnce = false;
+      return String(actual.readFileSync(...args)).slice(0, 12);
+    }
+    const value = actual.readFileSync(...args);
+    const run = fsHooks.afterManifestRead;
+    if (run && String(args[0]).endsWith(`${sep}trash-manifest.json`)) { fsHooks.afterManifestRead = undefined; run(); }
+    return value;
+  }) as typeof actual.readFileSync;
+  const writeFileSync = ((...args: Parameters<typeof actual.writeFileSync>) => {
+    if (fsHooks.failManifestWrite && /trash-manifest\.json.*\.tmp$/.test(String(args[0]))) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+    // 半端に書いてから投げる（空きが尽きた・ドライブが外れた時の、途中まで書けた一時ファイル）。
+    if (fsHooks.partialManifestWrite && /trash-manifest\.json.*\.tmp$/.test(String(args[0]))) {
+      actual.writeFileSync(args[0], String(args[1]).slice(0, 10));
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    }
+    return actual.writeFileSync(...args);
+  }) as typeof actual.writeFileSync;
+  // duringTombstoneRemove は次の 1 回の tombstone（.trash/<uuid>）の削除の前に走る（実体の削除中の別の操作の再現）。
+  const rmSync = ((...args: Parameters<typeof actual.rmSync>) => {
+    const run = fsHooks.duringTombstoneRemove;
+    if (run && /[\\/]\.trash[\\/][0-9a-f-]{36}$/i.test(String(args[0]))) { fsHooks.duringTombstoneRemove = undefined; run(); }
+    return actual.rmSync(...args);
+  }) as typeof actual.rmSync;
+  const replaced = { readFileSync, writeFileSync, rmSync, statSync, lstatSync, existsSync };
+  return { ...actual, ...replaced, default: { ...actual, ...replaced } };
+});
 
 let base: string;
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'sme-trash-'));
 });
 afterEach(() => {
+  fsHooks.afterManifestRead = undefined;
+  fsHooks.failManifestWrite = false;
+  fsHooks.partialManifestWrite = false;
+  fsHooks.duringTombstoneRemove = undefined;
+  fsHooks.unreadable = undefined;
+  fsHooks.truncateManifestOnce = false;
   rmSync(base, { recursive: true, force: true });
 });
+
+/** tombstone の更新時刻を 2 時間前にする（孤児として掃除してよい古さ）。 */
+function ageTombstone(id: string): void {
+  const past = new Date(Date.now() - 2 * 60 * 60_000);
+  utimesSync(join(base, TRASH_DIR, id), past, past);
+}
 
 function writeMaterial(rel: string, content = 'data'): void {
   mkdirSync(join(base, rel, '..'), { recursive: true });
@@ -64,12 +123,16 @@ describe('moveToTrash / listTrash', () => {
     expect(existsSync(base)).toBe(true);
   });
 
-  it('manifest が壊れていても落ちず、以後の削除で追記できる', () => {
+  it('manifest が壊れていたら、一覧は空で落ちず、削除の時に壊れた記録を退けて（消さず）空の記録から続ける', () => {
     mkdirSync(join(base, TRASH_DIR), { recursive: true });
     writeFileSync(join(base, TRASH_DIR, 'trash-manifest.json'), '{broken', 'utf8');
     writeMaterial('public/se/beep.mp3');
+    expect(listTrash(base)).toEqual([]);
     const entry = moveToTrash(base, 'public/se/beep.mp3', 'se');
     expect(listTrash(base).map((e) => e.id)).toEqual([entry.id]);
+    const aside = readdirSync(join(base, TRASH_DIR)).filter((n) => /^manifest\.broken-.+\.json$/.test(n));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(base, TRASH_DIR, aside[0]!), 'utf8')).toBe('{broken');
   });
 });
 
@@ -201,6 +264,7 @@ describe('emptyTrash', () => {
     const orphan = randomUUID();
     mkdirSync(join(base, TRASH_DIR, orphan), { recursive: true });
     writeFileSync(join(base, TRASH_DIR, orphan, 'lost.mp3'), 'LOST', 'utf8');
+    ageTombstone(orphan);
     // UUID 形式でないディレクトリは掃除対象外（第三者が置いたものを消さない）。
     mkdirSync(join(base, TRASH_DIR, 'notes'), { recursive: true });
     writeMaterial('public/se/a.mp3');
@@ -285,10 +349,10 @@ describe('emptyTrash', () => {
     writeMaterial('public/se/beep.mp3', 'SOUND');
     const entry = moveToTrash(base, 'public/se/beep.mp3', 'se');
     const stored = join(base, TRASH_DIR, entry.id, 'beep.mp3');
-    // writeManifest の一時ファイル名をディレクトリで塞ぐ。manifest 本体は普通のファイルの
-    // ままなので **読みは通り、書き込みだけが EISDIR で失敗する**（tombstone の削除は
+    // 記録の一時ファイルの書き込みだけを失敗させる。manifest 本体は普通のファイルの
+    // ままなので **読みは通り、書き込みだけが失敗する**（tombstone の削除は
     // できる状態＝「先に消してから記録を書く」順序の穴をそのまま突ける）。
-    mkdirSync(join(base, TRASH_DIR, 'trash-manifest.json.tmp'), { recursive: true });
+    fsHooks.failManifestWrite = true;
 
     expect(() => emptyTrash(base)).toThrow();
 
@@ -297,10 +361,31 @@ describe('emptyTrash', () => {
     expect(listTrash(base).map((e) => e.id)).toEqual([entry.id]);
 
     // 原因が解消すれば正常に空にできる（恒久破損になっていない）。
-    rmSync(join(base, TRASH_DIR, 'trash-manifest.json.tmp'), { recursive: true, force: true });
+    fsHooks.failManifestWrite = false;
     expect(emptyTrash(base)).toEqual({ removed: 1 });
     expect(existsSync(stored)).toBe(false);
     expect(listTrash(base)).toEqual([]);
+  });
+
+  // 別のサーバーが .trash/<id> へ移した直後、manifest に書く前の実体は一覧に無いが孤児ではない。新しいものは掃除しない。
+  it.each([
+    ['only つき', (confirmed: string) => ({ only: new Set([confirmed]) })],
+    ['keep つき', () => ({ keep: () => false })],
+    ['制限なし', () => ({})],
+  ] as const)('全件の完全削除（%s）は、一覧に無い移動直後の新しい tombstone を残し、古い孤児だけを消す', (_label, options) => {
+    writeMaterial('public/se/a.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    const moving = randomUUID();
+    mkdirSync(join(base, TRASH_DIR, moving), { recursive: true });
+    writeFileSync(join(base, TRASH_DIR, moving, 'b.mp3'), 'MOVING', 'utf8');
+    const stale = randomUUID();
+    mkdirSync(join(base, TRASH_DIR, stale), { recursive: true });
+    writeFileSync(join(base, TRASH_DIR, stale, 'lost.mp3'), 'LOST', 'utf8');
+    ageTombstone(stale);
+    expect(emptyTrash(base, undefined, options(a.id)).removed).toBe(1);
+    expect(existsSync(join(base, TRASH_DIR, a.id))).toBe(false);
+    expect(readFileSync(join(base, TRASH_DIR, moving, 'b.mp3'), 'utf8')).toBe('MOVING');
+    expect(existsSync(join(base, TRASH_DIR, stale))).toBe(false);
   });
 
   it('entryId 指定のときは孤児を掃除しない（1件だけ消す操作の意味を変えない）', () => {
@@ -489,9 +574,10 @@ describe('親ディレクトリ symlink の封じ込め（二重防御）', () =
 describe('manifest 書き込み失敗時の巻き戻し', () => {
   it('rename 後に manifest 保存が失敗したら元パスへ戻して 500', () => {
     writeMaterial('public/se/beep.mp3', 'SOUND');
-    // manifest 本体をディレクトリにしておくと writeManifest の renameSync が必ず失敗する。
-    mkdirSync(join(base, TRASH_DIR, 'trash-manifest.json', 'x'), { recursive: true });
+    // 記録の書き込みを失敗させる（記録が壊れた時は退けて続けるので、記録をディレクトリにする方法では失敗を作れない）。
+    fsHooks.failManifestWrite = true;
     expect(() => moveToTrash(base, 'public/se/beep.mp3', 'se')).toThrowError(HttpError);
+    fsHooks.failManifestWrite = false;
     // 素材は元の場所に戻っている（消失させない）
     expect(readFileSync(join(base, 'public/se/beep.mp3'), 'utf8')).toBe('SOUND');
     const leftovers = readdirSync(join(base, TRASH_DIR)).filter(
@@ -519,15 +605,12 @@ describe('復元中の manifest 保存失敗', () => {
     expect(existsSync(stored)).toBe(true);
     expect(existsSync(dest)).toBe(false);
 
-    // .trash を r-x にすると readManifest（既存ファイルの読み）は通り、writeManifest の
-    // 一時ファイル作成だけが EACCES で失敗する。tombstone 配下は書けるままなので
-    // rename とその巻き戻しは動く＝「manifest 保存だけが失敗」を正確に再現できる。
-    chmodSync(join(base, TRASH_DIR), 0o500);
-    try {
-      expect(() => restoreFromTrash(base, entry.id)).toThrow(HttpError);
-    } finally {
-      chmodSync(join(base, TRASH_DIR), 0o700);
-    }
+    // 記録の一時ファイルの書き込みだけを失敗させる。readManifest（既存ファイルの読み）と
+    // ゴミ箱の鍵は通り、tombstone 配下も書けるままなので rename とその巻き戻しは動く
+    // ＝「manifest 保存だけが失敗」を正確に再現できる（.trash を読み取り専用にすると、先に鍵が作れず落ちる）。
+    fsHooks.failManifestWrite = true;
+    expect(() => restoreFromTrash(base, entry.id)).toThrow(HttpError);
+    fsHooks.failManifestWrite = false;
 
     // 巻き戻し済み: 実体は tombstone に戻り、復元先には出ていない。
     expect(existsSync(stored)).toBe(true);
@@ -551,5 +634,381 @@ describe('プロジェクト（ディレクトリ）の tombstone', () => {
     const r = restoreFromTrash(base, entry.id);
     expect(r.restoredPath).toBe('proj-2');
     expect(readFileSync(join(base, 'proj-2', 'src', 'a.ts'), 'utf8')).toBe('A');
+  });
+});
+
+/**
+ * 新しい編集画面の素材のゴミ箱（2026-10-15）。管理素材は本体 `.harness/assets/<指紋>.<拡張子>` と台帳 `…json`、
+ * リンク素材は本体のリンク `.harness/references/<指紋>.<拡張子>` と台帳 `…json` を **1 つの tombstone** へ一緒に入れる。
+ * 本体だけを動かすと台帳が残って一覧が壊れ、本体だけを戻すと台帳を失うため、組で動かし組で戻す。
+ */
+describe('素材の組（本体＋台帳）のゴミ箱', () => {
+  const MAIN = '.harness/assets/' + 'a'.repeat(64) + '.wav';
+  const fields = { companions: ['a'.repeat(64) + '.wav.json'], assetId: 'media-' + 'a'.repeat(24), displayName: '効果音.wav', mediaType: 'effect' };
+  function writeManaged(): void {
+    writeMaterial(MAIN, 'SOUND');
+    writeMaterial(MAIN + '.json', 'LEDGER');
+  }
+
+  it('本体と台帳を 1 つの tombstone へ移し、組の記録（台帳の名前・素材 ID・表示名）を残す', () => {
+    writeManaged();
+    const entry = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    expect(existsSync(join(base, MAIN))).toBe(false);
+    expect(existsSync(join(base, MAIN + '.json'))).toBe(false);
+    expect(readFileSync(join(base, TRASH_DIR, entry.id, 'a'.repeat(64) + '.wav'), 'utf8')).toBe('SOUND');
+    expect(readFileSync(join(base, TRASH_DIR, entry.id, 'a'.repeat(64) + '.wav.json'), 'utf8')).toBe('LEDGER');
+    const [listed] = listTrash(base);
+    expect(listed).toMatchObject({ id: entry.id, kind: 'asset', originalPath: MAIN, ...fields, link: false });
+  });
+
+  it('往復すると本体も台帳も元の場所へ戻り、記録と tombstone が消える', () => {
+    writeManaged();
+    const entry = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    expect(restoreAssetBundleFromTrash(base, entry.id)).toEqual({ restoredPath: MAIN, reused: false });
+    expect(readFileSync(join(base, MAIN), 'utf8')).toBe('SOUND');
+    expect(readFileSync(join(base, MAIN + '.json'), 'utf8')).toBe('LEDGER');
+    expect(listTrash(base)).toEqual([]);
+    expect(readdirSync(join(base, TRASH_DIR)).filter((n) => n !== 'trash-manifest.json')).toEqual([]);
+  });
+
+  it('リンク素材はリンクそのものを移し、リンク先の元ファイルは中身もパスも変わらない（往復・完全削除とも）', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'sme-linked-original-'));
+    try {
+      const original = join(outside, '元の効果音.wav');
+      writeFileSync(original, 'ORIGINAL', 'utf8');
+      const leaf = '.harness/references/' + 'b'.repeat(64) + '.wav';
+      mkdirSync(join(base, '.harness/references'), { recursive: true });
+      symlinkSync(original, join(base, leaf));
+      writeMaterial(leaf + '.json', 'REFERENCE-LEDGER');
+      const linkFields = { ...fields, companions: ['b'.repeat(64) + '.wav.json'] };
+
+      const entry = moveAssetBundleToTrash(base, leaf, linkFields, { link: true });
+      expect(lstatSync(join(base, TRASH_DIR, entry.id, 'b'.repeat(64) + '.wav')).isSymbolicLink()).toBe(true);
+      expect(existsSync(join(base, leaf))).toBe(false);
+      expect(readFileSync(original, 'utf8')).toBe('ORIGINAL');
+      expect(listTrash(base)[0]).toMatchObject({ link: true });
+
+      restoreAssetBundleFromTrash(base, entry.id);
+      expect(lstatSync(join(base, leaf)).isSymbolicLink()).toBe(true);
+      expect(readFileSync(join(base, leaf), 'utf8')).toBe('ORIGINAL');
+
+      const again = moveAssetBundleToTrash(base, leaf, linkFields, { link: true });
+      expect(emptyTrash(base, again.id)).toEqual({ removed: 1 });
+      expect(existsSync(join(base, TRASH_DIR, again.id))).toBe(false);
+      // 完全削除してもリンク先は消えない（消すのはリンクだけ）。
+      expect(readFileSync(original, 'utf8')).toBe('ORIGINAL');
+      expect(readdirSync(outside)).toEqual(['元の効果音.wav']);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('管理素材として渡した本体がリンクなら断り、何も動かさない', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'sme-linked-managed-'));
+    try {
+      writeFileSync(join(outside, 'real.wav'), 'REAL', 'utf8');
+      mkdirSync(join(base, '.harness/assets'), { recursive: true });
+      symlinkSync(join(outside, 'real.wav'), join(base, MAIN));
+      writeMaterial(MAIN + '.json', 'LEDGER');
+      expect(() => moveAssetBundleToTrash(base, MAIN, fields, { link: false })).toThrowError(HttpError);
+      expect(lstatSync(join(base, MAIN)).isSymbolicLink()).toBe(true);
+      expect(readFileSync(join(base, MAIN + '.json'), 'utf8')).toBe('LEDGER');
+      expect(listTrash(base)).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('台帳が無ければ断り、本体も動かさない', () => {
+    writeMaterial(MAIN, 'SOUND');
+    expect(() => moveAssetBundleToTrash(base, MAIN, fields, { link: false })).toThrowError(/見つかりません/);
+    expect(readFileSync(join(base, MAIN), 'utf8')).toBe('SOUND');
+    expect(listTrash(base)).toEqual([]);
+  });
+
+  it('移した後に記録の保存が失敗したら、本体も台帳も元の場所へ戻す', () => {
+    writeManaged();
+    fsHooks.failManifestWrite = true;
+    expect(() => moveAssetBundleToTrash(base, MAIN, fields, { link: false })).toThrowError(HttpError);
+    fsHooks.failManifestWrite = false;
+    expect(readFileSync(join(base, MAIN), 'utf8')).toBe('SOUND');
+    expect(readFileSync(join(base, MAIN + '.json'), 'utf8')).toBe('LEDGER');
+    expect(readdirSync(join(base, TRASH_DIR)).filter((n) => n !== 'trash-manifest.json')).toEqual([]);
+  });
+
+  it('戻す時に記録の保存が失敗したら、本体も台帳もゴミ箱へ戻し、記録も残る', () => {
+    writeManaged();
+    const entry = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    fsHooks.failManifestWrite = true;
+    expect(() => restoreAssetBundleFromTrash(base, entry.id)).toThrow(HttpError);
+    fsHooks.failManifestWrite = false;
+    expect(existsSync(join(base, MAIN))).toBe(false);
+    expect(existsSync(join(base, MAIN + '.json'))).toBe(false);
+    expect(readFileSync(join(base, TRASH_DIR, entry.id, 'a'.repeat(64) + '.wav.json'), 'utf8')).toBe('LEDGER');
+    expect(listTrash(base).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('戻し先に同じ名前（同じ中身）が全部あれば何も動かさず、使い回せることを返す（連番で逃げない）', () => {
+    writeManaged();
+    const entry = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    writeManaged(); // 捨てた後に同じ素材をもう一度取り込んだ
+    expect(restoreAssetBundleFromTrash(base, entry.id)).toEqual({ restoredPath: MAIN, reused: true });
+    expect(readdirSync(join(base, '.harness/assets')).sort()).toEqual(['a'.repeat(64) + '.wav', 'a'.repeat(64) + '.wav.json']);
+    // 片付けは呼び手が確かめてから行う（ここではゴミ箱の分は残る）。
+    expect(listTrash(base).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('戻し先に組の一部だけがあれば 409 で断り、何も動かさない', () => {
+    writeManaged();
+    const entry = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    writeMaterial(MAIN, 'OTHER');
+    expect(() => restoreAssetBundleFromTrash(base, entry.id)).toThrow(/一部/);
+    expect(readFileSync(join(base, MAIN), 'utf8')).toBe('OTHER');
+    expect(existsSync(join(base, MAIN + '.json'))).toBe(false);
+    expect(existsSync(join(base, TRASH_DIR, entry.id, 'a'.repeat(64) + '.wav'))).toBe(true);
+    expect(listTrash(base).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('従来の復元（/api/trash/restore の restoreFromTrash）は素材の組を断る（本体だけ戻して台帳を失わない）', () => {
+    writeManaged();
+    const entry = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    expect(() => restoreFromTrash(base, entry.id)).toThrow(HttpError);
+    expect(existsSync(join(base, MAIN))).toBe(false);
+    expect(existsSync(join(base, TRASH_DIR, entry.id, 'a'.repeat(64) + '.wav.json'))).toBe(true);
+    expect(listTrash(base).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('台帳の名前にパス区切りを含む細工された記録は一覧から落とす', () => {
+    mkdirSync(join(base, TRASH_DIR), { recursive: true });
+    const crafted = { id: randomUUID(), kind: 'asset', name: 'x.wav', originalPath: '.harness/assets/x.wav', deletedAt: new Date().toISOString(),
+      companions: ['../../outside.json'], assetId: 'media-x', displayName: 'x', mediaType: 'audio', link: false };
+    writeFileSync(join(base, TRASH_DIR, 'trash-manifest.json'), JSON.stringify({ version: 1, entries: [crafted] }), 'utf8');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(listTrash(base)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+// 記録の読み → 変更 → 書きは、プロセスをまたぐ鍵（.trash の SaveLock）の中で行う。同期の処理で割り込まれないことだけに
+// 頼ると、別のサーバー（別のプロセス）が間に書いた項目を、古い読みからの書きが消す（消えた項目は 1 時間後に孤児として消える）。
+// 別のサーバーの書き手は、記録の読みの直後に同じ関数をもう一度呼んで再現する（鍵の持ち主の pid は生きているので、別のプロセスと同じに見える）。
+describe('ゴミ箱の記録の鍵（別のサーバーとの書き合い）', () => {
+  /** 別のサーバーが b.mp3 をゴミ箱へ移す（断られたらその失敗を返す）。 */
+  const otherServerMovesB = () => {
+    const outcome: { error?: unknown } = {};
+    fsHooks.afterManifestRead = () => {
+      try { moveToTrash(base, 'public/se/b.mp3', 'se'); } catch (error) { outcome.error = error; }
+    };
+    return outcome;
+  };
+  /** b.mp3 は、元の場所にあるか、ゴミ箱の一覧にあるかのどちらか（どこからも消えていない）。 */
+  const expectBNotLost = (outcome: { error?: unknown }) => {
+    const listed = listTrash(base).some((entry) => entry.name === 'b.mp3');
+    const atOriginal = existsSync(join(base, 'public/se/b.mp3'));
+    expect({ listed, atOriginal }).not.toEqual({ listed: false, atOriginal: false });
+    if (outcome.error !== undefined) expect(outcome.error).toMatchObject({ status: 409 });
+  };
+  it.each([
+    ['全件の完全削除', () => emptyTrash(base)],
+    ['確かめた項目だけの全件の完全削除', (a: string) => emptyTrash(base, undefined, { only: new Set([a]) })],
+    ['ほかの項目の移動', () => moveToTrash(base, 'public/se/c.mp3', 'se')],
+    ['ほかの項目の復元', (a: string) => restoreFromTrash(base, a)],
+  ] as const)('%sが記録を読んだ後に別のサーバーが移した項目を、記録から消さない', (_label, act) => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    writeMaterial('public/se/c.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    const outcome = otherServerMovesB();
+    act(a.id);
+    expect(fsHooks.afterManifestRead).toBeUndefined(); // 割り込みが実際に走った
+    expectBNotLost(outcome);
+  });
+  it('別のサーバーが書きかけの記録の一時ファイルを、こちらの書き込みで上書きしたり動かしたりしない', () => {
+    mkdirSync(join(base, TRASH_DIR), { recursive: true });
+    // 固定の名前の一時ファイルは、同時に書く 2 つの書き手で中身が混ざる。別の書き手の書きかけを置いておく。
+    const othersTemporary = join(base, TRASH_DIR, 'trash-manifest.json.tmp');
+    writeFileSync(othersTemporary, 'OTHER', 'utf8');
+    writeMaterial('public/se/a.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    expect(readFileSync(othersTemporary, 'utf8')).toBe('OTHER');
+    expect(listTrash(base).map((entry) => entry.id)).toEqual([a.id]);
+  });
+  it('記録の書き込みに失敗しても、記録の一時ファイルも鍵も残さない', () => {
+    writeMaterial('public/se/a.mp3');
+    fsHooks.failManifestWrite = true;
+    expect(() => moveToTrash(base, 'public/se/a.mp3', 'se')).toThrow(HttpError);
+    fsHooks.failManifestWrite = false;
+    expect(readdirSync(join(base, TRASH_DIR)).filter((name) => name !== 'trash-manifest.json')).toEqual([]);
+    expect(existsSync(join(base, 'public/se/a.mp3'))).toBe(true);
+  });
+  it('記録の一時ファイルを半端に書いてから失敗しても、その一時ファイルを残さない（失敗のたびに溜まらない）', () => {
+    writeMaterial('public/se/a.mp3');
+    fsHooks.partialManifestWrite = true;
+    expect(() => moveToTrash(base, 'public/se/a.mp3', 'se')).toThrow(HttpError);
+    fsHooks.partialManifestWrite = false;
+    expect(readdirSync(join(base, TRASH_DIR)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    expect(existsSync(join(base, 'public/se/a.mp3'))).toBe(true);
+  });
+  // 記録を書いた後の実体の削除と孤児の掃除は鍵の外で行う（大きな実体の削除の間、ほかの移動・復元を 409 で締め出さない）。
+  it('全件の完全削除で実体を消している間も、別の移動は断られずに記録され、その実体は掃除で消えない', () => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    moveToTrash(base, 'public/se/a.mp3', 'se');
+    const outcome: { entry?: { id: string }; error?: unknown } = {};
+    fsHooks.duringTombstoneRemove = () => {
+      try { outcome.entry = moveToTrash(base, 'public/se/b.mp3', 'se'); } catch (error) { outcome.error = error; }
+    };
+    expect(emptyTrash(base)).toEqual({ removed: 1 });
+    expect(fsHooks.duringTombstoneRemove).toBeUndefined(); // 割り込みが実際に走った
+    expect(outcome.error).toBeUndefined();
+    expect(listTrash(base).map((entry) => entry.id)).toEqual([outcome.entry!.id]);
+    expect(readFileSync(join(base, TRASH_DIR, outcome.entry!.id, 'b.mp3'), 'utf8')).toBe('data');
+  });
+});
+
+/**
+ * 記録や場所が読めない（無い＝ENOENT 以外の失敗）・中身が不正な時は、それを「無い」「空」と読み替えて書き換え・削除・上書きをしない。
+ * 一時的な読み取りの失敗で空の記録を書くと、記録が失われ、続く孤児の掃除が全部の実体を消す。
+ */
+describe('記録や場所が読めない時は、書き換えも削除も上書きもしない', () => {
+  const manifestFile = () => join(base, TRASH_DIR, 'trash-manifest.json');
+  const manifestText = () => readFileSync(manifestFile(), 'utf8');
+  const tombstones = () => readdirSync(join(base, TRASH_DIR)).filter((n) => /^[0-9a-f-]{36}$/i.test(n)).sort();
+  const failing = (status: number) => expect.objectContaining({ status });
+  const readFailsFor = (path: string) => { fsHooks.unreadable = (p) => p === path; };
+
+  it('「空にする」の時に記録の読み取りが一時的に失敗したら、503 で何も消さず、記録も変えない', () => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    const b = moveToTrash(base, 'public/se/b.mp3', 'se');
+    ageTombstone(a.id); ageTombstone(b.id);
+    const before = manifestText();
+    readFailsFor(manifestFile());
+    expect(() => emptyTrash(base)).toThrow(failing(503));
+    fsHooks.unreadable = undefined;
+    expect(manifestText()).toBe(before);
+    expect(tombstones()).toEqual([a.id, b.id].sort());
+    expect(listTrash(base).map((e) => e.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  it('移す・戻す・素材の組の移す・戻すの時に記録が読めなければ 503 で、記録を書き換えず、実体も動かさない', () => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    const MAIN = '.harness/assets/' + 'c'.repeat(64) + '.wav';
+    writeMaterial(MAIN, 'SOUND'); writeMaterial(MAIN + '.json', 'LEDGER');
+    const fields = { companions: ['c'.repeat(64) + '.wav.json'], assetId: 'media-' + 'c'.repeat(24), displayName: '音.wav', mediaType: 'effect' };
+    const bundle = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    writeMaterial('.harness/assets/' + 'd'.repeat(64) + '.wav', 'OTHER');
+    writeMaterial('.harness/assets/' + 'd'.repeat(64) + '.wav.json', 'OTHER-LEDGER');
+    const before = manifestText();
+    readFailsFor(manifestFile());
+    expect(() => moveToTrash(base, 'public/se/b.mp3', 'se')).toThrow(failing(503));
+    expect(() => restoreFromTrash(base, a.id)).toThrow(failing(503));
+    expect(() => restoreAssetBundleFromTrash(base, bundle.id)).toThrow(failing(503));
+    expect(() => moveAssetBundleToTrash(base, '.harness/assets/' + 'd'.repeat(64) + '.wav',
+      { ...fields, companions: ['d'.repeat(64) + '.wav.json'], assetId: 'media-' + 'd'.repeat(24) }, { link: false })).toThrow(failing(503));
+    fsHooks.unreadable = undefined;
+    expect(manifestText()).toBe(before);
+    expect(tombstones()).toEqual([a.id, bundle.id].sort());
+    expect(existsSync(join(base, 'public/se/b.mp3'))).toBe(true);
+    expect(existsSync(join(base, 'public/se/a.mp3'))).toBe(false);
+    expect(existsSync(join(base, '.harness/assets/' + 'd'.repeat(64) + '.wav'))).toBe(true);
+  });
+
+  it('不正な記録は退けて、移す・空にするが続けられる。退けた記録がある間は、記録に無い古い実体も「空にする」で消えない', () => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    ageTombstone(a.id);
+    writeFileSync(manifestFile(), '{"version":1,"entries":[', 'utf8');
+    const b = moveToTrash(base, 'public/se/b.mp3', 'se');
+    expect(listTrash(base).map((e) => e.id)).toEqual([b.id]);
+    expect(emptyTrash(base)).toEqual({ removed: 1 });
+    // a は退けた記録にだけ載る。退けた記録が残る間は孤児とみなさない。
+    expect(tombstones()).toEqual([a.id]);
+    const aside = readdirSync(join(base, TRASH_DIR)).filter((n) => /^manifest\.broken-.+\.json$/.test(n));
+    expect(aside.map((n) => readFileSync(join(base, TRASH_DIR, n), 'utf8'))).toEqual(['{"version":1,"entries":[']);
+    // 退けた記録を片付けた後は、従来どおり古い孤児を回収する。
+    rmSync(join(base, TRASH_DIR, aside[0]!));
+    emptyTrash(base);
+    expect(tombstones()).toEqual([]);
+  });
+
+  it('検証を通らない項目は書き換えでも生のまま残し、その tombstone を「空にする」の孤児の掃除で消さない', () => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    // 新しい版のアプリが書いた形（このアプリの検証を通らない項目）。実体は tombstone にある。
+    const strangeId = randomUUID();
+    const strange = { id: strangeId, kind: 'se', name: 'x.mp3', originalPath: 'public/se/x.mp3', deletedAt: 'next-format' };
+    mkdirSync(join(base, TRASH_DIR, strangeId));
+    writeFileSync(join(base, TRASH_DIR, strangeId, 'x.mp3'), 'KEEP', 'utf8');
+    const stored = JSON.parse(manifestText()) as { entries: unknown[] };
+    writeFileSync(manifestFile(), JSON.stringify({ ...stored, entries: [...stored.entries, strange] }), 'utf8');
+    ageTombstone(a.id); ageTombstone(strangeId);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const b = moveToTrash(base, 'public/se/b.mp3', 'se');
+      expect((JSON.parse(manifestText()) as { entries: unknown[] }).entries).toContainEqual(strange);
+      expect(emptyTrash(base)).toEqual({ removed: 2 });
+      expect(tombstones()).toEqual([strangeId]);
+      expect(readFileSync(join(base, TRASH_DIR, strangeId, 'x.mp3'), 'utf8')).toBe('KEEP');
+      expect((JSON.parse(manifestText()) as { entries: unknown[] }).entries).toEqual([strange]);
+      expect(b.id).not.toBe(strangeId);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('復元先の同じ名前のファイルが読めない時は、空いているとみなして上書きせず 503（記録もゴミ箱の実体も変えない）', () => {
+    writeMaterial('public/se/a.mp3', 'OLD');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    writeMaterial('public/se/a.mp3', 'NEW');
+    const before = manifestText();
+    readFailsFor(join(base, 'public/se/a.mp3'));
+    expect(() => restoreFromTrash(base, a.id)).toThrow(failing(503));
+    fsHooks.unreadable = undefined;
+    expect(readFileSync(join(base, 'public/se/a.mp3'), 'utf8')).toBe('NEW');
+    expect(readFileSync(join(base, TRASH_DIR, a.id, 'a.mp3'), 'utf8')).toBe('OLD');
+    expect(manifestText()).toBe(before);
+  });
+
+  it('素材の組の戻し先にある本体が読めない時は、無いとみなして上書きせず 503', () => {
+    const MAIN = '.harness/assets/' + 'e'.repeat(64) + '.wav';
+    writeMaterial(MAIN, 'SOUND'); writeMaterial(MAIN + '.json', 'LEDGER');
+    const fields = { companions: ['e'.repeat(64) + '.wav.json'], assetId: 'media-' + 'e'.repeat(24), displayName: '音.wav', mediaType: 'effect' };
+    const bundle = moveAssetBundleToTrash(base, MAIN, fields, { link: false });
+    writeMaterial(MAIN, 'OTHER');
+    readFailsFor(join(base, MAIN));
+    expect(() => restoreAssetBundleFromTrash(base, bundle.id)).toThrow(failing(503));
+    fsHooks.unreadable = undefined;
+    expect(readFileSync(join(base, MAIN), 'utf8')).toBe('OTHER');
+    expect(listTrash(base).map((e) => e.id)).toEqual([bundle.id]);
+  });
+
+  it('.trash の情報が読めない時は、無いとみなさずに 503 で断る（リンクの検査を素通りしない）', () => {
+    writeMaterial('public/se/a.mp3');
+    readFailsFor(join(base, TRASH_DIR));
+    expect(() => moveToTrash(base, 'public/se/a.mp3', 'se')).toThrow(failing(503));
+    fsHooks.unreadable = undefined;
+    expect(existsSync(join(base, 'public/se/a.mp3'))).toBe(true);
+  });
+});
+
+describe('不正に見えた記録を退ける前に読み直す', () => {
+  it('1 回目だけ途中までしか読めなかった正しい記録は退けず、読み直した記録で続ける', () => {
+    writeMaterial('public/se/a.mp3');
+    writeMaterial('public/se/b.mp3');
+    const a = moveToTrash(base, 'public/se/a.mp3', 'se');
+    fsHooks.truncateManifestOnce = true;
+    const b = moveToTrash(base, 'public/se/b.mp3', 'se');
+    expect(fsHooks.truncateManifestOnce).toBe(false); // 途中までの読み取りが実際に起きた
+    expect(listTrash(base).map((e) => e.id).sort()).toEqual([a.id, b.id].sort());
+    expect(readdirSync(join(base, TRASH_DIR)).filter((n) => n.startsWith('manifest.broken-'))).toEqual([]);
   });
 });

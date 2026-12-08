@@ -3,6 +3,7 @@ import { sealScriptInputPacket, createScriptProposalArtifact, scriptContentHash 
 import { SequenceService } from './service';
 import { verifiedSequenceAssetPath } from './assets';
 import { timeNumber } from '../../core/sequence/time';
+import { enabledClipFilter } from '../../core/sequence/clipEnabled';
 import { HttpError } from '../http';
 import { sequenceContentHash } from './store';
 
@@ -13,7 +14,7 @@ export async function collectSequenceScriptAlignment(directory:string,projectId:
   if(state.sessionId!==request.sessionId || doc.revision!==request.expectedRevision || state.dirty)throw new HttpError(409,'台本を含む現在の編集内容を保存してから照合してください');
   if(!doc.scriptDocument)throw new HttpError(400,'撮影で使った台本を入力してください');
   const occurrence=doc.clips.find(clip=>clip.id===request.occurrenceId),content=occurrence?.content;
-  if(content?.kind!=='audio' || content.role!=='speech' || content.settings.muted || !doc.tracks.find(track=>track.id===occurrence?.trackId)?.enabled)
+  if(!occurrence || content?.kind!=='audio' || content.role!=='speech' || content.settings.muted || !enabledClipFilter(doc.tracks)(occurrence))
     throw new HttpError(400,'照合する有効な原音の使用箇所を選択してください');
   const asset=doc.assets.find(asset=>asset.id===content.assetId)!;
   const stream=asset.streams.find(stream=>stream.index===content.streamIndex && stream.kind==='audio')!;

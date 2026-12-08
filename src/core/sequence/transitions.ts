@@ -1,4 +1,5 @@
 import { SequenceError } from './errors';
+import { isReverseMedia } from './mediaSourceTime';
 import { clipEnd, sourceTimeAt, type SequenceClip, type SequenceDocument, type SequenceTransition, type TransitionKind } from './model';
 import { compareTime, divideTime, multiplyTime, subtractTime, timeNumber } from './time';
 
@@ -63,7 +64,9 @@ export function transitionHandles(doc: SequenceDocument, joinKey: string): { out
     const content = clip.content;
     if (content.kind !== 'video') return 0;
     const stream = doc.assets.find(a => a.id === content.assetId)?.streams.find(s => s.index === content.streamIndex);
-    if (edge === 'head') return Math.max(0, Math.floor(timeNumber(divideTime(multiplyTime(content.sourceIn, fps), content.rate))));
+    // A reversed clip starts at the high end of its source, so its head borrows from after the used range and its tail from before it.
+    const room = isReverseMedia(clip) ? (edge === 'head' ? 'after' : 'before') : (edge === 'head' ? 'before' : 'after');
+    if (room === 'before') return Math.max(0, Math.floor(timeNumber(divideTime(multiplyTime(content.sourceIn, fps), content.rate))));
     if (!stream?.duration) return 0;
     const used = sourceTimeAt(clip, clipEnd(clip), fps);
     if (compareTime(used, stream.duration) >= 0) return 0;

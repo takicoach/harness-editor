@@ -1,5 +1,6 @@
 import {expect,it} from 'vitest';
-import {nativeExportVideoSettings} from './exportRunner';
+import {resolveExportEngine} from './exportCanvasSupport';
+import {encoderArguments,nativeExportVideoSettings} from './exportRunner';
 import {nativeExportSettings,type NativeExportSettings} from '../../shared/nativeExport';
 import {verifyExportProbe} from './exportVerification';
 import {exportSettingsSchema} from './exportRecords';
@@ -48,4 +49,16 @@ it('verifies the selected encoded dimensions without changing the frozen composi
   expect(doc.resolution).toEqual({width:1920,height:1080});
   const invalid={resolution:'wrong',quality:'high'} as unknown as NativeExportSettings;
   expect(()=>nativeExportVideoSettings(doc.resolution,invalid)).toThrow();
+});
+
+it('freezes MOV and a target video bitrate without changing defaults or forcing the fast encoder',()=>{
+  const settings=nativeExportSettings({resolution:'full',quality:'high',container:'mov',bitrateMbps:12});
+  expect(exportSettingsSchema.parse(settings)).toEqual(settings);
+  expect(resolveExportEngine(settings,undefined,{platform:'darwin',arch:'arm64'})).toEqual(settings);
+  const args=encoderArguments({fps:{num:30,den:1},audioFile:'a.pcm',filter:'format=yuv420p',crf:18,
+    output:'out.partial.mp4',input:'png',container:settings.container,bitrateMbps:settings.bitrateMbps});
+  expect(args.slice(args.lastIndexOf('-f'),args.lastIndexOf('-f')+2)).toEqual(['-f','mov']);
+  expect(args[args.indexOf('-b:v')+1]).toBe('12M');
+  expect(args).not.toContain('-crf');
+  expect(()=>nativeExportSettings({...settings,bitrateMbps:2400})).toThrow();
 });

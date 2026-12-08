@@ -1,3 +1,4 @@
+import type {PlacementNotice,PlacementProgress} from '../shared/placementWork';
 import { useEffect, useRef, useState } from 'react';
 import type { EditorOperation, PublicEditorOperation } from '../shared/editorOperations';
 import { scriptEditingPresenceHash, type EditorSessionSnapshot } from '../shared/editorSessions';
@@ -9,13 +10,16 @@ import type { EditorChangeSet } from '../shared/editorCommands';
 import type { EditorOperationResult } from '../shared/editorOperations';
 import type { EditorDeliveryGuard } from '../shared/editorDeliveryGuard';
 
-export async function editorAgentPost<T>(route: string, body: unknown): Promise<T> {
+export async function editorAgentPost<T>(route: string, body: unknown, requestSignal?: AbortSignal, keepalive=false): Promise<T> {
+  const timeout = AbortSignal.timeout(10000);
   const response = await fetch(`/api/editor/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    body: JSON.stringify(body), signal: requestSignal ? AbortSignal.any([requestSignal, timeout]) : timeout,
+    ...(keepalive?{keepalive:true}:{}) });
   const result: unknown = await response.json();
   if (!response.ok) throw new ApiError(response.status, extractErrorMessage(result));
   return result as T;
 }
+const NO_WORK:PlacementProgress[]=[];
 type Bridge = ReturnType<typeof useEditorCommandBridge>;
 export interface AsyncEditorBridge {
   sessionId:string;
@@ -51,11 +55,16 @@ export function useEditorAgentConnection(bridge: Bridge | AsyncEditorBridge, pro
   const [error, setError] = useState<string | null>(null);
   const [transportError, setTransportError] = useState<string | null>(null);
   const [needsReview,setNeedsReview]=useState(false);
+  const [placementNotice,setPlacementNotice]=useState<PlacementNotice|null>(null);
+  const [works,setWorks]=useState<PlacementProgress[]>(NO_WORK);
   const [readySnapshot, setReadySnapshot] = useState<{ projectId: string; revision: string } | null>(null);
   const credentials = { sessionId: bridge.sessionId, sessionKey: key.current };
 
   useEffect(() => {
     let alive = true; let polling = false; let needsDisconnect = false;
+    let pageConnection = new AbortController();
+    let followedProject:string|null=null;
+    let followedWorkIds:string[]=[];
     const pending = new Set<string>();
     const identity = { sessionId: bridge.sessionId, sessionKey: key.current };
     const reportUnknown = (message: string) => { needsDisconnect = true; if (alive) setError(message); };
@@ -97,14 +106,15 @@ export function useEditorAgentConnection(bridge: Bridge | AsyncEditorBridge, pro
       finally { pending.delete(operation.runId); }
     }
     async function poll() {
-      if (polling || !alive) return;
+      const { signal } = pageConnection;
+      if (polling || !alive || signal.aborted) return;
       polling = true;
       const previous = heartbeatTurn.current;
       let release!: () => void;
       heartbeatTurn.current = new Promise<void>(resolve => { release = resolve; });
       try {
         await previous;
-        if (!alive) return;
+        if (!alive || signal.aborted) return;
         if (needsDisconnect) {
           try { await editorAgentPost('disconnect', identity); }
           catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
@@ -117,18 +127,28 @@ export function useEditorAgentConnection(bridge: Bridge | AsyncEditorBridge, pro
           originalTotalFrames: editor.state.originalTotalFrames ?? null }) : undefined;
         const snapshot = 'presence' in current.bridge ? await current.bridge.presence(current.projectId,current.projectFailed)
           : editorSessionPresence(editor, current.projectId, current.projectFailed, scriptHash);
-        const response = await editorAgentPost<{ deliveries: EditorOperation[]; unresolved?:boolean }>('heartbeat', {
+        if (!alive || signal.aborted) return;
+        const response = await editorAgentPost<{ deliveries: EditorOperation[]; unresolved?:boolean;works?:PlacementProgress[];placementNotice?:PlacementNotice }>('heartbeat', {
           ...identity, sequence: ++sequence.current, snapshot,
-        });
-        if (!alive) return;
+          ...(snapshot.projectId===followedProject && followedWorkIds.length?{followedWorkIds}:{}),
+        }, signal);
+        if (!alive || signal.aborted) return;
         setConnection('connected');
+        if(snapshot.projectId===latest.current.projectId){
+          const nextWorks=response.works??NO_WORK;
+          const previous=new Set(snapshot.projectId===followedProject?followedWorkIds:[]);
+          followedProject=snapshot.projectId;
+          followedWorkIds=nextWorks.filter(work=>work.status!=='complete'||previous.has(work.id)).map(work=>work.id);
+          setWorks(nextWorks);
+          if(response.placementNotice)setPlacementNotice(response.placementNotice);
+        }
         setTransportError(null);
         setNeedsReview(response.unresolved===true);
         setReadySnapshot(snapshot.status === 'ready' && !response.unresolved && !snapshot.dirty && !snapshot.saving && !snapshot.humanBusy
           ? { projectId: snapshot.projectId, revision: snapshot.revision } : null);
         for (const operation of response.deliveries) void process(operation);
       } catch (e) {
-        if (alive) {
+        if (alive && !signal.aborted) {
           setConnection('offline');
           setReadySnapshot(null);
           // A failed heartbeat says nothing about whether an edit was applied.
@@ -141,14 +161,26 @@ export function useEditorAgentConnection(bridge: Bridge | AsyncEditorBridge, pro
       } finally { polling = false; release(); }
     }
     const onPageHide = () => {
+      // React can still be mounted as Chromium unloads the page and aborts its fetches.
+      pageConnection.abort();
       navigator.sendBeacon('/api/editor/disconnect', new Blob([JSON.stringify(identity)], { type: 'application/json' }));
     };
+    const onPageShow = () => {
+      if (!pageConnection.signal.aborted) return;
+      pageConnection = new AbortController();
+      setConnection('connecting');
+      setReadySnapshot(null);
+      void heartbeatTurn.current.then(poll);
+    };
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     void poll(); const interval = window.setInterval(() => { void poll(); }, 2000);
     return () => {
-      alive = false; window.clearInterval(interval); window.removeEventListener('pagehide', onPageHide);
+      alive = false; window.clearInterval(interval);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
       // React effect remounts are not browser disconnects. Real disappearance expires at the server.
     };
   }, [bridge.sessionId]);
-  return { connection, error, transportError, credentials, readySnapshot, needsReview, clearError: () => setError(null) };
+  return { connection, error, transportError, credentials, placementNotice:placementNotice?.projectId===projectId?placementNotice:null, works:works.filter(work=>work.projectId===projectId), readySnapshot, needsReview, clearError: () => setError(null) };
 }

@@ -1,5 +1,6 @@
 import { editorChangeSetSchema, validateEditorTextTargets, type EditorTextTarget } from '../../shared/editorCommands';
 import { clipEnd, sourceTimeAt, type SequenceClip, type SequenceDocument } from './model';
+import { enabledClipFilter } from './clipEnabled';
 import { ceilTime, floorTime, multiplyTime, compareTime } from './time';
 import type { SequenceCommand } from './commands';
 import {buildNativeAgentCommand} from './nativeAgentCommands';
@@ -12,7 +13,7 @@ function legacyReferenceSafe(doc:SequenceDocument, clip:SequenceClip):boolean {
   if(multiplyTime(anchor.sourceStart,doc.fps).den!==1 || multiplyTime(anchor.sourceEnd,doc.fps).den!==1) return false;
   const provider=doc.clips.find(item=>item.id===anchor.clipOccurrenceId);
   if(provider?.content.kind!=='audio' || provider.content.role!=='speech' || provider.content.assetId!==anchor.sourceAssetId
-    || provider.content.settings.muted || !doc.tracks.find(track=>track.id===provider.trackId)?.enabled) return false;
+    || provider.content.settings.muted || !enabledClipFilter(doc.tracks)(provider)) return false;
   // A source interval must belong to exactly this occurrence, even if the same media is repeated.
   const matches=doc.clips.filter(item=>item.content.kind==='audio' && item.content.role==='speech' && item.content.assetId===anchor.sourceAssetId
     && compareTime(item.content.sourceIn,anchor.sourceStart)<=0
@@ -41,7 +42,7 @@ export function sequenceEditorCommand(doc:SequenceDocument,projectId:string,sess
   if(parsed.sequence){
     if(parsed.projectId!==projectId)throw new Error('PROJECT_MISMATCH: 対象の案件が異なります');
     if(parsed.baseRevision!==sequenceEditorRevision(sessionId,doc.revision))throw new Error('REVISION_CONFLICT: 編集状態が変わりました');
-    return buildNativeAgentCommand(doc,parsed.sequence);
+    return buildNativeAgentCommand(doc,parsed.sequence,{operationId:parsed.operationId});
   }
   const targets=sequenceEditorTargets(doc);
   const request=validateEditorTextTargets({projectId,revision:sequenceEditorRevision(sessionId,doc.revision)},targets,parsed);
@@ -50,7 +51,7 @@ export function sequenceEditorCommand(doc:SequenceDocument,projectId:string,sess
     if(clip.content.kind!=='telop') throw new Error('TARGET_NOT_FOUND: 字幕がありません');
     if(clip.anchor?.kind==='source' && clip.anchor.role==='speech') {
       const occurrenceId=clip.anchor.clipOccurrenceId,provider=doc.clips.find(item=>item.id===occurrenceId);
-      if(provider?.content.kind!=='audio' || provider.content.settings.muted || !doc.tracks.find(track=>track.id===provider.trackId)?.enabled)
+      if(provider?.content.kind!=='audio' || provider.content.settings.muted || !enabledClipFilter(doc.tracks)(provider))
         throw new Error('SOURCE_OCCURRENCE_UNAVAILABLE: 発話の原音が無効になっています');
     }
     if(!change.reference && !legacyReferenceSafe(doc,clip)) throw new Error('AMBIGUOUS_SOURCE_OCCURRENCE: 素材と使用箇所を指定してください');

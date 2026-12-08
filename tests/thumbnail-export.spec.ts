@@ -122,7 +122,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       const first = (await thumbnailState(request, project.id)).document.pages[0]!.id;
       await thumbnailCommand(request, project.id, { type: 'add-layer', pageId: first, layer: textLayer('title', '案A') });
-      await page.getByRole('button', { name: '＋ 案を追加' }).click();
+      // 2 つの追加を続けて押すと、2 回目が 1 回目の結果の届く前の文書で次の案の名前を決め、同じ名前で断られることがある
+      // （thumbnail-pages.spec と同じ。2026-10-15）。利用者と同じく、増えた案が見えてから次を押す。
+      const pageItems = page.getByRole('list', { name: '案' }).locator('li');
+      await page.getByRole('button', { name: '案を追加', exact: true }).click();
+      await expect(pageItems).toHaveCount(2);
       await page.getByRole('button', { name: '空の案' }).click();
       await expect.poll(async () => (await thumbnailState(request, project.id)).document.pages.map(item => item.name)).toEqual(['案A', '案B', '案C']);
       const pageC = (await thumbnailState(request, project.id)).document.pages[2]!.id;

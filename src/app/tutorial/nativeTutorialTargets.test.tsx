@@ -47,7 +47,7 @@ describe('ホームの目印（旧画面と共用・既存クラスは残す）'
 });
 
 describe('編集画面の目印', () => {
-  it('ヘッダー: モードの切替・AIの作業・保存（自動保存と保存ボタンの2つ）', () => {
+  it('ヘッダー: モードの切替・AIの作業・保存（題名の横の保存の状態のボタンと自動保存の切替の2つ）', () => {
     const view = render(<NativeHeader {...headerProps()} />);
     const modes = view.container.querySelector(tutorialTarget('modes'))!;
     expect(modes.tagName).toBe('NAV');
@@ -55,8 +55,8 @@ describe('編集画面の目印', () => {
     expect(view.container.querySelector(tutorialTarget('ai-work'))).toBe(view.getByRole('button', { name: 'AIの作業' }));
     const save = [...view.container.querySelectorAll(tutorialTarget('save'))];
     expect(save).toHaveLength(2);
-    expect(save[0]).toBe(view.getByRole('checkbox', { name: '自動保存' }).closest('label'));
-    expect(save[1]).toBe(view.getByRole('button', { name: '保存' }));
+    expect(save[0]).toBe(view.getByRole('button', { name: '保存' }));
+    expect(save[1]).toBe(view.getByRole('switch', { name: '自動保存' }).closest('.native-auto-save'));
   });
   it('道具列: 「＋ テロップ」のボタン1つだけに add-telop', () => {
     const view = render(<NativeAddBar disabled={false} onAddText={vi.fn()} onAddTitle={vi.fn()} onPickShape={vi.fn()} onGoMaterials={vi.fn()} />);
@@ -66,15 +66,15 @@ describe('編集画面の目印', () => {
     expect(targets[0]?.getAttribute('title')).toBe('テロップ');
     expect(targets[0]?.textContent).toBe('＋ テロップ');
   });
-  it('右パネル上部の「AI で編集する」に ai-panel', () => {
+  it('上の帯の「AI に頼む」に ai-panel', () => {
     const view = render(<NativeAiBand open={false} disabled={false} onOpen={vi.fn()} onBack={vi.fn()} />);
-    expect(view.container.querySelector(tutorialTarget('ai-panel'))).toBe(view.getByRole('button', { name: '✦ AI で編集する' }));
+    expect(view.container.querySelector(tutorialTarget('ai-panel'))).toBe(view.getByRole('button', { name: 'AI に頼む' }));
   });
   it('素材パネル・タイムライン・書き出しボタン（描画が重いので原文で確かめる。見える検査は e2e）', () => {
     const workspace = readFileSync('src/app/native/NativeWorkspace.tsx', 'utf8');
-    expect(workspace).toContain('id="native-panel-materials" data-tutorial="materials"');
-    expect(workspace).toContain('<section className="native-timeline-panel" data-tutorial="timeline">');
-    expect(readFileSync('src/app/native/NativeExportControl.tsx', 'utf8')).toContain('<button className="btn-primary" data-tutorial="export"');
+    expect(workspace).toMatch(/<div[^>]*id="native-panel-materials"[^>]*data-tutorial="materials"/);
+    expect(workspace).toMatch(/<section className="native-timeline-panel" data-tutorial="timeline"[ >]/);
+    expect(readFileSync('src/app/native/NativeExportControl.tsx', 'utf8')).toMatch(/<button\b[^>]*\bdata-tutorial="export"/);
   });
   it('手順表が照らす目印（「？」の help を含む）は、すべてどこかの部品に付いている', () => {
     const sources = ['src/app/panels/HomeDashboard.tsx', 'src/app/native/NativeHeader.tsx', 'src/app/native/NativeAddBar.tsx',
@@ -85,6 +85,7 @@ describe('編集画面の目印', () => {
       if (typeof step.target === 'string') names.add(step.target.replace(/^\[data-tutorial="(.+)"\]$/, '$1'));
     }
     expect(names.has('help')).toBe(true); // 前提: 「？」の手順が検査対象に入っている
-    for (const name of names) expect(sources.includes(`data-tutorial="${name}"`), name).toBe(true);
+    // 「…」のように部品へ属性を渡す所は buttonProps の 'data-tutorial': … 'help' の形で書く。
+    for (const name of names) expect(sources.includes(`data-tutorial="${name}"`) || new RegExp(`'data-tutorial': [^,}]*'${name}'`).test(sources), name).toBe(true);
   });
 });

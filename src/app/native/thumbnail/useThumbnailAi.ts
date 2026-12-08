@@ -28,9 +28,18 @@ export function useThumbnailAi(projectId: string) {
   const send = useCallback(async (input: Omit<ThumbnailAiButtonInput, 'requestId' | 'requestCreatedAt' | 'projectId'>) => {
     setBusy(true); setError(null);
     try { const next = await putJsonPost<ThumbnailAiLatest>('/api/ai/thumbnail-requests', { ...input, projectId, requestId: crypto.randomUUID(), requestCreatedAt: Date.now() }); version.current += 1; setLatest(next); return true; }
-    catch (cause) { setError(`AI の入力欄に貼れませんでした（${cause instanceof Error ? cause.message : String(cause)}）`); return false; }
+    catch (cause) { setError(`AI に依頼できませんでした（${cause instanceof Error ? cause.message : String(cause)}）`); return false; }
     finally { setBusy(false); }
   }, [projectId]);
-  return { latest, connected: presence?.connected === true, busy, error, send };
+  /** 「今すぐ届ける」: AI が前の依頼の終わりを知らせない時に、待っている依頼を届ける（Codex。確認の画面・書きかけは守る。設計 3.3）。 */
+  const deliverNow = useCallback(async () => {
+    const id = latest?.request?.requestId;
+    if (!id || !latest?.canForce) return;
+    setError(null);
+    try { await putJsonPost('/api/ai/requests/deliver', { id, projectId }); }
+    catch (cause) { setError(`届けられませんでした（${cause instanceof Error ? cause.message : String(cause)}）`); }
+    await refresh();
+  }, [latest, projectId, refresh]);
+  return { latest, connected: presence?.connected === true, busy, error, send, deliverNow };
 }
 export type ThumbnailAi = ReturnType<typeof useThumbnailAi>;

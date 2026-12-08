@@ -1,6 +1,7 @@
 import type { OrientationCode } from './orientation';
 import type { DisplayStatus } from './projectStage';
 import type { EditorProject } from '../core/types';
+import type { InstructionDelivery } from './instructionDelivery';
 
 /** telopData の静的三値判定結果（src/core/telopStatic.ts と同値集合）。 */
 export type TelopStepState = 'empty' | 'nonempty' | 'invalid';
@@ -205,6 +206,8 @@ export interface InstructionRecord {
   reply: string | null;
   createdAt: number;
   updatedAt: number;
+  /** 画面のボタンの依頼を AI へ届ける状態（設計 3.3。受け箱で待っている・入力欄に入れた）。貼るだけの依頼・古い記録には無い。 */
+  delivery?: InstructionDelivery;
 }
 
 /** POST /api/instructions の送信ボディ（projectDir はサーバが解決するため含めない）。 */

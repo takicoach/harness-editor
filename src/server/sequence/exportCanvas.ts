@@ -11,6 +11,7 @@ import { CANVAS_KEY_FRAME_INTERVAL, canvasEncoderConfig } from './exportCanvasSu
 import { launchExportBrowser, type ExportBrowserLaunch } from './exportBrowser';
 import { markExportFailure } from './exportParallel';
 import { closeBrowser, exportRenderPageUrl, openDrawingFrame } from './exportRunner';
+import { emitDiagnostic, type ExportDiagnostic } from './exportDiagnostic';
 
 export interface CanvasExportInput {
   executablePath: string; origin: string; target: { projectId: string; jobId: string };
@@ -21,6 +22,7 @@ export interface CanvasExportInput {
   encoderClosed: Promise<void>;
   referenceFrames: ReadonlySet<number>; reference(frame: number, png: Buffer): Promise<void>;
   progress(completedFrames: number): void;
+  diagnostic?: (entry: ExportDiagnostic) => void;
   /** Each step in the page (a frame, a hand-over, the start) at most this long. */
   frameMs?: number; readyMs?: number; closeMs?: number;
   /** Tests: shorter launch timeouts. */
@@ -30,10 +32,11 @@ export interface CanvasExportResult {
   browser: string; encoder: { codec: string; quantizer: number; hardwareAcceleration: string; keyFrameInterval: number };
   /** sha256 of every byte written to FFmpeg, in order. */
   streamSha256: string;
+  trackMatteSkipped?:true;
 }
 
 export async function renderCanvasExport({ executablePath, origin, target, resolution, fps, frames, quality, signal, write, encoderClosed, referenceFrames, reference, progress,
-  frameMs = 120_000, readyMs = 30_000, closeMs = 10_000, launch }: CanvasExportInput): Promise<CanvasExportResult> {
+  frameMs = 120_000, readyMs = 30_000, closeMs = 10_000, launch, diagnostic }: CanvasExportInput): Promise<CanvasExportResult> {
   // The export's own failure is marked as it is thrown, before the browser closes and FFmpeg stops, so a cancel arriving
   // during that cleanup leaves it recorded as failed with its reason (exports.ts), as exportParallel does. A stop stays a stop.
   const failed = (reason: unknown) => reason === signal.reason ? reason : markExportFailure(reason);
@@ -46,14 +49,22 @@ export async function renderCanvasExport({ executablePath, origin, target, resol
   const halt = (reason: unknown) => { halted ??= reason; void close(); };
   const onStop = () => { halt(signal.reason); };
   signal.addEventListener('abort', onStop, { once: true });
-  let finished = false;
+  let finished = false, preparing = false;
   void encoderClosed.then(() => { if (!finished) halt(new Error('動画の符号化が書き出しの途中で終わりました')); }, error => { if (!finished) halt(error); });
   // A browser that ends by itself (a crash) says so in Japanese instead of Playwright's closed-target message.
-  browser.on('disconnected', () => { if (!finished) halt(new Error('書き出し用のブラウザが途中で終了しました')); });
+  browser.on('disconnected', () => {
+    if (finished) return;
+    const report = preparing && halted === undefined && !signal.aborted;
+    halt(new Error('書き出し用のブラウザが途中で終了しました'));
+    if (report) emitDiagnostic(diagnostic,{stage:'prepare',outcome:'failed',browserDisconnected:true});
+  });
   try {
     signal.throwIfAborted();
     const version = browser.version();
-    const { drawing, failure } = await openDrawingFrame(browser, origin, exportRenderPageUrl(origin, target, EXPORT_RETAIN_FRAMES, true), resolution, readyMs);
+    preparing = true;
+    const { drawing, failure } = await openDrawingFrame(browser, origin, exportRenderPageUrl(origin, target, EXPORT_RETAIN_FRAMES, true), resolution, readyMs, false,
+      diagnostic && (entry => { if (halted === undefined) diagnostic(entry); }))
+      .finally(() => { preparing = false; });
     // The page half's rejections (the encoder's error, a stall) are written for the user. Thrown out of evaluate,
     // Playwright would hand them over as "frame.evaluate: Error: …" with the page's stack and URLs, so the page
     // returns the message and it is thrown here as it is.
@@ -95,10 +106,12 @@ export async function renderCanvasExport({ executablePath, origin, target, resol
       progress(frame + 1);
     }
     await send(await step(() => call<string>('finish'), `最後の圧縮データを ${seconds} 秒以内に受け取れませんでした`));
+    const trackMatteSkipped=await step(()=>drawing.evaluate(()=>window.harnessNativeTrackMatteSkipped?.()===true),
+      '切り抜きの元の確認結果を受け取れませんでした');
     if (halted !== undefined) throw halted;
     finished = true;
     return { browser: version, encoder: { codec: started.codec, quantizer: config.quantizer, hardwareAcceleration: started.hardwareAcceleration, keyFrameInterval: CANVAS_KEY_FRAME_INTERVAL },
-      streamSha256: digest.digest('hex') };
+      streamSha256: digest.digest('hex'),...(trackMatteSkipped?{trackMatteSkipped:true}:{}) };
   } catch (error) {
     // Also while the drawing page opens: there, a halt surfaces as Playwright's closed-page error.
     throw failed(halted ?? error);

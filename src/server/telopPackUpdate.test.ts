@@ -44,12 +44,12 @@ const staleWithBytes = (dir: string, asset: SequenceAsset, bytes: Uint8Array): S
 };
 
 describe('版', () => {
-  it('1.1.0 のまま（上げたのは Task 5。ここでは動かさない）', () => {
-    expect(BUILTIN_TELOP_PACK_VERSION).toBe('1.1.0');
+  it('1.2.0（2026-11-30 に SVG の id を字幕ごとにして上げた）', () => {
+    expect(BUILTIN_TELOP_PACK_VERSION).toBe('1.2.0');
   });
 
-  it('既知の版の表に 1.0.0 と 1.1.0 の両方がある', () => {
-    expect(new Set(Object.values(KNOWN_BUILTIN_PACK_STORED_HASHES))).toEqual(new Set(['1.0.0', '1.1.0']));
+  it('既知の版の表に 1.0.0・1.1.0・1.2.0 がある', () => {
+    expect(new Set(Object.values(KNOWN_BUILTIN_PACK_STORED_HASHES))).toEqual(new Set(['1.0.0', '1.1.0', '1.2.0']));
   });
 });
 
@@ -89,7 +89,7 @@ describe('選択の副作用で文書を書き換えない（既往の規律）'
     const asset = await prepareNativeTextStyles(dir);
     const old = {...asset, textStyleCatalog: {...asset.textStyleCatalog!, version: '1.0.0'}};
     const document = {revision: 1, assets: [old], clips: []} as unknown as SequenceDocument;
-    // 既存資産は 1.0.0（old）のまま、prepared 側だけ現行版（asset=1.1.0）にする。
+    // 既存資産は 1.0.0（old）のまま、prepared 側だけ現行版（asset）にする。
     // CATALOG_IDENTITY_KEYS に version 差を足すと、ここが非空になって「選択だけで dirty」になる。
     expect(textStyleAssetsToRegister(document, [asset])).toEqual([]);
   });
@@ -133,7 +133,7 @@ describe('検知（plan）', () => {
     ]} as unknown as SequenceDocument;
     const plan = planTelopPackUpdate(dir, document).plan!;
     expect(plan.fromVersion).toBe('1.0.0');
-    expect(plan.toVersion).toBe('1.1.0');
+    expect(plan.toVersion).toBe(BUILTIN_TELOP_PACK_VERSION);
     expect(plan.captionCount).toBe(3);
     // 「動きを失う 0 件」ではなく**逆向き**の数（Codex P1-5）: 7 種のいずれかを選んでいる字幕。
     expect(plan.gainingCount).toBe(1);

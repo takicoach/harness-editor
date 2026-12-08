@@ -115,13 +115,13 @@ const TITLE_STYLE = { top: 380, left: 60, fontSize: 40 };
  *   テロップ単独の写像を見るときはこの帯だけを使う
  * - IMAGE_RECT: 挿入画像の内側（テロップ帯より上）
  * - OVERLAP: タイトルとテロップのインクが両方かかる点（実測で選定・下のテストが非退化を検査）
- * - SHAPE_EDGE: 矩形図形の上辺の内側（実測: ストロークは y=59..68）
+ * - SHAPE_STROKE: 矩形上辺の中心。上下の輪郭を除いた、4:2:0 の境界に揃う領域
  */
 const TELOP_RECT = { x: 40, y: 358, w: 280, h: 88 };
 const TELOP_LOWER_RECT = { x: 40, y: 418, w: 280, h: 16 };
 const IMAGE_RECT = { x: 40, y: 230, w: 280, h: 100 };
 const OVERLAP = { x: 150, y: 400 };
-const SHAPE_EDGE = { x: 180, y: 63 };
+const SHAPE_STROKE = { x: W / 2 - 4, y: Math.round(H * 0.1) - 4, w: 8, h: 8 };
 
 /** nativeExportShape.e2e.test.ts と同じ書式の近似一致（差と許容を必ずメッセージへ出す）。 */
 function expectClose(actual: number, expected: number, tol: number, label: string): void {
@@ -668,15 +668,24 @@ describe.skipIf(!chromiumUsable || !ffmpeg.ok)('nativeExport オーバーレイ�
   }, 120_000);
 
   it('図形レイヤ: 矩形の上辺が #FFCC00 で合成される（撮影オーバーレイと同居しても添字がずれない）', () => {
-    // 図形は再生 [90,150)・D=60（fade 対経路）。f=120 は N=30 で α=1 全開。
-    // 観測点は上辺の内側（実測: ストロークは y=59..68・y=62..63 は完全に内側）。
-    const rect = { x: SHAPE_EDGE.x - 1, y: SHAPE_EDGE.y - 1, w: 4, h: 4 };
-    const buf = extractRegionFrames(outPath, 120, 120, rect)[0]!;
-    const px = pixelOf(buf, rect, 1, 1);
-    // 許容 5 は nativeExportShape.e2e.test.ts の合成点判定と同じ（新設ではない）。
-    expectClose(px.r, 255, 5, '図形上辺 R');
-    expectClose(px.g, 204, 5, '図形上辺 G');
-    expectClose(px.b, 0, 5, '図形上辺 B');
+    // f=120 はフェード完了後。線の内側の4:2:0ブロックを測り、符号化で生じる単一画素の振れを避ける。
+    // 許容差は以前の5のまま。図形の前後は同じ場所が背景色に戻ることも確かめる。
+    const checkColor = (at: number, expected: Rgb, label: string) => {
+      const frame = extractRegionFrames(outPath, at, at, SHAPE_STROKE)[0]!;
+      const sum: Rgb = { r: 0, g: 0, b: 0 };
+      for (let offset = 0; offset < frame.length; offset += 3) {
+        sum.r += frame[offset]!;
+        sum.g += frame[offset + 1]!;
+        sum.b += frame[offset + 2]!;
+      }
+      const pixels = SHAPE_STROKE.w * SHAPE_STROKE.h;
+      expectClose(sum.r / pixels, expected.r, 5, `${label} R`);
+      expectClose(sum.g / pixels, expected.g, 5, `${label} G`);
+      expectClose(sum.b / pixels, expected.b, 5, `${label} B`);
+    };
+    checkColor(89, BG, '図形が始まる前');
+    checkColor(120, { r: 255, g: 204, b: 0 }, '図形上辺');
+    checkColor(151, BG, '図形が終わった後');
   }, 120_000);
 
   it('SE: 撮影オーバーレイを4入力積んでも音声添字が動かない（SE 窓の RMS が有意に大きい）', () => {

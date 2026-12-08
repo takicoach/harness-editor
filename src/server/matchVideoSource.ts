@@ -89,6 +89,8 @@ export interface FindOptions {
   signal?: AbortSignal;
   /** Native full-file matching uses canonical roots and refuses changed/symlink paths. */
   strictPaths?: boolean;
+  /** 名前の集合に合うファイルを 1 回の走査で全て集める（criteria.name の代わり。2 件で打ち切らない。件数は limits.maxEntries が抑える）。 */
+  names?: ReadonlySet<string>;
   /** 試験専用: 応答しないドライブを作るための差し替え。 */
   fs?: { readdir: typeof scanReaddir; lstat: typeof lstat; stat: typeof stat; realpath: typeof realpath };
 }
@@ -96,14 +98,15 @@ export interface FindOptions {
 const scanReaddir = (dir: string) => readdir(dir, { withFileTypes: true });
 
 /**
- * 起点配下から「サイズ一致（name 指定時は名前も一致）」の動画を集める。
+ * 起点配下から「サイズ一致（name 指定時は名前も一致。sizeBytes=null なら名前だけ）」の動画を集める。
  * 候補が 2 件に達した時点で打ち切る（2 件＝曖昧確定なので、それ以上数える意味がない）。
  */
 export async function findSizeMatches(
   roots: BrowseRoot[],
-  criteria: { name: string | null; sizeBytes: number },
+  criteria: { name: string | null; sizeBytes: number | null },
   options: FindOptions = {},
 ): Promise<{ candidates: FoundFile[]; exhausted: boolean }> {
+  if (criteria.name === null && criteria.sizeBytes === null && options.names === undefined) throw new Error('名前か大きさのどちらかを指定してください');
   const limits = options.limits ?? defaultMatchLimits();
   const now = options.now ?? (() => Date.now());
   const fs = options.fs ?? { readdir: scanReaddir, lstat, stat, realpath };
@@ -123,14 +126,14 @@ export async function findSizeMatches(
   const ask = <T>(operation: FsOperation, path: string, call: () => Promise<T>): Promise<T> =>
     watchedFs(operation, path, call, { limitMs: Math.max(1, limits.maxMillis - (now() - startedAt)) });
 
-  const stack: Array<{ dir: string; depth: number }> = [];
+  const stack: Array<{ dir: string; depth: number; pinned?: true }> = [];
   for (const root of roots) {
-    if (!isExcluded(root.path)) stack.push({ dir: root.path, depth: 1 });
+    if (!isExcluded(root.path)) stack.push({ dir: root.path, depth: 1, pinned: root.userAdded });
   }
 
   while (stack.length > 0) {
     options.signal?.throwIfAborted();
-    if (candidates.length >= 2) break;
+    if (!options.names && candidates.length >= 2) break;
     if (now() - startedAt > limits.maxMillis) {
       exhausted = true;
       break;
@@ -139,16 +142,19 @@ export async function findSizeMatches(
     if (item === undefined) break;
     if (volumeStalled(item.dir, limits.maxMillis)) { exhausted = true; continue; }
     let entries: Awaited<ReturnType<typeof scanReaddir>>;
+    const strict = options.strictPaths || item.pinned;
     try {
-      if (options.strictPaths && ((await ask('lstat', item.dir, () => fs.lstat(item.dir))).isSymbolicLink() || await ask('realpath', item.dir, () => fs.realpath(item.dir)) !== resolve(item.dir))) { exhausted = true; continue; }
+      if (strict && ((await ask('lstat', item.dir, () => fs.lstat(item.dir))).isSymbolicLink() || await ask('realpath', item.dir, () => fs.realpath(item.dir)) !== resolve(item.dir))) { exhausted = true; continue; }
       entries = await ask('readdir', item.dir, () => fs.readdir(item.dir));
     } catch (error) {
-      if (options.strictPaths || error instanceof UnresponsiveFileError) exhausted = true;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (item.pinned && !options.strictPaths && ['ENOENT', 'ENOTDIR', 'ENODEV', 'ENXIO', 'EACCES', 'EPERM'].includes(code ?? '')) continue;
+      if (strict || error instanceof UnresponsiveFileError) exhausted = true;
       continue; // 未接続・権限なしの起点は飛ばす（一覧全体を落とさない）
     }
     for (const e of entries) {
       options.signal?.throwIfAborted();
-      if (candidates.length >= 2) break;
+      if (!options.names && candidates.length >= 2) break;
       if (seen >= limits.maxEntries) {
         exhausted = true;
         break;
@@ -165,32 +171,33 @@ export async function findSizeMatches(
           exhausted = true;
           continue;
         }
-        stack.push({ dir: full, depth: item.depth + 1 });
+        stack.push({ dir: full, depth: item.depth + 1, pinned: item.pinned });
         continue;
       }
       if (!e.isFile()) continue;
       if (!(options.extensions ?? VIDEO_EXTENSIONS).includes(extname(e.name).toLowerCase())) continue;
       if (criteria.name !== null && e.name !== criteria.name) continue;
+      if (options.names && !options.names.has(e.name)) continue;
       let st: import('node:fs').Stats;
       try {
-        if (options.strictPaths && (await ask('lstat', full, () => fs.lstat(full))).isSymbolicLink()) { exhausted = true; continue; }
+        if (strict && (await ask('lstat', full, () => fs.lstat(full))).isSymbolicLink()) { exhausted = true; continue; }
         st = await ask('stat', full, () => fs.stat(full));
       } catch (error) {
-        if (options.strictPaths || error instanceof UnresponsiveFileError) exhausted = true;
+        if (strict || error instanceof UnresponsiveFileError) exhausted = true;
         continue;
       }
       // Dirent が通常ファイルだと言っても、stat 側でも確かめる（#142: FIFO・
       // キャラクタデバイスは size=0 で上限判定を素通りし、読み込みが恒久ブロックする）。
       if (!st.isFile()) continue;
-      if (st.size !== criteria.sizeBytes) continue;
+      if (criteria.sizeBytes !== null && st.size !== criteria.sizeBytes) continue;
       let real: string;
       try {
         real = await ask('realpath', full, () => fs.realpath(full));
       } catch (error) {
-        if (options.strictPaths || error instanceof UnresponsiveFileError) { exhausted = true; continue; }
+        if (strict || error instanceof UnresponsiveFileError) { exhausted = true; continue; }
         real = resolve(full); // realpath が引けなくても候補自体は落とさない
       }
-      if (options.strictPaths && (real !== resolve(full) || isExcluded(real))) { exhausted = true; continue; }
+      if (strict && (real !== resolve(full) || isExcluded(real))) { exhausted = true; continue; }
       if (seenReal.has(real)) continue;
       seenReal.add(real);
       candidates.push({ path: full, sizeBytes: st.size, mtimeMs: st.mtimeMs });

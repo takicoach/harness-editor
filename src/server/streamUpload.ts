@@ -1,10 +1,11 @@
-import { createWriteStream, cpSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { createWriteStream, cpSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform, type Readable } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
 import { HttpError } from './http';
+import { unavailableProjectRoot } from './projectRoot';
 
 /** アップロードの既定上限（32 GiB）。素材動画は大きいので緩めだが、無制限にはしない。 */
 export const DEFAULT_MAX_UPLOAD_BYTES = 32 * 1024 * 1024 * 1024;
@@ -57,8 +58,11 @@ export async function streamBodyToTempFile(
   body: Readable,
   tmpDir: string,
   maxBytes: number = DEFAULT_MAX_UPLOAD_BYTES,
+  /** 送信が途中で止まったまま待ち続けないよう、時間切れ・中断で受信を打ち切る。 */
+  signal?: AbortSignal,
+  recursiveDirectory = true,
 ): Promise<string> {
-  mkdirSync(tmpDir, { recursive: true });
+  ensureUploadDirectory(tmpDir, recursiveDirectory);
   const tmpPath = join(tmpDir, `upload-${randomUUID()}.tmp`);
   const out = createWriteStream(tmpPath);
   let received = 0;
@@ -73,7 +77,7 @@ export async function streamBodyToTempFile(
     },
   });
   try {
-    await pipeline(body, limiter, out);
+    await pipeline(body, limiter, out, signal ? { signal } : {});
   } catch (err) {
     safeRm(tmpPath);
     // 上限超過（limiter が投げた HttpError）はそのまま 413 として返す。
@@ -91,6 +95,16 @@ export async function streamBodyToTempFile(
     throw new HttpError(400, '空のファイルはアップロードできません');
   }
   return tmpPath;
+}
+
+export function ensureUploadDirectory(directory: string, recursive: boolean): void {
+  try { mkdirSync(directory, {recursive}); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST' && statSync(directory, {throwIfNoEntry:false})?.isDirectory()) return;
+    if (!recursive && (code === 'ENOENT' || code === 'ENOTDIR')) throw unavailableProjectRoot();
+    throw error;
+  }
 }
 
 /**

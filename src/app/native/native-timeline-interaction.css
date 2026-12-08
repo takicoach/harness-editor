@@ -17,7 +17,7 @@
 /* 「詰める」ドラッグ中の予告。表示だけで文書は変えない（設計 §6）。両テーマとも配色トークン経由。 */
 .native-ripple-ghost-close, .native-ripple-ghost-push { position:absolute; top:36px; bottom:0; z-index:7; pointer-events:none; }
 .native-ripple-ghost-close { background:color-mix(in srgb, var(--accent) 22%, transparent); border-left:1px solid var(--accent); border-right:1px solid var(--accent); }
-.native-ripple-ghost-push { background:color-mix(in srgb, var(--fg-2) 16%, transparent); border-left:1px dashed var(--fg-2); border-right:1px dashed var(--fg-2); }
+.native-ripple-ghost-push { background:color-mix(in srgb, var(--fg-2) 16%, transparent); border-left:1px solid var(--fg-2); border-right:1px solid var(--fg-2); }
 .native-ripple-ghost-close > span, .native-ripple-ghost-push > span { position:absolute; top:0; left:4px; padding:2px 6px; border-radius:4px; background:var(--bg-1); color:var(--fg-1); font-size:11px; white-space:nowrap; }
 /* 帯が細いときは見出しを右端に揃えて左へ逃がす（右隣クリップの名前に見えるのを防ぐ）。 */
 .native-ripple-ghost-close.is-narrow > span { left:auto; right:0; }

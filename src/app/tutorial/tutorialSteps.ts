@@ -8,7 +8,9 @@ import type { AppEdition } from '../../shared/paidOffer';
 /** ステップの表示・前進判定に使う実状態のスナップショット。 */
 export interface TutorialCtx {
   edition?: AppEdition;
+  projectImport?: boolean;
   paidOfferEnabled?: boolean;
+  trackLayout?: boolean;
   /** ホーム（プロジェクト未選択）表示中か。 */
   home: boolean;
   /** プロジェクトが1件以上あるか。 */
@@ -35,6 +37,12 @@ export interface TutorialSecondary {
   action: 'skip' | 'close';
 }
 
+/** 最初の吹き出しの入口。to が無い入口は「次へ」と同じ進め方、あれば その手順へ移る。 */
+export interface TutorialChoice {
+  label: string;
+  to?: string;
+}
+
 export interface TutorialStep {
   id: string;
   /** 照準セレクタ。null=画面中央。関数なら ctx で動的解決（作成ボタン⇄ダイアログ等）。 */
@@ -50,6 +58,11 @@ export interface TutorialStep {
   nextButton?: boolean;
   /** 「次へ」のラベル上書き（はじめる/おわる等）。 */
   nextLabel?: string;
+  /**
+   * 入口が複数ある手順（welcome）。配列を返す間は「次へ」「あとで」と進捗の代わりに、入口のボタンを縦に並べる。
+   * undefined を返す（または省略）と、今までどおりの描画。
+   */
+  choices?: (ctx: TutorialCtx) => TutorialChoice[] | undefined;
   /** 補助ボタン。省略時は「スキップ」。null で非表示。 */
   secondary?: TutorialSecondary | null;
   /** 特殊ボディ。mcp=接続案内、party=紙吹雪のお祝い。 */

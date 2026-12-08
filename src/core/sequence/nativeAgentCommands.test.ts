@@ -43,6 +43,13 @@ it('preserves caption style/anchor and visual keyframes while merging only reque
  expect(next.clips[0]!.visual!.keyframes).toEqual(d.clips[0]!.visual!.keyframes);expect(next.clips[0]!.visual!.layout.position).toEqual({x:0,y:0});
  expect(next.clips[1]!.content).toMatchObject({settings:{gainDb:-10,muted:false,fadeInFrames:2,fadeOutFrames:3},sourceIn:r(0),rate:r(1)});
 });
+it('reports AI writes to active visual clocks and still accepts unrelated settings',()=>{
+ const d=fixture(),visual=d.clips[0]!.visual!;
+ visual.propertyKeyframes={opacity:[{frame:r(0),value:{opacity:.3}}]};
+ expect(()=>applyNativeAgentEdit(d,edit([{type:'update-clip-visual',clipId:'v1',patch:{opacity:.5}}]))).toThrow(/不透明度.*時計印/);
+ const next=applyNativeAgentEdit(d,edit([{type:'update-clip-visual',clipId:'v1',patch:{colorGrade:{brightness:10}}}]));
+ expect(next.clips[0]!.visual).toMatchObject({propertyKeyframes:visual.propertyKeyframes,colorGrade:{brightness:10}});
+});
 it('uses dedicated registered-caption splitting rather than generic independent metadata slicing',()=>{
  const d=applySequenceCommand(fixture(),{type:'register-native-speed',groupId:'speed',mainClipIds:['v1'],mainAudioBindings:[{audioClipId:'a1',providerId:'v1'}]});
  const next=applyNativeAgentEdit(d,edit([{type:'split-caption',clipId:'caption',frame:60,leftText:'元の',rightText:'本文'}]));
@@ -107,4 +114,8 @@ it('preserves finite video bounds, explicit music looping and short original-aud
  shorter.clips[1]!.durationFrames=240;shorter.clips[1]!.linkGroupId=undefined;shorter.clips[0]!.linkGroupId=undefined;
  const result=applyNativeAgentEdit(shorter,edit([{type:'insert-media',kind:'video',assetId:'media',trackId:'v',audioTrackId:'a',startFrame:310}]));
  expect(result.clips.at(-1)!.durationFrames).toBe(300);expect(result.clips.at(-1)!.content).toMatchObject({kind:'audio',role:'speech',loop:false,endBehavior:'silence'});
+});
+
+it('reserves the motion placement track name when adding tracks through AI edits',()=>{
+ expect(()=>applyNativeAgentEdit(fixture(),edit([{type:'add-track',track:{id:'new-track',kind:'visual',name:'素材置場（モーション）'}}]))).toThrow(/予約/);
 });

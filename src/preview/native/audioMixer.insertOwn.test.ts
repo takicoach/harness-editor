@@ -1,4 +1,6 @@
 import {it,expect} from 'vitest';
+import {fixture} from '../../core/sequence/fixtures';
+import {parseSequence,serializeSequence} from '../../core/sequence/validate';
 import {applySequenceCommand} from '../../core/sequence/commands';
 import {ScenePlan} from '../../core/sequence/scenePlan';
 import type {SequenceDocument} from '../../core/sequence/model';
@@ -22,4 +24,30 @@ it.each([8,48000])('does not adopt the sixth source frame after own 5fr/r1→r3 
  const exactRegistration=applySequenceCommand(fractional,{type:'register-native-insert-own-speed',clipId:'a',linked:true});
  const ramp:PcmSource={assetId:'asset',streamIndex:0,rate:r(1),sampleRate:sr,sampleCount:sr*10,sample(_ch,i){return .2+i/(sr*100);}},rampSources=new Map([[pcmKey('asset',0,r(1)),ramp]]);
  expect(mixAudioBlock(new ScenePlan(exactRegistration),rampSources,0,sr*5,sr)).toEqual(mixAudioBlock(new ScenePlan(fractional),rampSources,0,sr*5,sr));
+});
+
+it('mixes point gain on the retained clock of a 2x stereo clip and caps the combined level',()=>{
+ const doc=fixture(),source=doc.clips.find(clip=>clip.id==='audio')!;
+ if(source.content.kind!=='audio')throw new Error('Expected audio');
+ source.content.settings.gainDb=20*Math.log10(2);
+ source.content.volumeCurve=[{at:0,level:.25},{at:120,level:1.25},{at:240,level:3}];
+ const clip={...source,durationFrames:150,clock:{offset:r(0),rate:r(2),duration:r(300)},
+   content:{...source.content,rate:r(2)}};
+ doc.clips=[clip];
+ const sr=300;
+ const pcm:PcmSource={assetId:clip.content.assetId,streamIndex:clip.content.streamIndex,rate:r(2),
+   sampleRate:sr,sampleCount:6000,sample:channel=>channel===0?.125:.0625};
+ const samples=new Map([[pcmKey(pcm.assetId,pcm.streamIndex,pcm.rate),pcm]]);
+ const [left,right]=mixAudioBlock(new ScenePlan(doc),samples,0,1500,sr);
+ for(const [frame,level] of [[0,.5],[30,1.5],[60,2.5],[120,3.98]] as const){
+   expect(left[frame*10]).toBeCloseTo(level*.125);
+   expect(right[frame*10]).toBeCloseTo(level*.0625);
+ }
+
+ // The stored points are relative; an old project can legitimately contain 4000.
+ clip.content.settings.gainDb=-60;
+ clip.content.volumeCurve=[{at:0,level:4000}];
+ const legacy=parseSequence(serializeSequence(doc));
+ const plan=new ScenePlan(legacy);
+ expect(plan.audioGain(legacy.clips[0]!,0)).toBeCloseTo(3.98);
 });

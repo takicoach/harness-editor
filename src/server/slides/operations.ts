@@ -3,6 +3,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { dirname, join } from 'node:path';
 import type { SlideIssue } from '../../core/slides/contract';
 
+/** 'mcp' は harness-editor の命令の経路（MCP の時代の名前のまま）。操作の記録に保存され、読み直す時に照合するので変えない。 */
 export type SlidesRoute = 'mcp' | 'paste';
 export type SlidesTool = 'apply-outline' | 'apply-pages' | 'cancel';
 export interface SlidesPageOutcome { key: string | null; index: number; result: 'applied' | 'proposal' | 'rejected' | 'failed'; attempts: number; issues: SlideIssue[]; notes: string[] }

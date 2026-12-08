@@ -33,7 +33,7 @@ for (const theme of ['light', 'dark'] as const) {
     try {
       await page.goto('/');
       const home = page.getByRole('region', { name: 'スライド' });
-      await home.getByRole('button', { name: '＋ スライドを作る' }).click();
+      await page.getByRole('button', { name: '＋ 新しく作る', exact: true }).click(); await page.getByRole('menuitem', { name: 'スライドを作る', exact: true }).click(); // 入口は 1 つのメニュー（添削 F6）
       await home.getByLabel('スライドの名前').fill(name);
       await home.getByRole('button', { name: '作る', exact: true }).click();
       await page.getByRole('navigation', { name: 'スライドの道具' }).getByRole('button', { name: '台本から作る' }).click();

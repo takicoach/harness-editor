@@ -15,7 +15,7 @@ beforeEach(()=>{
   vi.resetAllMocks();
   vi.mocked(createNativeEmptyProject).mockResolvedValue({id:'p1'});
   vi.mocked(createImportBatch).mockImplementation(async(_id,body)=>batch(body.items.map(item=>item.name)) as never);
-  vi.mocked(savedNativeDocument).mockResolvedValue({clips:[],assets:[],revision:0} as never);
+  vi.mocked(savedNativeDocument).mockResolvedValue({clips:[],assets:[{id:'style-builtin',kind:'component'},{id:'style-installed',kind:'component'}],revision:0} as never);
   vi.mocked(cancelImportBatch).mockResolvedValue({} as never);vi.mocked(abandonImportItems).mockResolvedValue({} as never);
 });
 
@@ -55,6 +55,12 @@ describe('createFolderProject',()=>{
     const reference=fileReference();reference.resolve.mockRejectedValue(abort());
     await expect(createFolderProject('撮影',{files:[video('a.mp4')],documents:[doc('a.txt')]},false,reference)).rejects.toMatchObject({name:'AbortError'});
     expect(cancelImportBatch).toHaveBeenCalled();expect(deleteProjectRequest).toHaveBeenCalledWith('p1');expect(uploadProjectDocument).not.toHaveBeenCalled();
+  });
+  it('keeps a project that already holds the user materials when handing over fails',async()=>{
+    vi.mocked(savedNativeDocument).mockResolvedValue({clips:[],assets:[{id:'style-builtin',kind:'component'},{id:'m1',kind:'media'}],revision:0} as never);
+    const reference=fileReference();reference.resolve.mockRejectedValue(abort());
+    await expect(createFolderProject('撮影',{files:[video('a.mp4')],documents:[]},false,reference)).rejects.toMatchObject({name:'AbortError'});
+    expect(savedNativeDocument).toHaveBeenCalledWith('p1');expect(deleteProjectRequest).not.toHaveBeenCalled();
   });
 });
 

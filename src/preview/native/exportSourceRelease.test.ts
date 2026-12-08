@@ -1,7 +1,7 @@
 import {expect,it} from 'vitest';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
-import {EXPORT_SOURCE_MAX_BYTES,EXPORT_SOURCES_TOTAL_BYTES,exportRendererOptions,parseRetainFrames,sourcesToRelease,videoSourceUses} from './exportSourceRelease';
+import {EXPORT_RETAIN_FRAMES,EXPORT_SOURCE_MAX_BYTES,EXPORT_SOURCES_TOTAL_BYTES,exportRendererOptions,parseRetainFrames,sourcesToRelease,videoSourceUses} from './exportSourceRelease';
 
 /** Only what the planner reads: assets, tracks and clips. */
 function documentWith(clips:Array<{asset:string;start:number;frames:number;track?:string;stream?:number;kind?:'video'|'audio'|'image'}>):SequenceDocument {
@@ -55,4 +55,8 @@ it('turns the explicit retain=N of the export page into retention and release op
   for(const bad of ['','0','65','8.5','x','-1'])expect(()=>parseRetainFrames(bad)).toThrow(/保持/);
   expect(exportRendererOptions(undefined)).toEqual({});
   expect(exportRendererOptions(8)).toEqual({retention:{minFrames:8,maxBytes:EXPORT_SOURCE_MAX_BYTES,keepDecoderOpen:true},release:{totalBytes:EXPORT_SOURCES_TOTAL_BYTES}});
+});
+
+it('passes the existing minimum of eight frames to the export page',()=>{
+  expect(EXPORT_RETAIN_FRAMES).toBe(8);
 });

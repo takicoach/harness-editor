@@ -110,6 +110,15 @@ describe.skipIf(!available)('サムネの AI の描画（本物の Chromium と 
     expect(distance(centers[2]!, FRAME_COLORS[5]!)).toBeLessThan(40);
   }, 180_000);
 
+  it('コマ: format png・長辺を元の大きさ（320）にすると、原寸の PNG で返す（切り抜き用）', async () => {
+    const stream = video.streams.find(item => item.kind === 'video')!;
+    const result = await thumbnailAiRender.frames({ directory: project, projectId, origin: proxy!.origin, asset: video, streamIndex: stream.index, times: [{ num: 7, den: 20 }],
+      longSide: 320, format: 'png', signal: new AbortController().signal });
+    expect([result.width, result.height]).toEqual([320, 180]);
+    expect([...result.images[0]!.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(distance(centerColor(result.images[0]!, result), FRAME_COLORS[3]!)).toBeLessThan(40);
+  }, 180_000);
+
   it('下書き: 保存していない文書の案を長辺 1280 の PNG で返し、案件のファイルを増やさない', async () => {
     const base = thumbnailFixture(), pageId = base.pages[0]!.id;
     const rect: ThumbnailLayer = { ...shapeLayer('rect'), content: { kind: 'shape', shape: { kind: 'rect', width: 600, height: 400, color: '#ff3b30', strokeWidth: 0, cornerRadius: 0, fill: { kind: 'solid', color: '#ff3b30' } } } };

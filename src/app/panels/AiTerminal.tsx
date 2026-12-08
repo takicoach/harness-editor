@@ -1,5 +1,5 @@
 /**
- * 右ドック AI タブの埋め込みターミナル（claude / codex）。
+ * 右ドック AI タブの埋め込みターミナル（claude / codex / antigravity）。
  * checking → (need-install → installing →) starting → connected を辿る。
  * xterm は jsdom で描画できないため、このコンポーネントの検証は e2e と
  * 状態機械 unit（claudeTerminalState.test.ts）・判定純関数 unit
@@ -19,12 +19,21 @@ import { nextTerminalPhase, type Phase } from './claudeTerminalState';
 import { useThemeValue } from '../layout/useThemeValue';
 import { terminalOptions, terminalTheme } from './claudeTerminalOptions';
 import { terminalColorsFor } from '../../shared/terminalColors';
-import { DEFAULT_AI_TOOL, type AiToolId } from '../../shared/aiToolId';
-import { pickInitialTool, toolButtonState, toolButtonHint, CODEX_INSTALL_URL, type ToolInfo } from './aiToolSwitcher';
+import { DEFAULT_AI_TOOL, isAiToolId, type AiToolId } from '../../shared/aiToolId';
+import { AI_TOOL_STORAGE_KEY as TOOL_STORAGE_KEY, pickInitialTool, toolButtonState, toolButtonHint, MANUAL_INSTALL_URLS, type ToolInfo } from './aiToolSwitcher';
 import { AI_TERMINAL_FOCUS_EVENT } from './aiTerminalFocus';
+import { loadAiToolChoice, notifyAiToolChoice, saveAiToolChoice, subscribeAiToolChoice } from './aiToolChoice';
+import { AiMark } from '../native/AiMark';
 import { dropPaths, hasDroppedFiles, terminalDropText } from './terminalDrop';
+import { VoiceNoteButton } from './VoiceNoteButton';
+import { useVoiceNoteEnabled } from '../layout/voiceNotePref';
+import { warmVoiceNote } from '../voiceNoteApi';
+import { AiSetupDialog } from '../setup/AiSetupDialog';
 
-const TOOL_STORAGE_KEY = 'sme.aiTool';
+/** AI の切り替えの確認の文言（AI タブの切り替え・帯での選択・開き直した時で同じ）。 */
+const switchConfirmText = (from: string, to: string) =>
+  `今の ${from} を終了して ${to} に切り替えますか？ 実行中の編集は中断され、会話の内容も残りません。`;
+const toolLabel = (list: readonly ToolInfo[], id: AiToolId | null): string => list.find((t) => t.id === id)?.label ?? (id === null ? 'AI' : id);
 
 /** focus は、この端末を開いている画面の状況。起動（ensure・switch）の本文に載せ、サーバはこの画面を主画面にする。 */
 export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = {}) {
@@ -33,6 +42,9 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
   // documentElement の data-theme を購読（Waveform.tsx と同じ既存フック）。
   // xterm インスタンスは作り直さず options.theme の再代入で追従させる（下の effect）。
   const theme = useThemeValue();
+  // 「声で入力」は設定でオンにした時だけ出す。出ている間に文字化の準備を始めておく（初回は十数秒かかる）。
+  const voiceNoteEnabled = useVoiceNoteEnabled();
+  useEffect(() => { if (voiceNoteEnabled) warmVoiceNote(); }, [voiceNoteEnabled]);
   const [phase, setPhaseRaw] = useState<Phase>('checking');
   const phaseRef = useRef<Phase>('checking');
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +59,8 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
   const [switching, setSwitching] = useState(false);
   /** I1: 「再確認」の連打で recheck=1 の GET が複数飛ばないようにする in-flight ガード。 */
   const [rechecking, setRechecking] = useState(false);
+  // 「AI の準備」のダイアログ（計画 B2a）。開いている間だけ状態を読む。
+  const [setupOpen, setSetupOpen] = useState(false);
   /**
    * I2: 導入中のツール id（無ければ null）。`phase` は「今 wantTool の端末がどの段階か」
    * を表す別の状態機械で、もう一方のツールが connected 中でも導入進捗はここで独立に追う。
@@ -70,6 +84,21 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
   const [attaching, setAttaching] = useState(false);
   const wantToolRef = useRef<AiToolId>(DEFAULT_AI_TOOL);
   useEffect(() => { wantToolRef.current = wantTool; }, [wantTool]);
+  const toolsRef = useRef<ToolInfo[]>([]);
+  toolsRef.current = tools;
+  const switchToolRef = useRef<(next: AiToolId) => Promise<void>>(async () => {});
+  /** 実際に動いている AI を「次に頼む AI」にそろえる（下端の帯の表示を実体とずらさない。束 A O6）。 */
+  function syncChoice(tool: AiToolId | null): void {
+    if (tool !== null && loadAiToolChoice() !== tool) saveAiToolChoice(tool);
+  }
+  // 下端の帯（別の部品）で「次に頼む AI」を変えたら、ここの切り替えの処理で切り替える（確認を出す）。
+  // 取り消した・使えない AI だった時は、選択を今の AI へ戻して帯の表示もそろえる。
+  useEffect(() => subscribeAiToolChoice((tool) => {
+    if (tool === wantToolRef.current || toolsRef.current.length === 0) return;
+    const info = toolsRef.current.find((t) => t.id === tool);
+    const done = info !== undefined && toolButtonState(info) === 'ready' ? switchToolRef.current(tool) : Promise.resolve();
+    void done.finally(() => syncChoice(wantToolRef.current));
+  }), []);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -107,28 +136,49 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
    * TOOL_CACHE_TTL_MS（5秒）を素通しして毎回実探索させる。初回取得・導入完了後の
    * 自動反映は通常どおりキャッシュを使う（乱打防止・不要な探索を増やさない）。
    */
-  async function refreshTools(recheck = false): Promise<void> {
+  async function refreshTools(recheck = false, afterSetup = false, offerChoice = false, alive: () => boolean = () => true): Promise<AiToolId | null> {
     const s = await fetchJson<{ tools: ToolInfo[]; current: AiToolId | null; notes: string[] }>(
       recheck ? '/api/ai/tools?recheck=1' : '/api/ai/tools',
     );
+    // 一覧が届く前に AI タブを閉じた（Strict Mode の 1 回目の後始末も含む）なら、確認・切り替え・起動をしない。
+    if (!alive()) return null;
     setTools(s.tools);
     setNotes(s.notes);
+    let current = s.current;
+    // 開いた時: AI タブを閉じている間に下端の帯で選んだ AI（保存した選択）が、動いている AI と違えば、
+    // 動いている AI で上書きせず、普通の切り替えと同じ確認を出す。起動（status）の前に切り替えて、起動を二重にしない。
+    const requested = offerChoice ? loadAiToolChoice() : null;
+    if (requested !== null && current !== null && requested !== current
+      && s.tools.some((t) => t.id === requested && toolButtonState(t) === 'ready')
+      && window.confirm(switchConfirmText(toolLabel(s.tools, current), toolLabel(s.tools, requested)))) {
+      try { current = (await switchPty(requested)).actualTool; }
+      catch (err) { if (alive()) setError(err instanceof Error ? err.message : String(err)); }
+      if (!alive()) return current;
+    }
     // サーバーが既に起動しているならそれを正本にする（表示と実体をずらさない）。
-    const initial = s.current ?? pickInitialTool(s.tools, localStorage.getItem(TOOL_STORAGE_KEY));
+    const initial = current ?? pickInitialTool(s.tools, localStorage.getItem(TOOL_STORAGE_KEY));
     if (initial !== null) { setWantTool(initial); wantToolRef.current = initial; }
-    setActualTool(s.current);
+    setActualTool(current);
+    // 「AI の準備」の後は選ばれた AI を残す（closeSetup がそれと今の AI を比べて切り替える）。
+    if (!afterSetup) syncChoice(current);
     const usable = initial !== null && s.tools.some((t) => t.id === initial && t.installed && t.versionOk);
     // 準備（導入・ログイン）ができるまでは作業用に起動しない（設計書 7）。確かめられなければ起動する。
     const login: AiLoginState = usable && initial !== null
       ? await fetchJson<{ state: AiLoginState }>(`/api/ai/login?tool=${initial}`).then(r => r.state).catch(() => 'unknown' as const)
       : 'unknown';
+    if (!alive()) return current;
+    // 「AI の準備」の後は、案内の段（導入・ログイン）を checking へ戻してから status を送り、読み直した状態で先へ進める。
+    // 読み終えてから戻すのは、読めなかった時に案内（「ログインする」など）を消したまま止めないため。
+    if (afterSetup) dispatch({ type: 'recheck' });
     dispatch({ type: 'status', installed: usable, login });
+    // サーバーで今動いている AI（無ければ null）。「AI の準備」の後に、選ばれた AI へ切り替えるかを決めるのに使う。
+    return current;
   }
 
   // 初回: ツール一覧と導入状態を確認。
   useEffect(() => {
     let alive = true;
-    refreshTools().catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
+    refreshTools(false, false, true, () => alive).catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
   }, []);
 
@@ -141,8 +191,9 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
   useEffect(() => {
     if (installingTool === null) return;
     const t = setInterval(() => {
+      // 道具ごとに導入の仕事が分かれた（計画 B1）ので、導入中の道具の状態を読む。省略すると既定の AI の状態になる。
       fetchJson<{ phase: 'idle' | 'running' | 'done' | 'failed'; log: string[]; error?: string }>(
-        '/api/ai/install/status',
+        `/api/ai/install/status?tool=${encodeURIComponent(installingTool)}`,
       ).then((s) => {
         setInstallLog(s.log.slice(-8));
         if (s.error !== undefined) setError(s.error);
@@ -332,8 +383,7 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
   }, []);
 
   /** 表示名。tools 一覧に無い ID でもラベル欠落で落ちないよう ID 自体へフォールバックする。 */
-  const currentLabel = (id: AiToolId | null): string =>
-    tools.find((t) => t.id === id)?.label ?? (id === null ? 'AI' : id);
+  const currentLabel = (id: AiToolId | null): string => toolLabel(tools, id);
 
   async function handleInstall(tool: AiToolId): Promise<void> {
     if (installingTool !== null) return; // Minor 4: 導入中の連打で POST を重複させない
@@ -348,6 +398,30 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /**
+   * 「AI の準備」を閉じた後（「あとでやる」・✕・「編集を始める」のどれでも）、道具の一覧を読み直す（計画 B2a・B2c）。
+   * ダイアログで入れた・ログインした・選んだ AI（AI_TOOL_STORAGE_KEY）を、上のボタンと案内へ反映するため。
+   * 読み直した後に recheck を送る（refreshTools の afterSetup）: 案内の段（導入・ログイン）は checking へ戻り、
+   * 読み直した状態（status）で先へ進む。これが無いと、ダイアログで準備を終えても「導入してください」「ログインする」のまま残る。
+   * 起動中・接続中の端末は recheck でも status でも変わらない（止めない）。
+   */
+  async function closeSetup(finished: boolean): Promise<void> {
+    setSetupOpen(false);
+    let current: AiToolId | null;
+    try {
+      current = await refreshTools(false, true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    if (!finished || current === null) return;
+    // 「編集を始める」で選ばれた AI が、今動いている AI と違う時だけ、今ある切り替えの処理で切り替える
+    // （確認を出し、会話が消える事を知らせてから）。動いていない時は、読み直しが保存された選択を既に選んでいる。
+    let chosen: string | null = null;
+    try { chosen = localStorage.getItem(TOOL_STORAGE_KEY); } catch { /* 選択を読めない時は切り替えない */ }
+    if (isAiToolId(chosen) && chosen !== current) await handleSwitchTool(chosen);
   }
 
   /** 「再確認」ボタン。押下中は disabled にして二重送信を防ぐ（Minor 4 と同種のガード）。 */
@@ -391,6 +465,21 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
   }
 
   /**
+   * 声で入力した文を端末の入力欄へ貼る（ファイルのドロップと同じ入力）。送信（Enter）はしない。
+   * 文字にしている間に接続が切れた・切り替わった時は貼らずに知らせる。
+   */
+  function pasteVoiceNote(text: string): void {
+    const term = termRef.current;
+    if (!term || !wsRef.current || phaseRef.current !== 'connected') {
+      setError('AI との接続が切れたため、話した文を貼れませんでした。接続してからもう一度話してください');
+      return;
+    }
+    setError(null);
+    term.paste(text);
+    term.focus();
+  }
+
+  /**
    * ツール切替。確認ダイアログ → /api/pty/switch → 成功したら wsRef を閉じて
    * dispatch({type:'restart'}) で starting effect を再実行させる
    * （connected からの restart は claudeTerminalState.ts の拡張で許可済み）。
@@ -425,33 +514,40 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
     }
   }
 
+  /** サーバーの端末を next の AI に切り替える（確認は呼び手が出す）。選択の保存と知らせまで行う。 */
+  async function switchPty(next: AiToolId): Promise<{ actualTool: AiToolId; notes: string[] }> {
+    // 切り替え先のログインを確かめてから起動する（設計書 7）。未ログインなら最初の依頼を渡さず、ログイン用に起動する。確かめられなければ作業用に起動する。
+    const loginState = await fetchJson<{ state: AiLoginState }>(`/api/ai/login?tool=${next}`).then(r => r.state).catch(() => 'unknown' as const);
+    const nextPurpose: 'work' | 'login' = loginState === 'missing' ? 'login' : 'work';
+    purposeRef.current = nextPurpose;
+    setPurpose(nextPurpose);
+    const r = await putJsonPost<{ actualTool: AiToolId; notes: string[] }>('/api/pty/switch', {
+      tool: next,
+      theme: themeRef.current,
+      purpose: nextPurpose,
+      ...(focusRef.current ? { focus: focusRef.current.beat() } : {}),
+    });
+    // 知らせる前に、この端末が選んでいる AI を新しい AI にする。知らせは同じ窓のこの端末にも届くので、
+    // 先に変えておかないと自分の知らせを「前の AI へ戻す」と読み、前の AI を選択へ書き戻してしまう。
+    wantToolRef.current = r.actualTool;
+    setWantTool(r.actualTool);
+    localStorage.setItem(TOOL_STORAGE_KEY, r.actualTool);
+    notifyAiToolChoice(r.actualTool);
+    setNotes(r.notes);
+    return r;
+  }
+
   async function handleSwitchTool(next: AiToolId): Promise<void> {
     if (next === wantTool || switching) return;
-    const from = currentLabel(actualTool ?? wantTool);
-    const to = currentLabel(next);
-    const ok = window.confirm(
-      `今の ${from} を終了して ${to} に切り替えますか？ 実行中の編集は中断され、会話の内容も残りません。`,
-    );
+    const ok = window.confirm(switchConfirmText(currentLabel(actualTool ?? wantTool), currentLabel(next)));
     if (!ok) return;
     setSwitching(true);
     setError(null);
     try {
-      // 切り替え先のログインを確かめてから起動する（設計書 7）。未ログインなら最初の依頼を渡さず、ログイン用に起動する。確かめられなければ作業用に起動する。
-      const loginState = await fetchJson<{ state: AiLoginState }>(`/api/ai/login?tool=${next}`).then(r => r.state).catch(() => 'unknown' as const);
-      const nextPurpose: 'work' | 'login' = loginState === 'missing' ? 'login' : 'work';
-      purposeRef.current = nextPurpose;
-      setPurpose(nextPurpose);
-      const r = await putJsonPost<{ actualTool: AiToolId; notes: string[] }>('/api/pty/switch', {
-        tool: next,
-        theme: themeRef.current,
-        purpose: nextPurpose,
-        ...(focusRef.current ? { focus: focusRef.current.beat() } : {}),
-      });
-      localStorage.setItem(TOOL_STORAGE_KEY, r.actualTool);
+      const r = await switchPty(next);
       setWantTool(r.actualTool);
       wantToolRef.current = r.actualTool;
       setActualTool(r.actualTool);
-      setNotes(r.notes);
       wsRef.current?.close();
       wsRef.current = null;
       dispatch({ type: 'restart' });
@@ -462,60 +558,79 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
     }
   }
 
+  switchToolRef.current = handleSwitchTool;
+
   const presence = useAiPresence(phase === 'starting' || phase === 'connected');
-  const readiness = readinessSteps({ phase, purpose, connected: presence?.connected === true, loginExpired });
+  const readiness = readinessSteps({ phase, purpose, connected: presence?.connected === true, loginExpired,
+    cliCheckFailed: presence?.cliCheck?.state === 'failed' ? presence.cliCheck.message ?? '理由は分かりません' : null });
 
   return (
     <div className="clt">
       {(phase === 'starting' || phase === 'connected') && <AiFocusBar view={presence?.focus ?? null} />}
+      {/* AI の切り替え（束 A O6）: AI の印だけの小さな切替（24px、選んでいる物は面）。名前と見つかった場所はツールチップ。
+          説明の行は使えない AI にだけ 1 行ずつ出す（導入・手順・再確認の導線）。 */}
       <div className="clt-tools" role="radiogroup" aria-label="使う AI">
         {tools.map((t) => {
           const state = toolButtonState(t);
+          const on = t.id === wantTool && state === 'ready';
           return (
-            <div className="clt-tool-cell" key={t.id}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={t.id === wantTool && state === 'ready'}
-                aria-describedby={`clt-hint-${t.id}`}
-                className={t.id === wantTool && state === 'ready' ? 'clt-tool clt-tool-on' : 'clt-tool'}
-                data-state={state}
-                disabled={switching || state !== 'ready'}
-                onClick={() => void handleSwitchTool(t.id)}
-              >
-                {t.label}
-              </button>
-              <span className="clt-tool-hint" id={`clt-hint-${t.id}`}>
-                {state === 'manual'
-                  ? <>未導入です。<a href={CODEX_INSTALL_URL} target="_blank" rel="noreferrer">導入手順を見る</a></>
-                  : toolButtonHint(t)}
-              </span>
-              {state === 'installable' && installingTool === t.id && (
-                // I2: もう一方が connected 中でも、導入中のツールにはここで進捗を出す
-                // （全体 phase を占有しないため大画面の「導入中…」に頼れない）。
-                <span className="clt-install-progress">
-                  <span className="status-spinner" aria-hidden="true" /> 導入中…
-                </span>
-              )}
-              {state === 'installable' && installingTool !== t.id && (
-                <button
-                  type="button"
-                  className="clt-install-btn"
-                  disabled={installingTool !== null}
-                  onClick={() => void handleInstall(t.id)}
-                >
-                  インストール
-                </button>
-              )}
-              {state === 'unverified' && (
-                <button type="button" className="btn-ghost" disabled={rechecking} onClick={() => void handleRecheck()}>
-                  再確認
-                </button>
-              )}
-            </div>
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={t.label}
+              aria-describedby={state === 'ready' ? undefined : `clt-hint-${t.id}`}
+              data-tooltip={`${t.label}（${toolButtonHint(t)}）`}
+              className={on ? 'clt-tool clt-tool-on' : 'clt-tool'}
+              data-state={state}
+              disabled={switching || state !== 'ready'}
+              onClick={() => void handleSwitchTool(t.id)}
+            >
+              <AiMark tool={t.id} size={16} />
+            </button>
           );
         })}
       </div>
+      {tools.some((t) => toolButtonState(t) !== 'ready') && (
+        <div className="clt-tool-notes">
+          {tools.filter((t) => toolButtonState(t) !== 'ready').map((t) => {
+            const state = toolButtonState(t);
+            return (
+              <div className="clt-tool-note" key={t.id} data-tool={t.id}>
+                <AiMark tool={t.id} size={12} />
+                <span className="clt-tool-hint" id={`clt-hint-${t.id}`}>
+                  {state === 'manual' && MANUAL_INSTALL_URLS[t.id] !== undefined
+                    ? <>{t.label} は未導入です。<a href={MANUAL_INSTALL_URLS[t.id]} target="_blank" rel="noreferrer">導入手順を見る</a></>
+                    : `${t.label}: ${toolButtonHint(t)}`}
+                </span>
+                {state === 'installable' && installingTool === t.id && (
+                  // I2: もう一方が connected 中でも、導入中のツールにはここで進捗を出す
+                  // （全体 phase を占有しないため大画面の「導入中…」に頼れない）。
+                  <span className="clt-install-progress">
+                    <span className="status-spinner" aria-hidden="true" /> 導入中…
+                  </span>
+                )}
+                {state === 'installable' && installingTool !== t.id && (
+                  <button
+                    type="button"
+                    className="clt-install-btn"
+                    disabled={installingTool !== null}
+                    onClick={() => void handleInstall(t.id)}
+                  >
+                    インストール
+                  </button>
+                )}
+                {state === 'unverified' && (
+                  <button type="button" className="btn-ghost" disabled={rechecking} onClick={() => void handleRecheck()}>
+                    再確認
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {/* 使えるようになったら畳む（狭い右の列で端末の行を空けるため。端末そのものが「使える」を示す）。 */}
       {readiness && !readiness.ready && (
         <section className="clt-ready" aria-label="AI を使うまで">
@@ -524,8 +639,10 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
           </ol>
           <p className="clt-note" role="status">{readiness.message}</p>
           <p className="clt-note">動画とサムネを AI に頼むには、この AI タブが必要です（スライドは「貼り付け」でも頼めます）。</p>
+          <button type="button" className="btn btn-secondary clt-setup-open" onClick={() => setSetupOpen(true)}>AI の準備を開く</button>
         </section>
       )}
+      {setupOpen && <AiSetupDialog onClose={() => void closeSetup(false)} onFinish={() => void closeSetup(true)} />}
       {phase === 'need-login' && (
         <div className="clt-setup clt-actions">
           <button type="button" className="btn-primary" onClick={handleLoginOpen}>ログインする</button>
@@ -536,6 +653,7 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
           <button type="button" className="btn-primary" disabled={switching} onClick={() => void handleLoginDone()}>ログインできたので始める</button>
         </div>
       )}
+      {/* Antigravity の起動の注意（最初の短い返事）は、サーバーの prepare の notes で下に出る。 */}
       {wantTool === 'codex' && (
         <p className="clt-note">
           初回だけ Codex が英語で確認を出します（このフォルダを信頼しますか）。Enter を押せば進めます。
@@ -569,6 +687,10 @@ export function AiTerminal({ focus = null }: { focus?: AiFocusHandle | null } = 
       )}
       {(phase === 'connected' || phase === 'exited' || phase === 'takeover') && (
         <>
+          {voiceNoteEnabled && <div className="clt-voice">
+            <VoiceNoteButton disabled={phase !== 'connected' || purpose === 'login'} onText={pasteVoiceNote} onError={setError}
+              hint="入力欄に貼るだけ・送信は Enter" />
+          </div>}
           {/* ドロップは xterm の外側の枠で受ける（xterm 自身はファイルのドロップを扱わない。
               受けないと画面全体の既定動作抑止に吸われ、何も起きない）。 */}
           <div

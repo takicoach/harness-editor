@@ -41,7 +41,9 @@ it('asks for the explicit stream at the shared height, and keeps another stream 
   expect(cachedThumb(thumbOwner(second),'1/1')).toBeDefined();expect(cachedThumb(thumbOwner(source('a')),'1/1')).toBeUndefined();
 });
 it('drops the least recently read thumb first, across sources and within one source',async()=>{
-  const s=server(),signal=new AbortController().signal,answer=async(load:Promise<unknown>)=>{s.pending.shift()!.resolve();await load;};
+  const s=server(),signal=new AbortController().signal,answer=async(load:Promise<unknown>)=>{
+    // 1 要求は FRAME_REQUEST_MAX_TIMES 個まで（越える分は分けて送る）。届いた順に全部答える。
+    let done=false;void load.then(()=>{done=true;});while(!done){s.pending.shift()?.resolve();await tick();}};
   const a=thumbOwner(source('a')),b=thumbOwner(source('b'));
   await answer(loadThumbs(source('a'),[r(1),r(2)],signal));await answer(loadThumbs(source('b'),[r(1)],signal));
   expect(cachedThumb(a,'1/1')).toBeDefined();// 読んだので a の 1/1 は新しい側
@@ -49,4 +51,10 @@ it('drops the least recently read thumb first, across sources and within one sou
   expect(cachedThumb(b,'1/1')).toBeUndefined();// 上限を1件越えた → 読まれていない b が先に消える
   await answer(loadThumbs(source('c'),[r(5000)],signal));
   expect(cachedThumb(a,'2/1')).toBeUndefined();expect(cachedThumb(a,'1/1')).toBeDefined();// a の中でも読まれていない方が先
+});
+it('splits more times than the frames route accepts into several requests (tiles of a wide timeline)',async()=>{
+  const s=server(),times=Array.from({length:30},(_,i)=>r(i+1)),load=loadThumbs(source('a'),times,new AbortController().signal);
+  expect(s.pending).toHaveLength(2);expect(s.pending.map(p=>p.url.searchParams.get('times')!.split(',').length)).toEqual([24,6]);
+  s.pending.splice(0).forEach(p=>p.resolve());await load;
+  expect(times.every(time=>cachedThumb(thumbOwner(source('a')),`${time.num}/${time.den}`))).toBe(true);
 });

@@ -1,0 +1,15 @@
+/* ショートカット一覧・設定の割り当て表示（native.css は別レーンと衝突するため触らない） */
+.native-shortcuts .native-key-chord { display: inline-flex; align-items: center; gap: var(--sp-1,4px); margin-right: 2px; }
+.native-shortcuts .native-key-none { color: var(--fg-3); font-size: var(--native-font-sub); }
+
+/* ショートカットの変更画面 */
+.native-keymap-editor { width: min(640px, calc(100vw - 32px)); max-height: min(80vh, 720px); display: flex; flex-direction: column; }
+.native-keymap-tools { display: flex; flex-wrap: wrap; gap: var(--sp-2,8px); align-items: center; padding: var(--sp-2,8px) var(--sp-4,16px); }
+.native-keymap-tools input[type=search] { flex: 1 1 116px; min-width: 0; }
+.native-keymap-table { width: 100%; border-collapse: collapse; overflow: auto; display: block; padding: 0 var(--sp-4,16px); min-height:0; }
+.native-keymap-table tbody { display:table; width:100%; }
+.native-keymap-table td { padding: var(--sp-1,4px) var(--sp-2,8px); border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); vertical-align: middle; }
+.native-keymap-table td:last-child { white-space: nowrap; text-align: right; }
+.native-keymap-recording { color: var(--accent, #4f8cff); }
+.native-keymap-error { margin: 0 16px; color: var(--danger, #d33); }
+.native-keymap-foot { padding: var(--sp-2,8px) var(--sp-4,16px); text-align: right; }

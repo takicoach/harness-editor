@@ -70,3 +70,19 @@ it.skipIf(!available).each([[1920, 1080], [320, 180]])('the reference capture al
   }
   expect(warn.mock.calls.filter(args => String(args[0]).includes('縮んだので'))).toEqual([]);
 }, 120_000);
+
+// The transparent overlay uses page.screenshot with omitBackground, in the same session as the reference
+// capture, so its first frames must be whole too. The drawn page is opaque, so every pixel is still the frame's colour.
+it.skipIf(!available).each([[1920, 1080], [320, 180]])('the transparent capture also draws the whole first frames of a freshly opened %i×%i surface, without resizing midway', async (W, H) => {
+  const warn = vi.spyOn(console, 'warn');
+  for (let launch = 0; launch < 3; launch++) {
+    const browser = await launchExportBrowser({ executablePath: chromiumBin.ok ? chromiumBin.bin : '', signal: new AbortController().signal });
+    try {
+      const surface = await openRenderSurface(browser, origin, { src: `${origin}/draw?w=${W}&h=${H}` }, { width: W, height: H }, { transparent: true });
+      const clean = { size: [W, H], wrong: 0, firstWrongRow: -1 };
+      expect({ launch, frame: 0, ...check(await surface.capture(0), 0) }).toEqual({ launch, frame: 0, ...clean });
+      expect({ launch, frame: 1, ...check(await surface.capture(1), 1) }).toEqual({ launch, frame: 1, ...clean });
+    } finally { await browser.close(); }
+  }
+  expect(warn.mock.calls.filter(args => String(args[0]).includes('縮んだので'))).toEqual([]);
+}, 120_000);

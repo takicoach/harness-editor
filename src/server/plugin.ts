@@ -1,13 +1,15 @@
 import { release } from 'node:os';
 import appPackage from '../../package.json';
-import { detectEdition } from './edition';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { HttpError, sendApiError, sendJson, sendText } from './http';
-import { getProjectRoot, resolveProjectDir, resolvePublicAsset } from './projectRoot';
+import { handleSystemStatusApi } from './systemStatusApi';
+import { keepAwake } from './keepAwakeService';
+import { appUpdate } from './appUpdate';
+import { assertProjectRootAvailable, getProjectRoot, resolveProjectDir, resolveProjectDirAsync, resolvePublicAsset } from './projectRoot';
 import { isSuperMovieProject, scanProjects } from './scanProjects';
 import { sweepCaptureTmpDirs } from './captureTmpSweep';
 import { parseVideoConfigStatic } from '../core';
@@ -21,10 +23,14 @@ import { emptyTrash, listTrash, moveToTrash, restoreFromTrash } from './trashSto
 import { makeAssetKey, type AssetKind } from '../shared/assetKey';
 import { precheckCreateImages, precheckCreateProject, precheckProjectName } from './projectCreationChecks';
 import { createEmptySequenceProject, createSequenceImageProject, createSequenceProject } from './sequence/create';
+import {emptySequenceFormat} from '../shared/emptySequenceFormat';
 import { receiveImageUploads } from './sequence/imageUpload';
 import { IMAGE_UPLOAD_MANIFEST_MAX_BYTES } from '../shared/imageUploadFrame';
 import { MAX_CREATE_IMAGE_BYTES, MAX_CREATE_IMAGES } from '../shared/createMedia';
-import { assertBrowsablePath, assertPathResponds, browseRoots, listDirectory,BROWSE_MEDIA_EXTENSIONS } from './browsePaths';
+import { resolveBrowsablePath, browseRoots, listDirectory,BROWSE_MEDIA_EXTENSIONS } from './browsePaths';
+import { loadProjectImportApi, projectImportCapabilities, projectImportPrprojAvailable, projectExportPrprojAvailable, projectExportXmlAvailable } from './optionalNativeParts';
+import { projectExportApiAvailable } from './optionalProjectExports';
+import { exchangeBrowseMedia, exchangeRequestPath, exchangeWireConfig, missingApiMessage } from './projectExchangeWire';
 import {
   assertSourceAvailable,
   assertVideoProcessingAllowed,
@@ -32,7 +38,7 @@ import {
 } from './videoLink';
 import { relinkVideo } from './relinkVideo';
 import { convertProjectToLink, describeLinkMissReason, findConvertCandidate } from './convertToLink';
-import { streamBodyToTempFile, assertContentLengthWithin, resolveMaxUploadBytes } from './streamUpload';
+import { streamBodyToTempFile, assertContentLengthWithin, ensureUploadDirectory, resolveMaxUploadBytes } from './streamUpload';
 import { handleProjectDocumentsApi } from './projectDocumentsApi';
 import { readJsonBody, readBodyText } from './readBody';
 import {expectedReferenceFingerprint} from './sequence/references';
@@ -40,6 +46,7 @@ import { handlePreferenceApi } from './preferenceApi';
 import { EditorAgentContext } from './editorAgentContext';
 import { EditorOperationStore } from './editorOperationStore';
 import { EditorAgentService } from './editorAgentService';
+import { cachedProjectTimeline } from './projectTimeline';
 import { handleEditorAgentApi, sendEditorAgentError } from './editorAgentApi';
 import { assertEditorDeliveryMaySave } from './editorSaveGuard';
 import { saveProjectToDir, validateSaveRequest } from './saveProject';
@@ -50,12 +57,15 @@ import { serveAsset } from './serveAsset';
 import { bundleNativeTelopComponent } from './bundleTelop';
 import { compileSequenceComponent } from './sequence/components';
 import { isAllowedLocalRequest } from './localGuard';
+import { createPaidPluginDesktopBridge } from './paidPlugin/desktopBridge';
+import { handlePaidPluginRoute, isPaidPluginRoute, PaidPluginRoutes } from './paidPluginRoutes';
 import { convertBurnedInProject } from './convertProject';
 import { installTelopPack } from './installTelopPack';
 import { inspectTelopFolder, telopAdd } from './telopAdd';
 import { applyTelopTemplateUpdate, assertTelopTemplatePlanId, planTelopTemplateUpdate, readTelopTemplateUpdateStatus, revertTelopTemplateUpdate } from './telopTemplateUpdate';
 import { applyTelopPackUpdate, planTelopPackUpdate } from './telopPackUpdate';
 import { sequenceService } from './sequence/service';
+import { purgeProjectTrashFromLegacyRoute } from './sequence/assetTrash';
 import { installVideoInsert } from './installVideoInsert';
 import { installBgm } from './installBgm';
 import { installShape } from './installShape';
@@ -73,6 +83,10 @@ import {
   handleTranscribeSse,
   handleTranscribeDelete,
 } from './transcribeApi';
+import { handleVoiceNotePost } from './voiceNoteApi';
+import { voiceNotes } from './voiceNoteSlot';
+import { voiceWorker } from './voiceWorker';
+import { heavyJobCounts, heavyJobGate } from './systemLoad';
 import {
   handleDenoisePost,
   handleDenoiseSse,
@@ -110,10 +124,18 @@ import {
 } from './learningApi';
 import { computeNativeLearningDiff, hasNativeDocument } from './learning/nativeLearningDiff';
 import { runLearningApprove } from './learning/approveQueue';
-import { instructionInbox, isAgentConnected, validateInstructionInput } from './instructionInbox';
+import { instructionInbox } from './instructionInbox';
+import { aiFocus } from './aiFocus';
+import { aiRequests } from './aiRequests';
+import { handleCliApi, noteCliSeen } from './cli/api';
+import { CLI_COMMANDS } from './cli/commands';
+import { editNotesAvailable, editNoteRequests, readEditNotesDocument } from './optionalEditNotes';
+import { listProjectDocuments } from './projectDocuments';
+import { ptySessions } from './ptySession';
+import { thumbnailAgent } from './thumbnail/agent';
+import { slidesAgent } from './slides/agent';
 import { wireInboxPersistence } from './inboxServerLifecycle';
 import { validateStatusRequest, writeStatusStage } from './projectStatus';
-import { handleMcpRequest } from './mcp/server';
 import { markSelfWrite, isSelfWriting, isSelfWriteContent, recordSelfWriteContent, selfWriteRemainingMs, clearSelfWrite } from './selfWrite';
 import { projectContentSignature } from './projectWatchPaths';
 import { copyJobChannelMessages, handleEventsSse, handleEventsSync, importChannelMessages, restoreRenderObservations } from './eventsApi';
@@ -126,6 +148,9 @@ import { installProcessSafetyNet } from './processSafetyNet';
 import { handleLibraryApi } from './library/api';
 import { handleSequenceApi } from './sequence/api';
 import { handleThumbnailApi } from './thumbnail/api';
+import { handleReferenceStyleApi } from './referenceStyle/api';
+import { createReferenceStyleCli } from './referenceStyle/cli';
+import { styleMeasurements } from './referenceStyle/measure';
 import { handleSlidesApi } from './slides/api';
 import { handleSlidesImportsApi } from './slides/videoImportApi';
 import { handleLegacyPreviewApi } from './sequence/legacyPreviewApi';
@@ -134,6 +159,7 @@ import { hasSequenceDocument } from './sequence/summary';
 import { SequenceStore } from './sequence/store';
 import { sequenceEditorTargets } from '../core/sequence/editorCommands';
 import {createNativeEditorAgentAdapter} from './nativeEditorAgentAdapter';
+import {createEditorServerExecutor} from './editorServerExecutor';
 import { createEditorImportAdapter } from './sequence/importAgent';
 
 /** URL から必須クエリパラメータを取り出す。無ければ HttpError。 */
@@ -204,13 +230,21 @@ export async function handleApi(
   editor?: EditorAgentService,
 ): Promise<void> {
   const method = (req.method ?? 'GET').toUpperCase();
+  const desktopRoot = process.env.HARNESS_DESKTOP_MANAGES_PROJECT_ROOT === '1';
+  const exchangePath = exchangeRequestPath(url.pathname);
+  if (desktopRoot && method === 'POST' && (exchangePath === '/api/create-project-exchange' ||
+    ['/api/create-project-link', '/api/create-project-empty', '/api/create-project', '/api/create-project-images', '/api/create-project-image-paths', '/api/slides/projects/create'].includes(url.pathname))) {
+    await assertProjectRootAvailable(root);
+  }
 
   if (await handleLegacyPreviewApi(req, res, url, root)) return;
   if (await handleLibraryApi(req, res, url, root)) return;
   if (await handleSequenceApi(req, res, url, root, undefined, editor)) return;
   if (await handleThumbnailApi(req, res, url, root)) return;
+  if (await handleReferenceStyleApi(req, res, url, root)) return;
   if (await handleSlidesApi(req, res, url, root)) return;
   if (await handleSlidesImportsApi(req, res, url, root)) return;
+  if (await handleSystemStatusApi(req, res, url, { projectRoot: root })) return;
 
   if (url.pathname === '/api/ping') {
     sendJson(res, 200, { ok: true });
@@ -218,6 +252,11 @@ export async function handleApi(
   }
   if (url.pathname === '/api/projects') {
     sendJson(res, 200, { root: root, projects: scanProjects(root) });
+    return;
+  }
+  if (url.pathname === '/api/projects/timeline') {
+    if (method !== 'GET') throw new HttpError(405, 'このエンドポイントは GET のみ対応します');
+    sendJson(res, 200, await cachedProjectTimeline(root));
     return;
   }
   if (url.pathname === '/api/script-alignment' || url.pathname === '/api/script-edit-input' || url.pathname === '/api/script-edit-review') {
@@ -296,7 +335,7 @@ export async function handleApi(
       // id='.'・''・'foo/..' などはルート自身に解決する。ルートごとゴミ箱へ入れると
       // 全プロジェクトが一度に消えるため、明示的に拒否する。
       if (resolve(root, id) === resolve(root)) {
-        throw new HttpError(400, 'プロジェクト置き場そのものは削除できません');
+        throw new HttpError(400, 'プロジェクトの保存先そのものは削除できません');
       }
       // ルート直下にある無関係なディレクトリ（作業フォルダ・バックアップ等）を
       // 削除 API で消せないようにする。消せるのは一覧に出るプロジェクトだけ。
@@ -337,6 +376,8 @@ export async function handleApi(
       // （再レビュー I-1）。残すと直後の poll が消えたパス宛の指示を配送してしまい、
       // その stale な processing が hasProcessing を真にして再削除まで塞ぐ。
       instructionInbox.failPendingFor(id);
+      // 消した案件への編集指示の保留は送らない（設計「異常の時」）。
+      editNoteRequests.cancelForProject(id);
       sendJson(res, 200, { entry, projects: scanProjects(root) });
       return;
     }
@@ -461,9 +502,9 @@ export async function handleApi(
       sendJson(res, 200, { roots, path: null, parent: null, dirs: [], files: [], truncated: false });
       return;
     }
-    await assertPathResponds(path, roots);
-    const real = assertBrowsablePath(path, roots);
-    sendJson(res, 200, await listDirectory(real, roots,url.searchParams.get('media')==='all'?{extensions:BROWSE_MEDIA_EXTENSIONS}:{}));
+    const real = await resolveBrowsablePath(path, roots);
+    const media=url.searchParams.get('media');
+    sendJson(res, 200, await listDirectory(real, roots,media==='all'?{extensions:BROWSE_MEDIA_EXTENSIONS}:media==='xmeml'?{extensions:['.xml']}:exchangeBrowseMedia(media)==='interchange'?{extensions:['.xml','.prproj']}:{}));
     return;
   }
   if (url.pathname === '/api/create-project-link') {
@@ -474,7 +515,7 @@ export async function handleApi(
       throw new HttpError(410, '旧形式での新規作成は終了しました。独自編集画面から作成してください。');
     }
     const name = requireParam(url, 'name');
-    const target = assertBrowsablePath(requireParam(url, 'path'), browseRoots());
+    const target = await resolveBrowsablePath(requireParam(url, 'path'));
     const text=await readBodyText(req,4096);let expectedFingerprint:string|undefined;
     if(text){let value:unknown;try{value=JSON.parse(text);}catch{throw new HttpError(400,'素材参照のJSONが不正です');}
       if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>key!=='expectedFingerprint'))throw new HttpError(400,'素材参照の指定が不正です');
@@ -494,7 +535,7 @@ export async function handleApi(
     }
     const id = requireParam(url, 'id');
     const dir = resolveProjectDir(root, id);
-    const target = assertBrowsablePath(requireParam(url, 'path'), browseRoots());
+    const target = await resolveBrowsablePath(requireParam(url, 'path'));
     const videoFile = projectVideoFile(dir);
     if (videoFile === null) throw new HttpError(500, 'videoConfig.ts を読み取れませんでした');
     const vc = parseVideoConfigStatic(readFileSync(join(dir, 'src', 'videoConfig.ts'), 'utf8'));
@@ -512,12 +553,14 @@ export async function handleApi(
     return;
   }
   if (url.pathname === '/api/create-project-empty') {
-    // 素材なしの作品（設計 第A段）。最初に足した動画の fps・解像度に合わせる。
+    // 書式を指定しない時は最初に足した動画に合わせる。
     if (method !== 'POST') throw new HttpError(405, 'このエンドポイントは POST のみ対応します');
     if (url.searchParams.get('native') !== '1') throw new HttpError(410, '旧形式での新規作成は終了しました。独自編集画面から作成してください。');
     const name = requireParam(url, 'name');
+    const size=url.searchParams.get('size'),rate=url.searchParams.get('rate'),format=emptySequenceFormat(size,rate);
+    if((size!==null||rate!==null)&&!format)throw new HttpError(400,'画面サイズとフレームレートを選んでください');
     precheckProjectName(root, name);
-    sendJson(res, 200, { ...(await createEmptySequenceProject(root, { name })), projects: scanProjects(root) });
+    sendJson(res, 200, { ...(await createEmptySequenceProject(root, { name,format:format??undefined })), projects: scanProjects(root) });
     return;
   }
   if (url.pathname === '/api/create-project') {
@@ -536,13 +579,33 @@ export async function handleApi(
     const maxUpload = resolveMaxUploadBytes();
     assertContentLengthWithin(req, maxUpload);
     // Native import owns its managed copy; always remove the upload temporary file.
-    const tmpPath = await streamBodyToTempFile(req, uploadTmpDir(root), maxUpload);
+    const tmpPath = await streamBodyToTempFile(req, uploadTmpDir(root), maxUpload, undefined, !desktopRoot);
     try {
       const result = await createSequenceProject(root, { name, videoName, sourcePath: tmpPath });
       sendJson(res, 200, { ...result, projects: scanProjects(root) });
     } finally {
       rmSync(tmpPath, { force: true });
     }
+    return;
+  }
+  if (exchangePath === '/api/create-project-exchange' || exchangePath === '/api/project-import/sequences') {
+    const part = loadProjectImportApi();
+    const handler = exchangePath === '/api/create-project-exchange' ? part.create : part.sequences;
+    try { await handler(req, res, url, root, method, requireParam); }
+    catch (error) {
+      // Vite の設定を束ねて起動すると、任意部品の HttpError は別のモジュール実体から来る。
+      if (!(error instanceof HttpError) && error instanceof Error && error.name === 'HttpError'
+        && 'status' in error && typeof error.status === 'number' && Number.isInteger(error.status) && error.status >= 400 && error.status <= 599) {
+        const reason = 'reason' in error && typeof error.reason === 'string' ? error.reason : undefined;
+        throw new HttpError(error.status, error.message, { reason, cause: error });
+      }
+      throw error;
+    }
+    return;
+  }
+  if (exchangePath === '/api/project-import/capabilities') {
+    if (method !== 'GET') throw new HttpError(405, 'このエンドポイントは GET のみ対応します');
+    sendJson(res, 200, { prproj: projectImportPrprojAvailable() });
     return;
   }
   if (url.pathname === '/api/create-project-images' || url.pathname === '/api/create-project-image-paths') {
@@ -562,7 +625,8 @@ export async function handleApi(
       let images: Array<{ name: string; sourcePath: string }>;
       if (url.pathname === '/api/create-project-images') {
         assertContentLengthWithin(req, MAX_CREATE_IMAGE_BYTES + IMAGE_UPLOAD_MANIFEST_MAX_BYTES + 4);
-        mkdirSync(staging, { recursive: true });
+        if (desktopRoot) ensureUploadDirectory(uploadTmpDir(root), false);
+        mkdirSync(staging, { recursive: !desktopRoot });
         images = (await receiveImageUploads(req, staging)).map(image => ({ name: image.name, sourcePath: image.path }));
       } else {
         let value: unknown;
@@ -571,7 +635,11 @@ export async function handleApi(
         if (!Array.isArray(paths) || paths.length < 1 || paths.length > MAX_CREATE_IMAGES || paths.some(path => typeof path !== 'string')
           || Object.keys(value as object).some(key => key !== 'paths')) throw new HttpError(400, `画像を1〜${MAX_CREATE_IMAGES}枚選んでください`);
         const roots = browseRoots();
-        images = (paths as string[]).map(path => { const target = assertBrowsablePath(path, roots); return { name: basename(target), sourcePath: target }; });
+        images = [];
+        for (const path of paths as string[]) {
+          const target = await resolveBrowsablePath(path, roots);
+          images.push({ name: basename(target), sourcePath: target });
+        }
       }
       precheckCreateImages(root, name, images.map(image => image.name));
       const result = await createSequenceImageProject(root, { name, images }, controller.signal);
@@ -602,7 +670,7 @@ export async function handleApi(
     sanitizeUploadName(kind, name);
     const maxUpload = resolveMaxUploadBytes();
     assertContentLengthWithin(req, maxUpload);
-    const tmpPath = await streamBodyToTempFile(req, uploadTmpDir(root), maxUpload);
+    const tmpPath = await streamBodyToTempFile(req, uploadTmpDir(root), maxUpload, undefined, !desktopRoot);
     let file: string;
     try {
       ({ file } = saveMaterialFile(dir, kind, name, tmpPath));
@@ -755,7 +823,13 @@ export async function handleApi(
       if (entryId !== undefined && all) {
         throw new HttpError(400, 'entryId と all:true は同時に指定できません');
       }
-      result = { ...emptyTrash(base, entryId) };
+      if (id === null) {
+        result = { ...emptyTrash(base, entryId) };
+      } else {
+        // 案件のゴミ箱には新しい編集画面の素材の組（kind 'asset'）も入る。その完全削除は素材のゴミ箱の経路だけが行う。
+        // 旧画面で捨てた素材も、使っている文書・版の確かめから削除までを版の記録と同じ鍵の中で行う（purgeProjectTrashFromLegacyRoute）。
+        result = { ...purgeProjectTrashFromLegacyRoute(base, sequenceService.editingDocument(base), entryId) };
+      }
     }
     // 素材ゴミ箱（id あり）の操作はライブラリ構成を変える。クライアントが
     // プロジェクト全体を reload せず部分反映できるよう、削除 API と同じパッチを載せる
@@ -842,7 +916,7 @@ export async function handleApi(
     if (typeof body.dir !== 'string' || !body.dir) {
       throw new HttpError(400, '取り込むフォルダを指定してください');
     }
-    const source = assertBrowsablePath(body.dir, browseRoots());
+    const source = await resolveBrowsablePath(body.dir);
     const report = inspectTelopFolder(source);
     const existing = existingTelopStyleIds(dir);
     sendJson(res, 200, { packId: report.packId, version: report.version, kind: report.kind,
@@ -860,7 +934,7 @@ export async function handleApi(
       throw new HttpError(400, '取り込むフォルダを指定してください');
     }
     // 走査できるのはサーバが許可した起点の配下だけ（/api/browse と同じ封じ込め）。
-    const source = assertBrowsablePath(body.dir, browseRoots());
+    const source = await resolveBrowsablePath(body.dir);
     const existing = existingTelopStyleIds(dir);
     markSelfWrite(id);
     const result = await telopAdd(dir, source, existing);
@@ -1140,6 +1214,24 @@ export async function handleApi(
   // /api/instructions/stream・/api/{render,denoise,normalize,preview-proxy,transcribe} の
   // GET）は後方互換・既存テスト温存のため残す。新規クライアントは /api/events（SSE 1本統合）
   // を使うこと（SSE はブラウザの同一オリジン接続上限を食うため 1 本へ統合する）。
+  // 録音を始めた・端末を開いた時の合図。話している間に文字化の準備（数秒）を済ませる。準備の失敗は文字化の時に返す。
+  // 重い処理が上限まで動いている時は準備を始めない（録音を送った時に改めて判定する）。
+  if (url.pathname === '/api/voice-note/warm') {
+    if (method !== 'POST') throw new HttpError(405, 'このエンドポイントは POST のみ対応します');
+    const warming = voiceWorker.isRunning() || heavyJobGate(false, { counts: heavyJobCounts() }).allowed;
+    if (warming) voiceWorker.warm(join(root, 'transcribe_params.json'));
+    sendJson(res, 202, { warming });
+    return;
+  }
+  // AI の端末の上の「声で入力」。録音をこの PC の whisper で文字にして返す。
+  // 端末は案件をまたいで使うので案件 ID は任意。付いていればルート外・不正な ID を録音の受信前に弾く。
+  if (url.pathname === '/api/voice-note') {
+    if (method !== 'POST') throw new HttpError(405, 'このエンドポイントは POST のみ対応します');
+    const id = url.searchParams.get('id');
+    if (id !== null) resolveProjectDir(root, id);
+    await handleVoiceNotePost(req, res, { projectId: id ?? '', tmpRoot: uploadTmpDir(root), paramsPath: join(root, 'transcribe_params.json') });
+    return;
+  }
   if (url.pathname === '/api/transcribe') {
     const id = requireParam(url, 'id');
     const dir = resolveProjectDir(root, id);
@@ -1363,54 +1455,25 @@ export async function handleApi(
     // 上書きしない（クライアント側 hasExplicitAutoSavePref が判定）。
     // autoSaveDelayMs は自動保存の待ち時間（既定 4000ms）。専用 e2e はより短い値へ変更したい
     // 場合クエリ `autoSaveDelayMsForTest` で個別上書きできる（サーバ設定より優先）。
+    // aiSetupEnabled は初回の「AI の準備」の全画面を出してよいか（計画 B2b）。試験・監査は SME_TUTORIAL=0 で
+    // 起動するのでそのまま出ない。チュートリアルを残したまま全画面だけ止めたい時は HARNESS_AI_SETUP=0。
+    const hasPrprojWriter = projectExportPrprojAvailable();
+    const canExportProject = projectExportApiAvailable();
     sendJson(res, 200, {
-      edition: detectEdition(),
+      edition: hasPrprojWriter ? 'paid' : 'free',
+      ...exchangeWireConfig(projectImportCapabilities(), { xml: canExportProject && projectExportXmlAvailable(), prproj: canExportProject && hasPrprojWriter }),
+      editNotes: editNotesAvailable(),
       appVersion: process.env.HARNESS_APP_VERSION || appPackage.version,
       osVersion: `${process.platform === 'darwin' ? 'macOS (Darwin)' : process.platform === 'win32' ? 'Windows' : process.platform} ${release()}`,
       tutorialEnabled: process.env.SME_TUTORIAL !== '0',
+      aiSetupEnabled: process.env.SME_TUTORIAL !== '0' && process.env.HARNESS_AI_SETUP !== '0',
+      // 初回の案内（O2）の「案件の置き場」に出す保存先。画面は表示するだけ（場所はアプリのメニュー「保存先」で選ぶ）。
+      projectRoot: root,
       autoSaveDefaultEnabled: process.env.SME_AUTO_SAVE !== '0',
       autoSaveDelayMs: process.env.SME_AUTO_SAVE_DELAY_MS
         ? Number(process.env.SME_AUTO_SAVE_DELAY_MS)
         : undefined,
     });
-    return;
-  }
-  if (url.pathname === '/api/agent-status') {
-    if (method !== 'GET') {
-      throw new HttpError(405, 'このエンドポイントは GET のみ対応します');
-    }
-    // AI タブの接続表示用。MCP 消費者（AI エージェント）の在席シグナルを返す。
-    // ?id=<projectId> 指定時はその動画の専属在席（dedicated）も含める（既存フィールドは維持・追加のみ＝後方互換）。
-    const id = url.searchParams.get('id') ?? undefined;
-    const status = instructionInbox.agentStatus(id);
-    sendJson(res, 200, { ...status, connected: isAgentConnected(status, Date.now()) });
-    return;
-  }
-  if (url.pathname === '/api/instructions') {
-    if (method !== 'POST') {
-      throw new HttpError(405, 'このエンドポイントは POST のみ対応します');
-    }
-    const body = await readJsonBody(req);
-    const input = validateInstructionInput(body);
-    const dir = resolveProjectDir(root, input.projectId);
-    let record;
-    try {
-      record = instructionInbox.enqueue({
-        requestId: input.requestId,
-        requestCreatedAt: input.requestCreatedAt,
-        projectId: input.projectId,
-        projectDir: dir,
-        text: input.text,
-        context: input.context,
-      });
-    } catch (err) {
-      // 永続化書き込み失敗（ディスク容量不足等）。「受付成功」と偽らず 500 を返す。
-      if (err instanceof HttpError) throw err;
-      console.error('[sme] 受け箱への保存に失敗しました:', err);
-      sendJson(res, 500, { error: 'inbox-save-failed' });
-      return;
-    }
-    sendJson(res, 200, record);
     return;
   }
   if (url.pathname === '/api/instructions/abort') {
@@ -1558,7 +1621,7 @@ export async function handleApi(
     });
     return;
   }
-  throw new HttpError(404, `API が見つかりません: ${url.pathname}`);
+  throw new HttpError(404, missingApiMessage(url.pathname));
 }
 
 // ---------------------------------------------------------------------------
@@ -1615,6 +1678,9 @@ export function smeServer(): Plugin {
       // 落として白画面・未保存編集消失を起こさない。詳細は processSafetyNet.ts。
       installProcessSafetyNet();
       const root = getProjectRoot();
+      const shelfSwitch = process.env.HARNESS_DESKTOP_SHELF_SWITCH === '1';
+      const paidPluginDesktop = createPaidPluginDesktopBridge();
+      const paidPlugins = new PaidPluginRoutes(paidPluginDesktop);
       let editorReady = false;
       const editorOperations = new EditorOperationStore(join(root, '.sme-editor-operations.json'), randomUUID());
       const editor = new EditorAgentService(editorOperations, (id) => {
@@ -1630,8 +1696,12 @@ export function smeServer(): Plugin {
         const loaded = loadProjectFromDir(directory);
         return { elements: loaded.project.telops.map((telop) => ({ id: String(telop.id), text: telop.text,
           sourceFrameRange: { start: telop.originalStart, end: telop.originalEnd } })), fingerprint: JSON.stringify(loaded.save.fingerprint) };
-      }, new EditorAgentContext(root),createNativeEditorAgentAdapter(root),createEditorImportAdapter(root));
+      }, new EditorAgentContext(root),createNativeEditorAgentAdapter(root),createEditorImportAdapter(root),
+      // 画面を開いていない案件へ、サーバーが担当として入れる（計画 multi-project-ai の M2）。画面と同じ編集の権威（sequenceService）を使う。
+      createEditorServerExecutor(root));
       console.log(`[sme] プロジェクトルート: ${root}`);
+      // お手本のスタイル: 前回の起動で残った 2 時間より古いコマを、起動時に片付ける（待たない・リンクはたどらない）。
+      if (!shelfSwitch) void styleMeasurements.sweepRootOnce(root);
       // Viteは旧サーバのcloseより先に新configureを呼ぶ。listen時に永続化を取得する。
       wireInboxPersistence(server.httpServer ?? null, instructionInbox, join(root, '.sme-inbox.json'), {
         resolveProjectDir: (projectId) => {
@@ -1648,8 +1718,8 @@ export function smeServer(): Plugin {
         }
         if (!persisted) console.warn('[sme] 受け箱の永続化を無効化しました（同じフォルダで別のエディタが起動中です）');
         // 旧サーバの終了と所有権取得後にだけ残骸を掃除する。別サーバの処理中素材を消さない。
-        if (persisted) rmSync(uploadTmpDir(root), { recursive: true, force: true });
-        sweepCaptureTmpDirs(root, { guard: persisted });
+        if (persisted && !shelfSwitch) rmSync(uploadTmpDir(root), { recursive: true, force: true });
+        sweepCaptureTmpDirs(root, { guard: persisted && !shelfSwitch });
       });
       // 実 origin の記録（設計判断7）: Host ヘッダ推測はせず、実際に listen したアドレスから
       // 組み立てる。撮影ドライバ（captureDriver）へ渡す serverUrl の正本になる（実配線は T5）。
@@ -1660,21 +1730,36 @@ export function smeServer(): Plugin {
       // クライアントが ECONNRESET を食う。保存 POST は再送されないので実害がある）。
       applyKeepAliveTimeouts(server.httpServer);
       // Vite サーバ停止時に進行中の subprocess を全 kill する。
+      // 「スリープさせない」（下端の帯）。作業中の判定は keepAwakeService.ts で配線してある。
+      const releaseKeepAwake = keepAwake.hold();
+      // 新しい版の案内（下端の帯）: 起動の少し後と 6 時間ごとに配布の最新を読む。内部の版は読まない（appUpdate.ts）。
+      // HARNESS_UPDATE_FIRST_DELAY_MS は試験・画面の確かめ用（最初に読むまでの待ち。既定 30 秒）。
+      const firstUpdateDelay = Number(process.env.HARNESS_UPDATE_FIRST_DELAY_MS);
+      const releaseAppUpdate = appUpdate().hold(Number.isFinite(firstUpdateDelay) && firstUpdateDelay >= 0 ? { firstDelayMs: firstUpdateDelay } : {});
       server.httpServer?.on('close', () => {
+        releaseKeepAwake();
+        releaseAppUpdate();
         editorReady = false;
+        paidPluginDesktop.close();
         try { for (const session of editor.sessions.list()) editorOperations.disconnect(session.sessionId); }
         catch (error) { console.error('[sme] AI編集の終了記録を確認できません:', error); }
         killAllProjectJobs();
+        voiceNotes.killAll();
+        void voiceWorker.stop();
         setServerOrigin(null);
       });
       server.middlewares.use((req, res, next) => {
         const rawUrl = req.url ?? '/';
         const url = new URL(rawUrl, 'http://localhost');
+        if (isPaidPluginRoute(url.pathname)) {
+          void handlePaidPluginRoute(req, res, url, paidPlugins);
+          return;
+        }
         // このミドルウェアは Vite 内部の Host チェックより先に走るため、
-        // DNS リバインディング/CSRF 対策として /api・/mcp は自前でローカル起源を検証する。
-        if (url.pathname === '/mcp' || rawUrl.startsWith('/api/') || isCaptureRoute(url.pathname)) {
+        // DNS リバインディング/CSRF 対策として /api は自前でローカル起源を検証する。
+        if (rawUrl.startsWith('/api/') || isCaptureRoute(url.pathname)) {
           if (!isAllowedLocalRequest(req.headers)) {
-            if (url.pathname === '/mcp' || url.pathname.startsWith('/api/editor/')) {
+            if (url.pathname.startsWith('/api/editor/')) {
               sendEditorAgentError(res, new HttpError(403, 'ローカル以外からのアクセスは許可されていません'),
                 {}, 'LOCAL_REQUEST_REQUIRED');
             } else sendJson(res, 403, { error: 'ローカル以外からのアクセスは許可されていません' });
@@ -1691,18 +1776,22 @@ export function smeServer(): Plugin {
           });
           return;
         }
-        if (url.pathname === '/mcp') {
-          // POST のみ本文を読む。GET(SSE)/DELETE は本文なし。
-          const method = (req.method ?? 'GET').toUpperCase();
-          const run = async (): Promise<void> => {
-            const body = method === 'POST' ? await readJsonBody(req) : undefined;
-            await handleMcpRequest(req, res, instructionInbox, body, editorReady ? editor : undefined);
-          };
-          run().catch((err: unknown) => {
-            const status = err instanceof HttpError ? err.status : 500;
-            const message = err instanceof Error ? err.message : String(err);
-            console.error('[sme] MCPエラー:', err);
-            if (!res.headersSent) sendJson(res, status, { error: message });
+        // harness-editor コマンドの受け口。ローカルからの要求かは上で確かめてある。端末ごとの合言葉は受け口が確かめる。
+        if (url.pathname.startsWith('/api/cli/')) {
+          // 応答を返し終える前に接続が切れたら（AI が命令を中断した）、数秒かかる処理を中止する。
+          const cliAbort = new AbortController();
+          res.on('close', () => { if (!res.writableEnded) cliAbort.abort(); });
+          handleCliApi(req, res, {
+            commands: CLI_COMMANDS,
+            verifyToken: token => ptySessions.verifyCli(token),
+            noteSeen: () => noteCliSeen(),
+            context: { focus: aiFocus, requests: aiRequests, inbox: instructionInbox, editor: editorReady ? editor : undefined,
+              documents: async id => listProjectDocuments(await resolveProjectDirAsync(getProjectRoot(), id)),
+              readNotesDocument: readEditNotesDocument, slides: slidesAgent, thumbnail: thumbnailAgent, style: createReferenceStyleCli(getProjectRoot), paidPlugins,
+              origin: `http://127.0.0.1:${req.socket.localPort ?? 0}`, signal: cliAbort.signal },
+          }).catch((err: unknown) => {
+            console.error('[sme] harness-editor コマンドのエラー:', err);
+            if (!res.headersSent) sendJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: '処理を完了できませんでした' } });
             else if (!res.writableEnded) res.end();
           });
           return;

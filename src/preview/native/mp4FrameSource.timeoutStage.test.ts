@@ -7,15 +7,24 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {DECODE_PROGRESS_TIMEOUT_MS,Mp4FrameSource,httpByteSource,type ByteSource} from './mp4FrameSource';
 import {rational as r} from '../../core/sequence/time';
 
-type Mode='stalled'|'flush-stalled';
+type Mode='stalled'|'flush-stalled'|'working';
 let mode:Mode='stalled';
 const sources:Mp4FrameSource[]=[];
+const decoders:FakeDecoder[]=[];
 class FakeDecoder extends EventTarget {
   state='unconfigured';decodeQueueSize=0;
-  constructor(readonly callbacks:VideoDecoderInit){super();}
+  constructor(readonly callbacks:VideoDecoderInit){super();decoders.push(this);}
   configure(){this.state='configured';}
-  decode(){
+  decode(chunk:EncodedVideoChunk){
     this.decodeQueueSize++;
+    if(mode==='working'){
+      queueMicrotask(()=>{
+        this.decodeQueueSize--;
+        this.callbacks.output({timestamp:chunk.timestamp,codedWidth:2,codedHeight:2,close(){},clone(){return this;}} as unknown as VideoFrame);
+        this.dispatchEvent(new Event('dequeue'));
+      });
+      return;
+    }
     if(mode==='stalled')return;
     // 出力を溜めたまま（並べ替え待ち）受け付けだけ進め、完了待ち（flush）で止まる復号器。
     queueMicrotask(()=>{this.decodeQueueSize--;this.dispatchEvent(new Event('dequeue'));});
@@ -36,7 +45,7 @@ async function timeoutMessage(value:Mp4FrameSource):Promise<string>{
   return work;
 }
 beforeEach(()=>{
-  vi.useFakeTimers();mode='stalled';
+  vi.useFakeTimers();mode='stalled';decoders.length=0;
   vi.stubGlobal('VideoDecoder',FakeDecoder);
   vi.stubGlobal('EncodedVideoChunk',class {constructor(init:EncodedVideoChunkInit){Object.assign(this,init);}});
 });
@@ -69,4 +78,47 @@ it('プレビュー配信の読込元ヘッダーを読む（映像専用の読�
   vi.stubGlobal('fetch',fetchMock);
   const bytes=await httpByteSource('/api/sequence/asset?id=p&asset=a&preview=1');
   expect(bytes.origin).toBe('proxy');
+});
+
+it.each(['stalled','flush-stalled'] as const)('releases a %s decoder on timeout and rejects late output before a successful retry',async stalledMode=>{
+  mode=stalledMode;
+  const value=source();
+  expect(await timeoutMessage(value)).toContain('タイムアウト');
+  expect(decoders).toHaveLength(1);
+  expect(decoders[0]!.state).toBe('closed');
+  expect(vi.getTimerCount()).toBe(0);
+  const close=vi.fn();
+  decoders[0]!.callbacks.output({timestamp:0,close} as unknown as VideoFrame);
+  expect(close).toHaveBeenCalledTimes(1);
+  mode='working';
+  const retry=await value.acquire(r(0));
+  expect(retry.identity.sample).toBe(0);
+  expect(decoders).toHaveLength(2);
+  retry.frame.close();value.dispose();
+  expect(decoders.every(decoder=>decoder.state==='closed')).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('aborts a stalled byte read on timeout and can read the same source on retry',async()=>{
+  const signals:AbortSignal[]=[];
+  const value=source({read:(start,end,signal)=>{
+    if(signal)signals.push(signal);
+    return signals.length===1?new Promise(()=>{}):Promise.resolve(new ArrayBuffer(end-start));
+  }});
+  expect(await timeoutMessage(value)).toContain('読み込み');
+  expect(signals[0]?.aborted).toBe(true);
+  expect(decoders).toHaveLength(0);
+  mode='working';
+  const retry=await value.acquire(r(0));
+  expect(retry.identity.sample).toBe(0);retry.frame.close();
+  expect(signals).toHaveLength(2);
+});
+
+it('settles a pending frame request immediately when disposed instead of waiting for its timeout',async()=>{
+  const value=source();
+  const work=value.acquire(r(0)).then(()=>'',(error:Error)=>error.message);
+  await microtasks();value.dispose();
+  expect(await work).toContain('閉じられています');
+  expect(decoders.every(decoder=>decoder.state==='closed')).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
 });

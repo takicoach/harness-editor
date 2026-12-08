@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest';
 import {applySequenceCommand,type SequenceCommand} from './commands';
-import type {SequenceDocument} from './model';
+import type {SequenceClip,SequenceDocument} from './model';
 import {ScenePlan} from './scenePlan';
 import {rational as r} from './time';
 function fixture():SequenceDocument{return {schemaVersion:2,id:'duck',name:'duck',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:180,background:'#000',ducking:{enabled:false,strength:'mid'},
@@ -14,6 +14,14 @@ it('changes only shared ducking settings and evaluates music during and outside 
   const plan=new ScenePlan(strong);expect(plan.audioGain(strong.clips[1]!,45)).toBe(.25);expect(plan.audioGain(strong.clips[1]!,0)).toBe(1);
   expect(plan.audioGain(strong.clips[0]!,45)).toBe(1);expect(plan.audioGain(strong.clips[2]!,45)).toBe(1);
   expect(applySequenceCommand(strong,{type:'set-ducking',patch:{strength:'strong'}})).toBe(strong);
+});
+it('leaves only the ducking out of the gain written to the target editor xml',()=>{
+  const base=fixture();base.clips[1]!.content={...base.clips[1]!.content,settings:{gainDb:-6,muted:false,fadeInFrames:30,fadeOutFrames:20}} as SequenceClip['content'];
+  const off=new ScenePlan(base),on=new ScenePlan(applySequenceCommand(base,{type:'set-ducking',patch:{enabled:true,strength:'strong'}})),music=on.document.clips[1]!;
+  // 音量・フェードはそのまま、発話中の BGM の減衰だけが無い（ダッキングを切った案件と同じ値）
+  for(let frame=0;frame<180;frame+=5)for(const clip of on.document.clips)expect(on.audioGainWithoutDucking(clip,frame)).toBe(off.audioGain(clip,frame));
+  // MP4 書き出しとプレビューが使う audioGain は、発話中に下げたまま
+  expect(on.audioGain(music,45)).toBe(off.audioGain(music,45)*.25);
 });
 it('retains archived cuts and timing while changing the project mix',()=>{
   const cut=applySequenceCommand(fixture(),{type:'ripple-delete',startFrame:35,endFrame:40}),after=applySequenceCommand(cut,{type:'set-ducking',patch:{enabled:true,strength:'weak'}});

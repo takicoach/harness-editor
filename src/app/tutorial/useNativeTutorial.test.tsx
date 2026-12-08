@@ -50,6 +50,34 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('自動経路の決定済み（decided）', () => {
+  it('設定の取得前は false。取得後は有効でも無効でも true', async () => {
+    for (const enabled of [true, false]) {
+      let resolve: (v: unknown) => void = () => {};
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((r) => { resolve = r; })));
+      const { result, unmount } = mount(inputs());
+      await flush(100);
+      expect(result.current.decided).toBe(false);
+      await act(async () => { resolve({ ok: true, json: async () => ({ tutorialEnabled: enabled }) }); await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current.decided).toBe(true);
+      unmount();
+    }
+  });
+  it('有効で初回: decided なのに active でない描画が 1 回も起きない', async () => {
+    stubConfig(true);
+    const seen: Array<{ active: boolean; decided: boolean }> = [];
+    const { result } = renderHook((props: NativeTutorialInputs) => {
+      const api = useNativeTutorial(props);
+      seen.push({ active: api.active, decided: api.decided });
+      return api;
+    }, { initialProps: inputs() });
+    await flush();
+    expect(result.current.active).toBe(true);
+    expect(result.current.decided).toBe(true);
+    expect(seen.filter((s) => s.decided && !s.active)).toEqual([]);
+  });
+});
+
 describe('自動で出す相手（初回自動）', () => {
   it('ホーム: 設定が有効で未完了なら welcome から出る', async () => {
     stubConfig(true);
@@ -102,6 +130,26 @@ describe('自動で出す相手（初回自動）', () => {
 });
 
 describe('ページをまたぐ再開（自動復元）', () => {
+  it('読み込み部品が無い時は保存済みの受け渡し先の編集ソフト手順から通常の案内へ戻れる', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ tutorialEnabled: true, edition: 'paid',
+      projectImport: { xml: false, prproj: false } }) })));
+    sessionStorage.setItem(RESUME, JSON.stringify({ projectId: 'p1', stepId: 'track-timeline' }));
+    const { result } = mount(edit({ projectImportUi: false }));
+    await flush();
+    expect(result.current.step?.id).toBe('welcome');
+    expect(sessionStorage.getItem(RESUME)).toBeNull();
+    advanceTo(result, 'finish');
+    act(() => result.current.next());
+    expect(localStorage.getItem(NATIVE_TUTORIAL_DONE_KEY)).not.toBeNull();
+  });
+  it.skipIf(!Object.keys(import.meta.glob('./projectImportGuide.paid.ts')).length)('部品があればサーバーと食い違っても保存済みの Track 手順を再開する', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ tutorialEnabled: true, edition: 'paid',
+      projectImport: { xml: false, prproj: false } }) })));
+    sessionStorage.setItem(RESUME, JSON.stringify({ projectId: 'p1', stepId: 'track-timeline' }));
+    const { result } = mount(edit({ projectImportUi: true }));
+    await flush();
+    expect(result.current.step?.id).toBe('track-timeline');
+  });
   it('同じ作品なら保存した手順から再開し、操作可能になるまで「読み込み中…」で待つ（飛ばさない）', async () => {
     stubConfig(true);
     sessionStorage.setItem(RESUME, JSON.stringify({ projectId: 'p1', stepId: 'modes' }));
@@ -205,7 +253,7 @@ describe('作成手順', () => {
   it('sessionStorage が拒否されても遷移を止めない（拒否が本当に起きたことも確かめる）', async () => {
     const { result } = await atCreate();
     const proto = Object.getPrototypeOf(sessionStorage) as Storage;
-    expect(proto === Storage.prototype).toBe(false); // toBe で比べると jsdom の prototype を表示しようとして Illegal invocation になる
+    expect(typeof proto.setItem).toBe('function'); // Nodeの版で変わるStorageとの同一性ではなく、実体をspyする。
     const spy = vi.spyOn(proto, 'setItem').mockImplementation(() => { throw new Error('denied'); });
     expect(() => act(() => result.current.beforeNavigate('new-project'))).not.toThrow();
     expect(spy).toHaveBeenCalledWith(RESUME, expect.any(String));
@@ -448,6 +496,15 @@ describe('他の画面との重なり', () => {
 });
 
 describe('前提の画面状態を整える', () => {
+  it.each([[true,'AI に頼む'],[false,'AI に頼む']] as const)('AI のボタン名は鋼の帯の名前で案内する（track %s）', async (trackLayout,label) => {
+    stubConfig(false);
+    const { result } = mount(edit({trackLayout}));
+    await flush();
+    act(() => result.current.start());
+    advanceTo(result, 'ai-panel');
+    const {text}=result.current.step!;
+    expect(typeof text==='function'?text(result.current.ctx):text).toContain('「'+label+'」');
+  });
   it('編集画面で手順に入ると prep を渡して整え、整え終わるまで隠す', async () => {
     stubConfig(false);
     let finish: () => void = () => {};
@@ -457,7 +514,7 @@ describe('前提の画面状態を整える', () => {
     act(() => result.current.start());
     act(() => result.current.next());
     expect(result.current.step?.id).toBe('modes');
-    expect(prepare).toHaveBeenCalledWith({ mode: 'edit' });
+    expect(prepare).toHaveBeenCalledWith({ mode: 'finish' });
     expect(result.current.view).toEqual({ kind: 'hidden' });
     await act(async () => { finish(); await Promise.resolve(); });
     await flush();
@@ -473,7 +530,7 @@ describe('前提の画面状態を整える', () => {
     expect(prepare).not.toHaveBeenCalled();
     rerender(edit({ prepare }));
     await flush();
-    expect(prepare).toHaveBeenCalledWith({ mode: 'edit' });
+    expect(prepare).toHaveBeenCalledWith({ mode: 'finish' });
   });
   it('prep の無い手順（ai-work）では整えない', async () => {
     stubConfig(false);
@@ -538,6 +595,59 @@ describe('手動再実行・あとで・フォーカス', () => {
     expect(document.activeElement).toBe(button);
     act(() => result.current.next());
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('自動経路を待たせる（hold: 初回の「AI の準備」の判定が済むまで）', () => {
+  it('hold の間は設定を読み終えても判定しない（始まらない・decided のまま false・記録も付かない）', async () => {
+    stubConfig(true);
+    const { result } = mount(inputs({ hold: true }));
+    await flush(1000);
+    expect(result.current.active).toBe(false);
+    expect(result.current.decided).toBe(false);
+    expect(localStorage.getItem(NATIVE_TUTORIAL_DONE_KEY)).toBeNull();
+  });
+  it('hold が外れた時に 1 回だけ判定し、初回なら welcome から始まる', async () => {
+    stubConfig(true);
+    const { result, rerender } = mount(inputs({ hold: true }));
+    await flush();
+    rerender(inputs({ hold: false }));
+    await flush();
+    expect(result.current.active).toBe(true);
+    expect(result.current.decided).toBe(true);
+    expect(result.current.step?.id).toBe('welcome');
+    // 閉じた後に hold が付け外しされても、もう一度は始めない。
+    act(() => result.current.close());
+    rerender(inputs({ hold: true }));
+    rerender(inputs({ hold: false }));
+    await flush();
+    expect(result.current.active).toBe(false);
+  });
+  it('設定より先に hold が外れても、設定を読んでから判定する', async () => {
+    let resolve: (v: unknown) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((r) => { resolve = r; })));
+    const { result, rerender } = mount(inputs({ hold: true }));
+    rerender(inputs({ hold: false }));
+    await flush(100);
+    expect(result.current.decided).toBe(false);
+    await act(async () => { resolve({ ok: true, json: async () => ({ tutorialEnabled: true }) }); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.active).toBe(true);
+  });
+  it('hold の間でも手で始められる。外れた後に二重には始まらない', async () => {
+    stubConfig(true);
+    const { result, rerender } = mount(inputs({ hold: true }));
+    await flush();
+    act(() => result.current.start());
+    advanceTo(result, 'create');
+    rerender(inputs({ hold: false }));
+    await flush();
+    expect(result.current.step?.id).toBe('create');
+  });
+  it('hold を渡さない呼び出しは今までどおり（設定を読んだらすぐ判定する）', async () => {
+    stubConfig(true);
+    const { result } = mount(inputs());
+    await flush();
+    expect(result.current.active).toBe(true);
   });
 });
 

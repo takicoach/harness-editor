@@ -1,0 +1,1412 @@
+/* MG is the app theme. The preview and export media pixels use the project colors. */
+:root {
+  color-scheme: dark;
+  --mg-opacity: 85%;
+  /* Center stop of the main bar gradient in public/favicon.svg; interactive states keep its hue and saturation. */
+  --mg-accent: #c9b580;
+  --mg-accent-hover: hsl(from var(--mg-accent) h s calc(l + 7));
+  --mg-accent-active: hsl(from var(--mg-accent) h s calc(l - 12));
+  --mg-accent-disabled: hsl(from var(--mg-accent) h s calc(l - 39));
+  --mg-accent-disabled-ink: #f5f5f5;
+  --mg-on: #080808;
+  --mg-panel: color-mix(in srgb, var(--mg-panel-color, #181818) var(--mg-opacity), transparent);
+  --mg-header: color-mix(in srgb, var(--mg-header-color, #252525) var(--mg-opacity), transparent);
+  --mg-menu: color-mix(in srgb, var(--mg-menu-color, #292929) var(--mg-opacity), transparent);
+  --mg-button: color-mix(in srgb, var(--mg-button-color, #292929) var(--mg-opacity), transparent);
+  --mg-hover: color-mix(in srgb, var(--mg-hover-color, #454545) var(--mg-opacity), transparent);
+  --mg-pressed: color-mix(in srgb, var(--mg-pressed-color, #555) var(--mg-opacity), transparent);
+  --mg-selected: var(--mg-accent);
+  /* Opaque selection surfaces keep at least 3:1 against the idle control. */
+  --mg-choice-fill: color-mix(in srgb, var(--mg-accent) 70%, var(--bg-0));
+  --mg-disabled: color-mix(in srgb, var(--mg-disabled-color, #101010) var(--mg-opacity), transparent);
+  --mg-disabled-ink: #a8a8a8;
+  --mg-line: #515151;
+  --mg-blur: 7px;
+  --mg-pressed-line: #d0d0d0;
+  --mg-source-ink: #b7b7b7;
+  --mg-track-bg: #111;
+  --mg-video: #303942;
+  --mg-speech: #212329;
+  --mg-caption: #393141;
+  --mg-music: #2b3227;
+  --mg-effect: #3c302c;
+  --mg-image: #3c382e;
+  --mg-transition: #3a3039;
+  --mg-marker: #98a499;
+  --mg-snap: #fffdf4;
+  --mg-video-label: #171b1f;
+  --mg-wave-rms: #ccc;
+  --mg-wave-peak: rgba(204, 204, 204, .84);
+  --mg-pattern: #ffffff1c;
+  --mg-meter-base: #090909;
+  --mg-meter-empty: #292929;
+  --mg-marker-outline: transparent;
+
+  --bg-0: #000;
+  --bg-1: #141414;
+  --bg-2: #1e1e1e;
+  --bg-3: #2c2c2c;
+  --bg-4: #414141;
+  --fg-0: #f5f5f5;
+  --fg-1: #d6d6d6;
+  --fg-2: #b7b7b7;
+  --fg-3: #a3a3a3;
+  --border: #3b3b3b;
+
+  --border-focus: var(--mg-accent);
+  --accent: #cbbe9b;
+  --accent-strong: #dcd1b5;
+  --accent-on: #080808;
+  --accent-tint: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-soft: #ffffff29;
+  --accent-2: #d5d5d5;
+  --accent-3: #bfbfbf;
+  --accent-4: #beb08c;
+  --accent-5: #999;
+  --warn-fg: #e5c07b;
+  --warn-on: #141414;
+  --hl-fg: #ffe49e;
+  --danger: #ff9a9a;
+  --danger-soft: #f55a5a24;
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+/* Shared aliases also override the older light theme's more specific defaults. */
+:root, :root[data-theme=light] {
+  --border-strong: var(--mg-line);
+  --stage-bg: #080808;
+  --panel-shadow: none;
+  --audio-fill: var(--mg-speech);
+  --audio-border: var(--border-strong);
+  --ruler-bg-top: var(--bg-2);
+  --ruler-bg-bot: var(--bg-1);
+  --ruler-baseline: var(--border-strong);
+  --wave-rms: var(--mg-wave-rms);
+  --wave-peak: var(--mg-wave-peak);
+  --track-video: var(--mg-video);
+  --track-jimaku: var(--mg-caption);
+  --track-title: var(--mg-caption);
+  --track-telop: var(--mg-caption);
+  --track-image: var(--mg-image);
+  --track-shape: var(--mg-transition);
+  --track-vi: color-mix(in srgb, var(--mg-image), var(--mg-video));
+  --track-bgm: var(--mg-music);
+  --track-se: var(--mg-effect);
+  --scrollbar-thumb: color-mix(in srgb, var(--fg-0) 12%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--fg-0) 22%, transparent);
+}
+
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg-0: #fff;
+  --bg-1: #f5f5f5;
+  --bg-2: #ebebeb;
+  --bg-3: #ddd;
+  --bg-4: #c6c6c6;
+  --fg-0: #121212;
+  --fg-1: #282828;
+  --fg-2: #454545;
+  --fg-3: #5b5b5b;
+  --border: #b7b7b7;
+  --border-focus: var(--accent);
+  --accent: #655324;
+  --accent-strong: #4c3e19;
+  --accent-on: #fff;
+  --accent-soft: #0000001f;
+  --accent-tint: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-2: #585858;
+  --accent-3: #4e4e4e;
+  --accent-4: #685627;
+  --accent-5: #333;
+  --warn-fg: #805500;
+  --warn-on: #fff;
+  --hl-fg: #765000;
+  --danger: #a32020;
+  --danger-soft: #a320201c;
+  --mg-panel-color: #eee;
+  --mg-header-color: #e3e3e3;
+  --mg-button-color: #e2e2e2;
+  --mg-menu-color: #ebebeb;
+  --mg-hover-color: #b0b0b0;
+  --mg-pressed-color: #a2a2a2;
+  --mg-disabled-color: #f4f4f4;
+  --mg-disabled-ink: #666;
+  --mg-line: #989898;
+  --mg-pressed-line: #303030;
+  --mg-track-bg: #eaeaea;
+  --mg-choice-fill: color-mix(in srgb, var(--accent) 86%, var(--bg-0));
+  --mg-accent-disabled: hsl(from var(--mg-accent) h s calc(l + 21));
+  --mg-accent-disabled-ink: var(--mg-on);
+  --mg-video: #b8c2c9;
+  --mg-speech: #c2c2cc;
+  --mg-caption: #b8afbf;
+  --mg-music: #b3c0ac;
+  --mg-effect: #c6b4ad;
+  --mg-image: #c5bda8;
+  --mg-transition: #beb0bc;
+  --mg-marker: #4f5d53;
+  --mg-snap: #141517;
+  --mg-video-label: #e6e9eb;
+  --mg-wave-rms: #25292a;
+  --mg-wave-peak: rgba(37, 41, 42, .85);
+  --mg-pattern: #00000025;
+  --mg-marker-outline: #141517;
+  --mg-meter-base: #f4f4f4;
+  --mg-meter-empty: #ccc;
+}
+
+:root .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density] {
+  --border-focus: var(--mg-accent);
+}
+
+:root :is(.native-workspace,.native-home-app) {
+  background: var(--bg-0);
+  color: var(--fg-0);
+
+  & :is(.native-library,.native-preview,.native-edit-source,.native-right-dock,.native-timeline-panel,.native-tool-column) {
+    background: var(--mg-panel);
+    border-color: var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: none;
+  }
+
+  & :is(.native-header,.native-panel-heading,.native-column-head,.native-timeline-toolbar,.native-transport) {
+    background: var(--mg-header);
+    border-color: var(--border);
+  }
+
+  & .native-edit-source-content > p { color: var(--mg-source-ink); }
+
+  & .native-safe-area-band { background: transparent; }
+
+  & .native-add-menu-list {
+    border: 1px solid var(--mg-line);
+    border-radius: var(--radius-md);
+    background: var(--mg-menu);
+    color: var(--fg-0);
+    backdrop-filter: blur(var(--mg-blur));
+    box-shadow: 0 5px 18px #0009;
+  }
+
+  & .native-tool-column .native-add-menu-list { min-width: 156px; }
+
+  & .fb-orientation { color: var(--fg-1); }
+  & .fb-thumb-inner { background: var(--bg-3); }
+  & :is(.status-transcribe,.status-cut,.status-telop,.status-audio,.status-rendered,.status-activity) {
+    --status-fg: var(--fg-2);
+    --status-bg: var(--bg-3);
+    --status-bd: var(--border);
+  }
+
+  & button:where(.btn-ghost,.btn-secondary,.btn-tonal,.native-seg>button,.native-ai-band,.native-play,.native-add-menu-item) {
+    background: var(--mg-button);
+    color: var(--fg-0);
+    border-color: var(--mg-line);
+    box-shadow: none;
+  }
+
+  & button:where(.btn-ghost,.btn-secondary,.btn-tonal,.native-seg>button,.native-ai-band,.native-play,.native-add-menu-item):enabled:hover {
+    background: var(--mg-hover);
+  }
+
+  & button:where(.btn-ghost,.btn-secondary,.btn-tonal,.native-seg>button,.native-ai-band,.native-play,.native-add-menu-item):enabled:active {
+    background: var(--mg-pressed);
+    box-shadow: inset 0 0 0 2px var(--mg-pressed-line);
+  }
+
+  & :is(.native-seg>button[data-selected=true],.native-tool-column .native-add-menu>button[aria-expanded=true]):enabled {
+    background: var(--mg-choice-fill);
+    color: var(--accent-on);
+  }
+
+  & :is(.btn-primary,.native-play):enabled {
+    border-color: var(--mg-accent);
+    background: var(--mg-selected);
+    color: var(--mg-on);
+    box-shadow: none;
+    outline: 1px solid var(--mg-marker-outline);
+    outline-offset: -1px;
+  }
+
+  & :is(.btn-primary,.native-play):enabled:hover {
+    background: var(--mg-accent-hover);
+    outline: 1px solid var(--mg-accent);
+    outline-offset: 1px;
+    box-shadow: inset 0 0 0 1px var(--mg-marker-outline);
+  }
+
+  & :is(.btn-primary,.native-play):enabled:active {
+    background: var(--mg-accent-active);
+    box-shadow: inset 0 0 0 2px var(--mg-on);
+  }
+
+  & :is(.native-seg>button,.native-header button,.native-tool-column button,.native-preview button,.native-inspector button,.native-ai-band):disabled {
+    opacity: 1;
+    background: var(--mg-disabled);
+    color: var(--mg-disabled-ink);
+    border-color: var(--mg-line);
+    outline: 1px dashed var(--mg-disabled-ink);
+    outline-offset: -3px;
+    box-shadow: none;
+  }
+
+  & .native-seg>button[data-selected=true]:disabled {
+    background: color-mix(in srgb, var(--accent) 9%, var(--mg-disabled));
+  }
+
+  & :is(.native-header .btn-primary,.native-play,.native-ai-band[aria-expanded=false]):disabled {
+    background: var(--mg-accent-disabled);
+    color: var(--mg-accent-disabled-ink);
+    border-color: var(--mg-accent-disabled);
+    outline-color: var(--mg-accent-disabled-ink);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & .native-ai-band { transition: none; transform: none; }
+  }
+
+  & :is(button,input,select,textarea):focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 1px;
+    box-shadow: inset 0 0 0 1px var(--mg-marker-outline);
+  }
+
+  & .native-play::after { display: none; }
+
+  & .native-header :is(.native-save-dirty,.native-save-busy) {
+    color: var(--fg-0);
+    font-weight: 700;
+  }
+  & .native-save-dirty { text-decoration: underline; text-underline-offset: 2px; }
+  & .native-save-dirty .native-save-dot {
+    border-radius: 0;
+    transform: rotate(45deg);
+    background: var(--warn-fg);
+  }
+  & .native-export:has(.native-export-panel) > .btn-primary { outline: 1px solid var(--fg-0); outline-offset: 2px; }
+  & .native-notice[role=alert] {
+    color: var(--danger);
+    font-weight: 700;
+  }
+
+  & .native-timeline:not([data-timeline-chrome]) {
+    /* 試し中（仕上げでは欠片の親 .native-clip-pieces に付く）の注意の枠は消さない。 */
+    & .native-clip.is-selected:not(.native-clip-trial,.native-clip-trial > .native-clip) { outline-color: var(--steel-gold, var(--mg-accent)); }
+    & .native-clip-video .native-clip-name { background: var(--mg-video-label); }
+    & .native-playhead { background: var(--mg-accent); box-shadow: 1px 0 var(--mg-marker-outline); }
+    & .native-playhead > span { border-top-color: var(--mg-accent); filter: drop-shadow(1px 0 var(--mg-marker-outline)); }
+  }
+
+  /* Match the specificity of the light timeline fallback and use the loaded MG palette in both themes. */
+  &[data-panel-layout] .native-timeline[data-timeline-chrome] {
+    --ptl-bg: var(--mg-track-bg);
+    --ptl-sep: var(--border);
+    --ptl-on: var(--border-strong);
+    --ptl-fg: var(--fg-1);
+    --ptl-tick: var(--fg-3);
+    --ptl-accent: var(--mg-accent);
+    --ptl-sel: var(--steel-gold, var(--mg-accent));
+    --ptl-work: var(--mg-marker);
+    --ptl-target: #cecece;
+    --ptl-target-fg: #111;
+    --ptl-lock-on: var(--fg-1);
+    --ptl-lock-target-fg: #1a1a1a;
+    --ptl-lock-dim: var(--fg-3);
+    --ptl-mute: #d1d1d1;
+    --ptl-mute-fg: #111;
+    --ptl-solo: #d1d1d1;
+    --ptl-solo-fg: #111;
+    & .native-ptl-timecode { color: var(--ptl-fg); }
+    & .native-playhead { box-shadow: 1px 0 var(--mg-marker-outline); }
+    & .native-playhead > span { filter: drop-shadow(1px 0 var(--mg-marker-outline)); }
+
+    & .native-track[data-accent] {
+      --ptl-c-fill: var(--track-accent);
+      --ptl-c-fg: var(--fg-0);
+      --wave-rms: var(--mg-wave-rms);
+      --wave-peak: var(--mg-wave-peak);
+    }
+    & .native-track[data-track-role=speech]:not([data-track-color-override]) { --ptl-c-fill: var(--mg-speech); }
+    & .native-track[data-track-role=scene-fade]:not([data-track-color-override]) { --ptl-c-fill: var(--mg-transition); }
+    & .native-track .native-ptl-header {
+      background: color-mix(in srgb, var(--ptl-c-fill) 12%, var(--ptl-bg));
+    }
+
+    & .native-track > .native-clip {
+      --ptl-c-edge: color-mix(in srgb, var(--ptl-c-fill), var(--fg-2) 40%);
+      --ptl-c-sel: color-mix(in srgb, var(--ptl-c-fill), var(--fg-0) 8%);
+      border-radius: 1px;
+    }
+    & .native-track > .native-clip-video { --ptl-c-fill: var(--mg-video); }
+    & .native-clip-video .native-clip-name { background: var(--mg-video-label); }
+    & .native-track > .native-clip-speech { --ptl-c-fill: var(--mg-speech); }
+    & .native-track > :is(.native-clip-title,.native-clip-telop) { --ptl-c-fill: var(--mg-caption); }
+    & .native-clip-telop {
+      background-image: linear-gradient(var(--fg-3), var(--fg-3));
+      background-size: 100% 1px;
+      background-repeat: no-repeat;
+    }
+    & .native-track > .native-clip-music {
+      --ptl-c-fill: var(--mg-music);
+      --wave-rms: var(--mg-music-wave-rms, var(--mg-wave-rms));
+      background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--mg-pattern) 5px 6px);
+    }
+    & .native-track > .native-clip-effect { --ptl-c-fill: var(--mg-effect); border-style: dotted; }
+    & .native-track > .native-clip-image { --ptl-c-fill: var(--mg-image); }
+    & .native-track > .native-clip-scene-fade { --ptl-c-fill: var(--mg-transition); border-style: dashed; }
+    & .native-track[data-track-color-override] > .native-clip { --ptl-c-fill: var(--track-accent); }
+    & .native-track > .native-clip[data-clip-label] {
+      --ptl-c-fill: color-mix(in srgb, var(--clip-label-swatch) 46%, var(--bg-2));
+    }
+    & .native-clip[data-clip-label] .native-clip-name { background: var(--ptl-c-fill); }
+    & .native-clip[data-clip-label]::after {
+      content: "";
+      position: absolute;
+      inset-block-end: 0;
+      inset-inline: 0;
+      block-size: 2px;
+      background: var(--clip-label-swatch);
+      pointer-events: none;
+    }
+    & :is(.native-scene-fade-edge,.native-scene-fade-join) {
+      --accent: color-mix(in srgb, var(--mg-transition), var(--fg-0) 65%);
+    }
+    & .native-track > .native-clip.is-selected:not(.native-clip-trial) {
+      box-shadow: inset 0 0 0 1px var(--steel-gold, var(--mg-accent)), inset 0 0 0 2px var(--mg-marker-outline);
+    }
+
+    & .native-inout { --warn-fg: var(--mg-marker); }
+    & .native-asset-drop-marker { border-color: var(--mg-marker); }
+    & .native-snapline {
+      --accent: var(--mg-snap);
+      width: 2px;
+      box-shadow: 1px 0 var(--bg-0);
+    }
+  }
+
+  & :is(.native-audio-meter,.native-audio-meter-cover) { background: var(--mg-meter-base); }
+  & .native-audio-meter-scale { color: var(--fg-2); }
+  & .native-audio-meter-bar { background: linear-gradient(var(--fg-0), var(--fg-2) 42%, var(--border-strong)); }
+  & .native-audio-meter-peak { background: var(--fg-0); }
+  & .native-audio-meter>.native-audio-meter-clip { background: var(--mg-meter-empty); }
+  & .native-audio-meter>.native-audio-meter-clip[data-clipped=true] { background: var(--danger); }
+}
+
+
+/* Portaled dialogs and common actions share the same surface and emphasis. */
+:root :is(.native-dialog,.preference-dialog,.help-dialog,.tut-bubble,.native-export-panel,.native-view-menu-panel,.native-add-menu-list,.sme-toast) {
+  background: var(--bg-1);
+  border-color: var(--mg-line);
+  color: var(--fg-0);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 5px 18px #0005;
+}
+
+:root .native-export-panel { outline: 1px solid var(--border-strong); }
+:root .native-export-panel:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+:root .native-export-panel :is(legend,label,small) { color: var(--fg-1); }
+
+:root :is(.btn-primary,.home-create-btn,.export-start,.tut-next):enabled {
+  background: var(--mg-accent);
+  color: var(--mg-on);
+  border-color: var(--mg-line);
+}
+:root :is(.btn-primary,.home-create-btn,.export-start,.tut-next):enabled:hover { background: var(--mg-accent-hover); }
+:root :is(.btn-primary,.home-create-btn,.export-start,.tut-next):enabled:active { background: var(--mg-accent-active); }
+
+:root .native-thumbnail-stage {
+  background: var(--bg-3);
+  box-shadow: inset 0 0 0 1px var(--mg-line);
+}
+:root .native-thumbnail-stage .native-thumbnail-surface {
+  outline: 1px solid var(--border-strong);
+}
+:root .native-workspace[data-thumbnail] .native-header-icon[aria-expanded=false][aria-label*="AI"] {
+  background: var(--steel-choice-idle);
+  color: var(--steel-key-ink);
+}
+:root .native-home-app :is(.home-card,.home-top,.home-card-steps) {
+  border-color: var(--border);
+}
+:root .native-home-app :is(.home-card-path,.home-card-link):not(.warn) {
+  color: var(--fg-1);
+}
+:root .native-home-app :is(.home-card-path,.home-card-link) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root .home-card-badge-wrap :is(.status-transcribe,.status-cut,.status-telop,.status-audio,.status-rendered,.status-activity) {
+  --status-fg: var(--fg-1);
+  --status-bg: var(--bg-3);
+  --status-bd: var(--border);
+}
+:root .sme-toast-error { border-color: var(--danger); }
+:root .sme-toast-success { border-color: var(--accent-4); }
+:root :is(.preference-dialog,.native-dialog,.help-dialog,.tut-bubble) [role=alert] { color: var(--danger); }
+:root :is(.native-notice,.native-thumbnail-notice) { border-color: var(--warn-fg); }
+:root .native-notice[role=alert] { border-color: var(--danger); }
+
+@media (forced-colors: active) {
+  :root :is(.native-workspace,.native-home-app) :is(.native-seg>button[data-selected=true],.native-tool-column .native-add-menu>button[aria-expanded=true]):is(:enabled,:disabled) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    --border-focus: CanvasText;
+  }
+  :root :is(.native-workspace,.native-home-app) [data-tip]::after { forced-color-adjust: auto; }
+}
+
+:root[data-reduce-motion] {
+  & .native-ai-band { transition: none; transform: none; }
+}
+
+/* Steel palette from the approved mock, on every tab of the workspace (edit, review, finish, thumbnail; 2026-11-29).
+   The workspace selector lists every tab and two always-present attributes so it keeps the weight (0,4,0) the edit-only
+   selector had; with a bare .native-workspace the base theme and the panel CSS won again (the timecode fell back to 14px).
+   The home (.native-home-app) uses the same palette and parts; its own pieces are in panels/home-steel.css. */
+:root :is(.native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density],.native-home-app,.ai-setup-overlay) {
+  --steel-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='260'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='1' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.07 -0.021'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --steel-sheen: linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,0) 110px);
+  --steel-brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.004 1.1' numOctaves='3' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.26 -0.109'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.004 1.1' numOctaves='3' seed='19'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.5 -0.21'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),linear-gradient(102deg,#121314,#2c2e2f 28%,#18191a 52%,#343637 78%,#131415);
+  /* steelRims.ts swaps this for a 360x120 still. Uses size it with `center / cover` so each button shows the bands, not a blurred top-left corner. */
+  --steel-silver-rim: linear-gradient(100deg,#2c2c2c,#ececec 22%,#4d4d4d 40%,#f7f7f7 58%,#363636 76%,#cccccc);
+  /* The accent is the gold of the app icon's main bar (2026-12-04, the owner's decision): selection and focus lines,
+     the primary plates and their rim. steelRims.ts replaces the rim with a gold liquid-metal still. The playhead stays white. */
+  --steel-gold: #c9b580;
+  --steel-gold-rim: linear-gradient(100deg,#5d4e27,#f6ebcb 22%,#8e7f5c 40%,#fffdf4 58%,#6b5a2e 76%,#c9b580);
+  /* 寸法の段（2026-11-30 の添削 F4・F5）。余白は 4 の倍数の 5 段だけ、ボタンの高さは 3 段だけ。
+     --steel-* の高さと文字はこの段の別名（同じ値を二度書かない）。 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --panel-pad: var(--sp-3);
+  --panel-gap: 6px;
+  --btn-h-tool: 24px;
+  --btn-h-std: 28px;
+  --btn-h-pri: 32px;
+  --hdr-h: 44px;
+  --fs-aux: 11.5px;
+  --fs-body: 13px;
+  --fs-head: 15px;
+  /* Orca の型を取り入れる 束 F0（2026-12-01）: 印の大きさと線、メニュー・縦タブ・帯・一覧の寸法。 */
+  --icon-size: 14px;
+  --icon-size-rail: 16px;
+  --icon-size-dense: 12px;
+  --icon-stroke: 1.6;
+  --menu-radius: 6px;
+  --menu-row: 26px;
+  --rail-w: 40px;
+  --sb-h: 24px;
+  --usage-bar: 48px;
+  --asset-row: 40px;
+  --project-row: 40px;
+  /* 束 C: 案件の一覧の「確認待ち」の点（強い緑・赤は使わない。#c47a00 系）。 */
+  --status-attention: #c47a00;
+  --sel-bg: hsl(0 0% 24%);
+  --steel-pri-top: #eadfba;
+  --steel-pri-bottom: #c9b580;
+  --steel-pri-ink: #141517;
+  --steel-pri-hover-top: #f6ebcb;
+  --steel-pri-hover-bottom: #d8c89c;
+  --steel-pri-active-top: #c9b580;
+  --steel-pri-active-bottom: #b29c63;
+  --steel-pri-off-top: #4a4a4a;
+  --steel-pri-off-bottom: #3a3a3a;
+  --steel-pri-off-ink: #a3a3a3;
+  --steel-small: var(--fs-aux);
+  --steel-body: var(--fs-body);
+  --steel-large: 19px;
+  --steel-h-small: var(--btn-h-tool);
+  --steel-h-body: var(--btn-h-std);
+  --steel-h-large: var(--btn-h-pri);
+  --font-mono: "DIN Alternate", "Avenir Next Condensed", "Helvetica Neue", ui-monospace, monospace;
+  --native-font-sub: var(--steel-small);
+  --native-font-base: var(--steel-body);
+  --native-font-tc: var(--steel-large);
+  --native-list-name: var(--steel-body);
+  --native-list-meta: var(--steel-small);
+  --btn-h: var(--steel-h-body);
+  --btn-h-sm: var(--steel-h-small);
+
+  --bg-0: #020202;
+  --bg-1: #151515;
+  --bg-2: #202020;
+  --bg-3: #2b2b2b;
+  --bg-4: #3a3a3a;
+  --fg-0: #f0f0f0;
+  --fg-1: #e1e1e1;
+  --fg-2: #b4b4b4;
+  --fg-3: #a3a3a3;
+  --text-muted: var(--fg-2);
+  --border: #353535;
+  --border-strong: #686868;
+  --border-focus: var(--steel-gold);
+  --accent: #e1e1e1;
+  --accent-on: #0d0d0d;
+  --accent-strong: #f8f8f8;
+  --accent-soft: #ffffff29;
+  --accent-tint: #ffffff1a;
+  --accent-2: #e1e1e1;
+  --accent-3: #b4b4b4;
+  --accent-4: #e1e1e1;
+  --accent-5: #a3a3a3;
+  --warn-fg: var(--fg-0);
+  --warn-on: var(--bg-0);
+  --hl-fg: var(--fg-0);
+
+  --steel-deck: #0a0a0a;
+  --steel-input: #0a0a0a;
+  --steel-tab-well: #0a0a0a;
+  --steel-tab-idle-ink: #858585;
+  --steel-tab-on-ink: #f5f5f5;
+  --steel-tab-face: #202020;
+  --steel-tab-top: #353535;
+  --steel-choice-idle: #2b2b2b;
+  --steel-choice-on: #0a0a0a;
+  --steel-choice-hover: #3a3a3a;
+  --steel-key-ink: #f0f0f0;
+  --steel-hardware: #dfe2e4;
+  --steel-led: #f7f8f8;
+  --steel-hero-ink: #eef0ef;
+  --stage-bg: #000;
+
+  --mg-accent: #fff;
+  --mg-selected: var(--accent);
+  --mg-accent-hover: var(--accent-strong);
+  --mg-accent-active: var(--accent-3);
+  --mg-accent-disabled: var(--bg-2);
+  --mg-accent-disabled-ink: var(--fg-3);
+  --mg-choice-fill: var(--steel-choice-on);
+  --mg-on: var(--accent-on);
+  --mg-panel: var(--bg-1);
+  --mg-header: var(--bg-2);
+  --mg-menu: var(--bg-2);
+  --mg-button: var(--bg-3);
+  --mg-hover: var(--bg-4);
+  --mg-pressed: var(--steel-deck);
+  --mg-disabled: var(--bg-2);
+  --mg-disabled-ink: var(--fg-3);
+  --mg-line: var(--border);
+  --mg-source-ink: var(--fg-2);
+  --mg-track-bg: var(--steel-deck);
+  --mg-video: #4d4d4d;
+  --mg-speech: #292929;
+  --mg-caption: #505050;
+  --mg-music: #363636;
+  --mg-effect: #303030;
+  --mg-image: #3e3e3e;
+  --mg-transition: #484848;
+  --mg-marker: #b4b4b4;
+  --mg-snap: #f2f2f2;
+  --mg-marker-outline: transparent;
+  --mg-video-label: var(--steel-deck);
+  --mg-meter-base: var(--steel-deck);
+  --mg-meter-empty: var(--bg-3);
+  --mg-wave-rms: #ccc;
+  --mg-wave-peak: rgba(204, 204, 204, .84);
+  --mg-music-wave-rms: #d3d3d3;
+  --track-video: var(--mg-video);
+  --track-title: var(--mg-caption);
+  --track-telop: var(--mg-caption);
+  --track-jimaku: var(--mg-caption);
+  --track-image: var(--mg-image);
+  --track-vi: var(--mg-image);
+  --track-bgm: var(--mg-music);
+  --track-se: var(--mg-effect);
+  --track-shape: var(--mg-image);
+  --shadow-chip: none;
+  --shadow-pop: none;
+  --shadow-fab: none;
+  --panel-shadow: none;
+
+  background: var(--steel-grain), var(--steel-sheen), linear-gradient(180deg,var(--bg-2),var(--bg-0));
+  font-variant-numeric: tabular-nums;
+
+  /* 「AI の準備」は document.body に描かれるので、ここで鋼の変数を当てる（F14: 強い緑を出さない）。
+     重ねの面は後ろのホームを透かす（初回の全画面だけ鋼の地で覆う）。 */
+  &.ai-setup-overlay--first-run { background-color: var(--bg-0); }
+  &.ai-setup-overlay:not(.ai-setup-overlay--first-run) { background: color-mix(in srgb, var(--bg-0) 55%, transparent); }
+  & .ai-setup-dialog { border-color: var(--border-strong); border-radius: 2px; box-shadow: none; }
+  & .ai-setup-rows { border-radius: 2px; }
+  & .ai-setup-mark { border-radius: 2px; }
+  & .ai-setup-row-btn { min-height: var(--btn-h-std); padding-block: 0; }
+  & .ai-setup-actions>button { min-height: var(--btn-h-std); padding-block: 0; border-radius: 2px; }
+
+  & :is(.native-header,.native-library,.native-right-dock,.native-inspector,.native-panel-heading,.native-column-head,
+      .native-tools-vertical,.native-tool-column,.native-edit-source,.native-edit-sequence,.native-timeline-toolbar,.native-transport,.native-audio-meter,.native-source-transport) {
+    background: var(--steel-grain), var(--steel-sheen), linear-gradient(180deg,var(--bg-2),var(--bg-1));
+    background-color: var(--bg-1);
+    border-color: var(--border);
+    border-radius: 2px;
+    box-shadow: none;
+  }
+
+  & :is(.native-header,.native-tool-column,.native-timeline-toolbar,.native-transport,.native-edit-source,.native-column-head)
+      :where(.btn-ghost,.btn-secondary,.btn-tonal,.native-toggle,.native-transport-icon,.native-add-menu>button,.native-add-bar>button) {
+    min-height: var(--steel-h-body);
+    background: var(--mg-button);
+    color: var(--fg-0);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    box-shadow: none;
+    font-size: var(--steel-body);
+  }
+
+  & .native-seg { background: var(--steel-tab-well); border: 0; border-radius: 2px; box-shadow: none; }
+  & .native-seg:not(.native-tools-vertical)>button {
+    min-height: var(--steel-h-body);
+    background: transparent;
+    color: var(--steel-tab-idle-ink);
+    border: 1px solid transparent;
+    border-radius: 2px;
+    box-shadow: none;
+    font-size: var(--steel-body);
+    font-weight: 400;
+  }
+  /* タブの hover は下線ではなく文字を明るくするだけ（F14）。 */
+  & .native-seg:not(.native-tools-vertical)>button:enabled:hover { color: var(--steel-tab-on-ink); }
+  & .native-seg:not(.native-tools-vertical)>button[data-selected=true]:enabled {
+    background: linear-gradient(180deg,var(--steel-tab-top),var(--steel-tab-face));
+    background-color: var(--steel-tab-face);
+    color: var(--steel-tab-on-ink);
+    font-weight: 700;
+    text-decoration: none;
+  }
+  & .native-header-center .native-seg>button { height: var(--steel-h-body); }
+  & :is(.native-tools-vertical>button,.native-add-menu>button,.native-toggle[aria-pressed],.native-track-toggle,.native-ptl-target,.native-ptl-lock) {
+    position: relative;
+    min-height: var(--steel-h-body);
+    background: var(--steel-choice-idle);
+    color: var(--steel-key-ink);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    box-shadow: none;
+    font-size: var(--steel-body);
+  }
+  & :is(.native-tools-vertical>button,.native-add-menu>button,.native-toggle[aria-pressed],.native-track-toggle,.native-ptl-target,.native-ptl-lock):enabled:hover {
+    background: var(--steel-choice-hover);
+    box-shadow: none;
+  }
+  & :is(.native-tools-vertical>button[data-selected=true],.native-add-menu>button[aria-expanded=true],.native-track-toggle[aria-pressed=true],.native-ptl-target[aria-pressed=true],.native-ptl-lock[aria-pressed=true]):enabled {
+    background: var(--steel-choice-on);
+  }
+  & button:disabled:not(:focus-visible) {
+    background: var(--mg-disabled);
+    color: var(--mg-disabled-ink);
+    outline: none;
+    border-color: var(--border);
+    box-shadow: none;
+  }
+  & .native-seg:not(.native-tools-vertical)>button:disabled { background: transparent; border-color: transparent; }
+  /* 欄のタブは文字のボタンなので標準の 28px（F4）。並べ方の切替（アイコンだけ）は工具の 24px。 */
+  & .native-seg:is(.native-library-tabs,.native-dock-tabs,.native-material-tabs,.native-material-source)>button {
+    min-height: var(--btn-h-std);
+    height: var(--btn-h-std);
+    font-size: var(--fs-aux);
+  }
+  & [data-material-view-controls] .native-seg>button {
+    min-height: var(--btn-h-tool);
+    height: var(--btn-h-tool);
+    font-size: var(--fs-aux);
+  }
+  & :is(.native-tools-vertical>button[data-selected=true],.native-tool-column .native-add-menu>button[aria-expanded=true],
+      .native-timeline-toolbar .native-toggle[aria-pressed=true],.native-asset-audition[aria-pressed=true],
+      .native-track-toggle[aria-pressed=true],.native-ptl-target[aria-pressed=true],.native-ptl-lock[aria-pressed=true])::before {
+    content: "";
+    position: absolute;
+    inset: 3px auto auto 3px;
+    display: block;
+    width: 4px;
+    height: 4px;
+    margin: 0;
+    border: 0;
+    transform: none;
+    background: var(--steel-led);
+    pointer-events: none;
+  }
+  & .native-timeline-toolbar .native-toggle-icon[aria-pressed] svg { fill: none; stroke: currentColor; stroke-width: 1.4; }
+
+  & :is(.native-library-actions>button,.native-asset-trash) {
+    position: relative;
+    min-height: var(--btn-h-std);
+    height: var(--btn-h-std);
+    padding: 0 var(--sp-2);
+    background: var(--steel-choice-idle);
+    color: var(--steel-key-ink);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    box-shadow: none;
+    font-size: var(--steel-small);
+    font-weight: 500;
+  }
+  & :is(.native-library-actions>button,.native-asset-trash):enabled:hover { background: var(--steel-choice-hover); }
+  & :is(.native-library-actions>button,.native-asset-trash):disabled { background: var(--mg-disabled); color: var(--mg-disabled-ink); }
+  & .native-tool-column .native-tools-vertical>button { min-height: 0; }
+  & .native-timeline-toolbar .native-add-bar>button {
+    height: var(--btn-h-std);
+    min-height: var(--btn-h-std);
+    font-size: var(--fs-aux);
+  }
+  & :is(.native-track-toggle,.native-track-tool,.native-ptl-lock,.native-ptl-target,.native-transport-icon,.native-timecode-entry,.native-preview-tools button,
+      .native-timeline-toolbar .native-toggle-icon) {
+    min-height: var(--steel-h-small);
+    font-size: var(--steel-small);
+  }
+  & :is(.native-tool-column .native-tools-vertical>button,
+      .native-timeline-toolbar .native-toggle-icon,.native-preview-tools button,.native-transport-icon) {
+    height: var(--steel-h-small);
+  }
+  & :is(.native-brand,.native-project-title,.native-project-list .fb-item-name,.native-project-list .fb-section-title,
+      .native-edit-asset-columns,.native-number-field>.native-property>span) {
+    font-size: var(--fs-body);
+  }
+  /* 見出しは 15px、本文は 13px（F5）。入れ子の節（動きのカタログ）の見出しは本文の大きさ。 */
+  & :is(.native-panel-heading,.native-inspector-section>h3>button,.native-export-heading>strong) { font-size: var(--fs-head); }
+  & .native-inspector-section .native-inspector-section>h3>button { font-size: var(--fs-body); }
+  & :is(.native-project-list .fb-item-meta,.native-ruler>span,.native-ptl-timecode,.native-audio-meter-scale,.native-caption-time,.native-caption-count) {
+    font-size: var(--steel-small);
+  }
+  & .native-inspector-section>h3>button { min-height: var(--steel-h-body); }
+  /* 文字のボタンは標準の 28px（F4）。styles.css の .help-nav-btn は上下の余白で 26px になっていた。 */
+  & .help-nav-btn { min-height: var(--btn-h-std); padding-block: 0; }
+  /* アイコンだけのボタンは工具の 24px 角（F4）。上の帯・工具の列の共通の 28px より後に置いて勝たせる。 */
+  /* 主ボタンの高さは 32px ちょうど（.btn の上下の余白で 34px になっていた）。 */
+  & :is(.home-create-btn,.slides-home-head>.btn-primary) { padding-block: 0; }
+  /* 上の帯の「書き出し」は大きさを変えない（持ち主の決まり）。共通のボタンの左右の余白を 8px にしたので、ここだけ元の 10px を保つ。 */
+  & .native-header .native-export>.btn-primary { padding: 0 10px; }
+  /* 文字のボタン・選ぶ欄は標準の 28px（F4）。アイコンだけの「表示」（トラックの見出しの設定など）は工具の 24px のまま。 */
+  & :is(select:not([multiple],[size]),.native-export-presets>button,.native-view-menu>.btn-secondary:not(.native-toggle-icon),.native-left-panel-tabs-more,.native-library-actions>select,.native-material-filters>select) {
+    min-height: var(--btn-h-std);
+    height: var(--btn-h-std);
+    padding-block: 0;
+  }
+  & :is(.native-monitor-options .native-monitor-select,.native-timecode-entry) { min-height: var(--btn-h-tool); height: var(--btn-h-tool); padding-block: 0; }
+  & :is(.native-header-icon,.native-export-heading>button:last-child) { width: var(--btn-h-tool); height: var(--btn-h-tool); min-height: var(--btn-h-tool); padding: 0; }
+  /* 追加の工具の列の「図形」は包み（.native-add-menu）の中にあり、上の共通の 28px（min-height）に負けて 1 つだけ 28px になっていた。ほかの 5 つと同じ 24px 角に揃える（F4）。 */
+  & :is(.native-add-bar.is-vertical,.native-preview-content[data-low] .native-add-bar) .native-add-menu>button { width: var(--btn-h-tool); height: var(--btn-h-tool); min-height: var(--btn-h-tool); padding: 0; }
+  /* F11: 欄の畳むボタンと、畳んだレールの開くボタンは同じ形（工具の 24px 角・アイコンだけ・面は透明）。欄の見出しの行の共通のボタンの面より後に置いて勝たせる。 */
+  & :is(.native-column-collapse,.native-column-rail-open) { width: var(--btn-h-tool); height: var(--btn-h-tool); min-height: var(--btn-h-tool); padding: 0; background: transparent; border-color: transparent; color: var(--fg-2); }
+  & :is(.native-column-collapse,.native-column-rail-open):hover:not(:disabled) { background: var(--mg-button); border-color: var(--border); color: var(--fg-0); }
+  /* 押せる選択肢は、選んでいない間は普通の太さ。選ぶと明るい面＋太字（F14）。 */
+  & button[aria-pressed=false]:not(.native-toggle,.native-track-toggle,.native-ptl-target,.native-ptl-lock) { font-weight: 400; }
+
+  & :is(input:not([type=range],[type=checkbox],[type=radio],[type=file]),select,textarea) {
+    background: var(--steel-input);
+    color: var(--fg-0);
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+    box-shadow: none;
+  }
+  & :is(input[type=checkbox],input[type=radio],input[type=range]) { accent-color: var(--accent); }
+  & :is(input[type=number],input[type=range],.native-timecode,.native-timecode-total,.native-ptl-timecode,.native-ruler,.native-audio-meter-scale,.native-asset-meta,.native-source-transport output) {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  & input[type=range] { appearance: none; background: transparent !important; }
+  & input[type=range]::-webkit-slider-runnable-track { height: 3px; background: var(--border-strong); }
+  & input[type=range]::-webkit-slider-thumb {
+    appearance: none;
+    width: 8px;
+    height: 14px;
+    margin-top: -5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+    background: repeating-linear-gradient(0deg,transparent 0 2px,#777 2px 3px), var(--steel-hardware);
+    box-shadow: none;
+  }
+  & .native-switch-track { width: 38px; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--steel-deck); box-shadow: none; }
+  & .native-switch .native-switch-knob { width: 16px; height: 12px; top: 2px; border-radius: 2px; background: var(--steel-hardware); box-shadow: none; }
+  & .native-switch[data-checked=true] .native-switch-track { background: var(--steel-choice-on); }
+  & .native-switch[data-checked=true] .native-switch-knob { transform: translateX(16px); }
+  & .native-switch[data-checked=true] .native-switch-track::before {
+    content: ""; position: absolute; inset: 5px auto auto 5px; width: 5px; height: 5px; background: var(--steel-led);
+  }
+
+  & :is(button,input,select,textarea,.native-switch-track,.native-switch-knob,.native-play-icon), & [data-tip]::after {
+    animation: none;
+    transition: none;
+    text-shadow: none;
+  }
+  & :is(button,input,select,textarea):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; box-shadow: none; }
+  /* The focus ring is the gold line on every focusable element, also on those that are not form controls (clips, resizers, list rows, switches). */
+  & :focus-visible, & .native-switch input:focus-visible + .native-switch-track { outline-color: var(--border-focus); }
+  & :is(.btn-ghost,.btn-secondary,.btn-tonal,.btn-primary,.native-play,.native-toggle,.native-seg>button):enabled:active {
+    transform: none;
+    box-shadow: none;
+  }
+  & :is(.native-file-drop,.native-import-frame,.native-safe-area-frame,.native-safe-area-band,.native-finish-gap-red.is-preview,.native-finish-gap-empty) { border-style: solid; }
+  & .native-file-drop { border-radius: 2px; box-shadow: none; animation: none; }
+  & .native-timeline[data-timeline-chrome] :is(.native-clip-effect,.native-clip-scene-fade) { border-style: solid; }
+
+  & .native-timeline[data-timeline-chrome] {
+    --native-clip-label-height: 16px;
+
+    & .native-track > .native-clip {
+      --ptl-c-sel: color-mix(in srgb,var(--ptl-c-fill),#fff 22%);
+      --native-filmstrip-inset: var(--native-clip-label-height) 0 1px;
+      --native-filmstrip-opacity: .86;
+    }
+    & .native-track > .native-clip.is-selected:not(.native-clip-trial) { box-shadow: none; }
+    & .native-clip.native-clip-trial { outline-style: solid; }
+    & .native-clip-name {
+      width: 100%;
+      height: var(--native-clip-label-height);
+      line-height: 14px;
+      margin: 0;
+      padding: 1px var(--sp-1,4px);
+      border-radius: 0;
+      background: transparent;
+    }
+    & .native-clip.is-selected .native-clip-name { font-weight: 700; }
+    & .native-clip-name:has(>[data-native-clip-speed]) { display: flex; align-items: center; gap: var(--sp-1,4px); }
+    & [data-native-clip-title] { overflow: hidden; text-overflow: ellipsis; }
+    & [data-native-clip-speed] { flex: none; font-family: var(--font-mono); }
+    & [data-native-filmstrip-time] { clip-path: inset(0 1px 0 0); }
+
+    & [data-native-overlap-transition] {
+      position: absolute;
+      /* 名札（名前と速度の %）を横切らない。クリップの上端 1px＋枠 1px＋名札の下から、クリップの下端まで。 */
+      top: calc(2px + var(--native-clip-label-height));
+      bottom: 1px;
+      z-index: 3;
+      pointer-events: none;
+      background: repeating-linear-gradient(135deg,color-mix(in srgb,var(--fg-0) 68%,transparent) 0 1px,transparent 1px 4px);
+    }
+
+    & .native-waveform {
+      bottom: 1px;
+      max-height: max(0px,calc(100% - var(--native-clip-label-height) - 1px));
+      container: clip-waveform / size;
+    }
+    & .native-waveform-status {
+      left: min(7px,10%);
+      right: 1px;
+      bottom: 0;
+      max-height: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 12px;
+      color: var(--ptl-c-fg);
+    }
+    & button.native-waveform-status { right: auto; max-width: 90%; }
+    & .native-waveform-status .task-progress { gap: var(--sp-1,4px); }
+    & .native-waveform-status .task-progress-ring { width: 6px; height: 6px; flex-basis: 6px; background: currentColor; }
+    & .native-waveform-status .task-progress-ring svg { display: none; }
+    & .native-waveform-status .task-progress-copy > span { line-height: 12px; overflow: hidden; text-overflow: ellipsis; }
+    @container clip-waveform (height < 12px) {
+      & .native-waveform-status .task-progress-copy { display: none; }
+    }
+    @media (forced-colors: active) {
+      & [data-native-overlap-transition] {
+        forced-color-adjust: none;
+        background: repeating-linear-gradient(135deg,CanvasText 0 1px,transparent 1px 4px);
+      }
+    }
+  }
+
+  /* 銀の縁の板。時刻の表示は黒い板のまま、主ボタンはテーマで面を替える（F15: ダークは白い板、ライトは黒い板）。
+     縁（--steel-silver-rim、steelRims.ts が差し替える）・形・角丸 5px は替えない。 */
+  & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,[data-steel-play],[data-steel-primary],.native-timecode,[data-steel-clock]) {
+    --steel-plate-top: #151515;
+    --steel-plate-bottom: #050505;
+    --steel-plate-ink: var(--steel-hero-ink);
+    background: linear-gradient(180deg,var(--steel-plate-top),var(--steel-plate-bottom)) padding-box, var(--steel-silver-rim) center / cover border-box;
+    background-color: var(--steel-plate-top);
+    color: var(--steel-plate-ink);
+    border: 2px solid transparent;
+    border-radius: 5px;
+    box-shadow: none;
+    text-shadow: none;
+  }
+  & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,[data-steel-play],[data-steel-primary]) {
+    --steel-plate-top: var(--steel-pri-top);
+    --steel-plate-bottom: var(--steel-pri-bottom);
+    --steel-plate-ink: var(--steel-pri-ink);
+    background: linear-gradient(180deg,var(--steel-plate-top),var(--steel-plate-bottom)) padding-box, var(--steel-gold-rim) center / cover border-box;
+    background-color: var(--steel-plate-top);
+    min-height: var(--btn-h-pri);
+    font-size: var(--fs-body);
+  }
+  & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,[data-steel-play],[data-steel-primary]):enabled:hover { --steel-plate-top: var(--steel-pri-hover-top); --steel-plate-bottom: var(--steel-pri-hover-bottom); }
+  & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,[data-steel-play],[data-steel-primary]):enabled:active { --steel-plate-top: var(--steel-pri-active-top); --steel-plate-bottom: var(--steel-pri-active-bottom); }
+  & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,[data-steel-play],[data-steel-primary]):not(:focus-visible) { outline: none; }
+  & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,[data-steel-play],[data-steel-primary]):disabled { --steel-plate-top: var(--steel-pri-off-top); --steel-plate-bottom: var(--steel-pri-off-bottom); --steel-plate-ink: var(--steel-pri-off-ink); background: linear-gradient(180deg,var(--steel-plate-top),var(--steel-plate-bottom)) padding-box, var(--steel-silver-rim) center / cover border-box; background-color: var(--steel-plate-top); outline: 0; }
+  & :is(.native-play,[data-steel-play]) { width: var(--btn-h-pri); height: var(--btn-h-pri); min-height: var(--btn-h-pri); margin: 0 var(--sp-1); }
+  & [data-steel-primary] { padding: 0 var(--sp-3); font-weight: 700; }
+  & .native-export-start>button[data-steel-primary] { width: 100%; }
+  & .native-header .native-export:has(.native-export-panel)>.btn-primary:not(:focus-visible) { outline: none; }
+  & :is(.native-timecode,[data-steel-clock]) { display: inline-block; padding: 1px var(--sp-1,4px); font-size: var(--steel-large); line-height: 1; white-space: nowrap; }
+  & .native-timecode-frames { color: inherit; font-size: var(--steel-body); }
+
+  & .native-ai-band[data-steel-ai] {
+    isolation: isolate;
+    justify-content: center;
+    min-height: var(--steel-h-large);
+    margin-block: 4px;
+    padding: 0 var(--sp-3,12px);
+    gap: var(--sp-2,8px);
+    border: 0;
+    border-radius: 5px;
+    transform: none;
+    box-shadow: none;
+  }
+  & .native-ai-band[data-steel-ai][aria-expanded=false] {
+    flex: 0 0 auto;
+    width: fit-content;
+    min-width: 98px;
+    background: var(--steel-gold-rim) center / cover;
+    background-color: #0a0a0a;
+    color: var(--steel-hero-ink);
+    outline: none;
+    box-shadow: none;
+  }
+  /* The AI rim is 4px (2.5px read as a hairline on the MacBook Air, 2026-11-29). The button keeps its size; the plate shrinks. */
+  & .native-ai-band[data-steel-ai][aria-expanded=false]::before {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border-radius: 1px;
+    z-index: -1;
+    background: var(--steel-brushed);
+  }
+  & [data-steel-ai-rim] { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; z-index: -2; pointer-events: none; }
+  & .native-ai-band[data-steel-ai] > strong { font: 700 22px/1 var(--font-mono); letter-spacing: .04em; }
+  & .native-ai-band[data-steel-ai] span {
+    padding-left: var(--sp-2,8px);
+    font-size: var(--steel-small);
+    font-weight: 500;
+    letter-spacing: .14em;
+    border-left: 1px solid #5a5a5a;
+  }
+  & .native-ai-band[data-steel-ai]:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+
+  @media (forced-colors: active) {
+    & :is(.native-seg:not(.native-tools-vertical)>button[data-selected=true],.native-tools-vertical>button[data-selected=true],.native-add-menu>button[aria-expanded=true],.native-toggle[aria-pressed=true],.native-track-toggle[aria-pressed=true],.native-ptl-target[aria-pressed=true],.native-ptl-lock[aria-pressed=true],.native-asset-audition[aria-pressed=true]):enabled {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+      --border-focus: CanvasText;
+      --steel-led: HighlightText;
+    }
+    & :is(.native-header .native-export>.btn-primary,.home-create-btn,.slides-home-head>.btn-primary,.native-play,.native-timecode,[data-steel-play],[data-steel-clock],.native-ai-band[data-steel-ai]) {
+      background: ButtonFace;
+      color: ButtonText;
+      border: 1px solid ButtonText;
+    }
+    & [data-steel-ai-rim], & .native-ai-band[data-steel-ai]::before { display: none; }
+    & .native-switch[data-checked=true] .native-switch-track {
+      forced-color-adjust: none;
+      color: HighlightText;
+      background: Highlight;
+      --steel-led: HighlightText;
+      --steel-hardware: HighlightText;
+    }
+  }
+}
+
+/* The edit tab and the home show no red (the mock). Review, finish and thumbnail keep the theme's red for cuts and
+   warnings (the finish tab's cut frame and closed-gap line use --danger). */
+:root :is(.native-workspace.native-mode-edit,.native-home-app) {
+  --danger: var(--fg-0);
+  --danger-soft: var(--accent-tint);
+}
+
+:root[data-theme=light] :is(.native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density],.native-home-app,.ai-setup-overlay) {
+  /* 束 C O14（2026-12-01）: ライトは白黒の 4 段。地 100%・欄 96%・上に乗る面 100%・乗せた時 93%・境目 90%（強い境目 83%）。
+     粒の重ね・白い光沢・地のグラデーションは使わない（下の & の規則で平らな面にする）。モニター（プレビュー）の周りだけ 58% の灰。 */
+  --steel-grain: none;
+  --steel-sheen: none;
+  --monitor-surround: hsl(0 0% 58%);
+  --bg-0: #fff;
+  --bg-1: #f5f5f5;
+  --bg-2: #fff;
+  --bg-3: #ededed;
+  --bg-4: #e5e5e5;
+  --fg-0: #0a0a0a;
+  --fg-1: #262626;
+  --fg-2: #696969;
+  --fg-3: #707070;
+  --border: #e5e5e5;
+  --border-strong: #d4d4d4;
+  --border-focus: var(--steel-gold);
+  --steel-gold: #655324;
+  --accent: #0a0a0a;
+  --accent-on: #fff;
+  --accent-strong: #262626;
+  --accent-soft: #0000001a;
+  --accent-tint: #0000000f;
+  --accent-2: #4d4d4d;
+  --accent-3: #696969;
+  --accent-4: #262626;
+  --accent-5: #8a8a8a;
+  --mg-button: var(--bg-2);
+  --mg-hover: var(--bg-3);
+
+  --sel-bg: hsl(0 0% 91%);
+  /* 主ボタンはライトでも黒い板のまま。 */
+  --steel-pri-top: #151515;
+  --steel-pri-bottom: #050505;
+  --steel-pri-ink: #eadfba;
+  --steel-pri-hover-top: #333;
+  --steel-pri-hover-bottom: #050505;
+  --steel-pri-active-top: #0a0a0a;
+  --steel-pri-active-bottom: #050505;
+  --steel-pri-off-top: #262626;
+  --steel-pri-off-bottom: #050505;
+  --steel-pri-off-ink: #b4b4b4;
+  --steel-deck: #ebebeb;
+  --steel-input: #fff;
+  --steel-tab-well: #ededed;
+  --steel-tab-idle-ink: #696969;
+  --steel-tab-on-ink: #0a0a0a;
+  --steel-tab-face: #fff;
+  --steel-tab-top: #fff;
+  --steel-choice-idle: #fff;
+  --steel-choice-on: #e8e8e8;
+  --steel-choice-hover: #ededed;
+  --steel-key-ink: #0a0a0a;
+  --steel-led: #0a0a0a;
+  --steel-hardware: #262626;
+  --stage-bg: var(--monitor-surround);
+
+  /* タイムラインの段と色の札は今の濃淡のまま（クリップの見分けを保つ）。 */
+  --mg-accent: #0a0a0a;
+  --mg-source-ink: #0a0a0a;
+  --mg-track-bg: #cbcbcb;
+  --mg-video: #a9a9a9;
+  --mg-speech: #cfcfcf;
+  --mg-caption: #e4e4e4;
+  --mg-music: #bcbcbc;
+  --mg-effect: #d9d9d9;
+  --mg-image: #d8d8d8;
+  --mg-transition: #c2c2c2;
+  --mg-marker: #474747;
+  --mg-snap: #262626;
+  --mg-meter-base: #fff;
+  --mg-meter-empty: #d4d4d4;
+  --mg-wave-rms: #292929;
+  --mg-wave-peak: rgba(41, 41, 41, .84);
+  --mg-music-wave-rms: var(--mg-wave-rms);
+
+  background: var(--bg-0);
+  & :is(.native-header,.native-library,.native-right-dock,.native-inspector,.native-panel-heading,.native-column-head,
+      .native-tools-vertical,.native-tool-column,.native-edit-source,.native-edit-sequence,.native-timeline-toolbar,.native-transport,.native-audio-meter,.native-source-transport) {
+    background: var(--bg-1);
+  }
+}
+
+/* Orca の型を取り入れる 束 F0（2026-12-01）: 印（Icon.tsx）・ツールチップの層（ui/TooltipLayer.tsx）・キーの札（ui/KeyCombo.tsx）・AI の印（AiMark.tsx。色分けした丸）。
+   印の規則は詳細度 0（:where）。既存の「.foo svg { width }」が勝ち、無い所だけ --icon-size・--icon-stroke に従う（width 属性と同じ強さ）。 */
+:where(svg.ui-icon) { width: var(--icon-size, 14px); height: var(--icon-size, 14px); stroke-width: var(--icon-stroke, 1.6); flex: none; }
+/* 作業中の回る印は状態表示なので動かしてよい。アニメーションを減らす設定と OS の設定では止める。 */
+.ui-icon-spin { animation: ui-icon-spin 1s linear infinite; }
+@keyframes ui-icon-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui-icon-spin { animation: none; } }
+:root[data-reduce-motion] .ui-icon-spin { animation: none; }
+
+/* ツールチップ: 地は文字色・文字は地の色（反転）。body 直下に出るので鋼の節の変数は届かない。ここで両方のテーマの値を持つ。動きなし。 */
+:root { --tooltip-bg: #f0f0f0; --tooltip-fg: #0a0a0a; }
+:root[data-theme="light"] { --tooltip-bg: #0a0a0a; --tooltip-fg: #ffffff; }
+.ui-tooltip {
+  position: fixed; z-index: 2147483000; pointer-events: none; display: inline-flex; align-items: center; gap: 6px;
+  max-width: min(320px, calc(100vw - 8px)); padding: 3px 7px; border-radius: 4px;
+  background: var(--tooltip-bg); color: var(--tooltip-fg);
+  font: 500 11.5px/1.35 system-ui, -apple-system, "Hiragino Sans", sans-serif; white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .18); transition: none; animation: none;
+}
+.ui-tooltip-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* キーの札。メニューの右端（地の上）とツールチップの中（反転の上）の両方で読める色にする。 */
+.ui-kbd-combo { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.ui-kbd {
+  display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 3px;
+  background: color-mix(in srgb, currentColor 6%, transparent); color: inherit; opacity: .78;
+  font: 500 11.5px/1 system-ui, -apple-system, "Hiragino Sans", sans-serif; font-variant-numeric: tabular-nums;
+}
+.ui-tooltip .ui-kbd { opacity: .72; }
+
+/* AI の印（Claude・Codex・Antigravity）: 色分けした丸（各社のロゴは使わない。2026-12-01 持ち主の決定）。大きさは width・height 属性。
+   色は各社のブランド色をまねない落ち着いた暖色・青・紫。ダーク・ライトそれぞれ --bg-0〜4 と選択の面に 3:1 以上（AiMark.test.tsx が測る）。 */
+:root {
+  --ai-dot-on-dark-claude: #d29a6c;
+  --ai-dot-on-dark-codex: #86a3dc;
+  --ai-dot-on-dark-antigravity: #ab97d8;
+  --ai-dot-claude: var(--ai-dot-on-dark-claude);
+  --ai-dot-codex: var(--ai-dot-on-dark-codex);
+  --ai-dot-antigravity: var(--ai-dot-on-dark-antigravity);
+}
+:root[data-theme=light] {
+  --ai-dot-claude: #8e5228;
+  --ai-dot-codex: #38599c;
+  --ai-dot-antigravity: #634a99;
+}
+.ai-mark { display: inline-block; flex: none; vertical-align: middle; overflow: visible; }
+.ai-mark[data-tool=claude] { color: var(--ai-dot-claude); }
+.ai-mark[data-tool=codex] { color: var(--ai-dot-codex); }
+.ai-mark[data-tool=antigravity] { color: var(--ai-dot-antigravity); }
+/* 縦タブの「AI に頼む」（native-restoration.css）の板はライトのテーマでも暗い鋼なので、丸はいつも暗い地の色にする。 */
+.native-activity-ai .ai-mark {
+  --ai-dot-claude: var(--ai-dot-on-dark-claude);
+  --ai-dot-codex: var(--ai-dot-on-dark-codex);
+  --ai-dot-antigravity: var(--ai-dot-on-dark-antigravity);
+}
+
+/* ── タイムラインの濃淡と背景の透過（2026-12-01 持ち主の調整値。正本は .sdd/tl-contrast/DECISIONS.md） ──
+   鋼の作業画面の Harness 配置のタイムライン（.native-timeline:not([data-timeline-chrome])）と外枠（上の帯・下の帯・左右の欄）。
+   Track の「トラック」配置（data-timeline-chrome）の段とクリップは範囲外（色は native-track-timeline.css のまま）。
+   段の種類の色は --track-* と同じ 9 つの名前（NativeTimeline が段ごとに --tone-face／--tone-edge を var(--tone-<名前>-face/edge) で渡す）:
+   video＝映像、jimaku＝字幕、title＝題字、telop＝補足、image＝図解、vi＝図解の下敷き、shape＝顔隠し、bgm＝原音、se＝効果音。
+   背景の透過（:root[data-glass]、Mac のデスクトップ版だけ）は、外枠・左右の欄・段・名前欄・目盛の地だけを 83% にする。
+   モニター・クリップ・文字・メニュー・ダイアログ・入力欄・ホームと設定の地は不透明のまま。 */
+:root .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density] {
+  --tone-lane: #050505;
+  --tone-lane-alt: #141415;
+  --tone-band: #0f0f10;
+  --tone-label: #070808;
+  --tone-label-fg: #c4c4c4;
+  --tone-sep: #343537;
+  --tone-ruler-fg: #cdcdcd;
+  --tone-tick: #28282a;
+  --tone-clip-fg: #c5c5c5;
+  --tone-wave: #b6b6b7;
+  --tone-edge-neutral: #606266;
+  --tone-chrome: #111212;
+  --tone-chrome-solid: #111212;
+  --tone-chrome-fg: #dbdbdc;
+  --tone-chrome-fg2: #a0a0a0;
+  --tone-playhead: #ebebeb;
+  --tone-sel: #c9b580;
+  --tone-avgap: 3px;
+  --tone-video-face: #23292f;  --tone-video-edge: #546573;
+  --tone-jimaku-face: #23272f; --tone-jimaku-edge: #546073;
+  --tone-title-face: #27232f;  --tone-title-edge: #5e5573;
+  --tone-telop-face: #2d2329;  --tone-telop-edge: #6f5563;
+  --tone-image-face: #2d2a25;  --tone-image-edge: #6f6758;
+  --tone-vi-face: #2d2825;     --tone-vi-edge: #6f6258;
+  --tone-shape-face: #2d232a;  --tone-shape-edge: #6f5566;
+  --tone-bgm-face: #232c2f;    --tone-bgm-edge: #546b73;
+  --tone-se-face: #2d2725;     --tone-se-edge: #6f6058;
+}
+:root[data-theme=light] .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density] {
+  --tone-lane: #e5e5e6;
+  --tone-lane-alt: #d0d1d2;
+  --tone-band: #dadbdc;
+  --tone-label: #dddedf;
+  --tone-label-fg: #545455;
+  --tone-sep: #b0b2b5;
+  --tone-ruler-fg: #606061;
+  --tone-tick: #bbbcbf;
+  --tone-clip-fg: #222323;
+  --tone-wave: #6b6c6e;
+  --tone-edge-neutral: #818388;
+  --tone-chrome: #dfe0e1;
+  --tone-chrome-solid: #dfe0e1;
+  --tone-chrome-fg: #222222;
+  --tone-chrome-fg2: #595a5a;
+  --tone-playhead: #111111;
+  --tone-sel: #655324;
+  --tone-video-face: #afb8c0;  --tone-video-edge: #758694;
+  --tone-jimaku-face: #afb6c0; --tone-jimaku-edge: #758194;
+  --tone-title-face: #b4b0c0;  --tone-title-edge: #7e7794;
+  --tone-telop-face: #bcb0b8;  --tone-telop-edge: #8e7785;
+  --tone-image-face: #bcb9b3;  --tone-image-edge: #8e887b;
+  --tone-vi-face: #bcb7b3;     --tone-vi-edge: #8e837b;
+  --tone-shape-face: #bcb0b9;  --tone-shape-edge: #8e7788;
+  --tone-bgm-face: #afbbc0;    --tone-bgm-edge: #758b94;
+  --tone-se-face: #bcb6b3;     --tone-se-edge: #8e817b;
+}
+/* 透過の入: 地の 4 つと外枠を 83%、区切り線を 93%（調整ページの値）。--tone-chrome-solid（モニターの周り）は不透明のまま。 */
+:root[data-glass] .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density] {
+  --tone-lane: rgb(5 5 5 / .83);
+  --tone-lane-alt: rgb(20 20 21 / .83);
+  --tone-band: rgb(15 15 16 / .83);
+  --tone-label: rgb(7 8 8 / .83);
+  --tone-chrome: rgb(17 18 18 / .83);
+  --tone-sep: rgb(52 53 55 / .93);
+}
+:root[data-theme=light][data-glass] .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density] {
+  --tone-lane: rgb(229 229 230 / .83);
+  --tone-lane-alt: rgb(208 209 210 / .83);
+  --tone-band: rgb(218 219 220 / .83);
+  --tone-label: rgb(221 222 223 / .83);
+  --tone-chrome: rgb(223 224 225 / .83);
+  --tone-sep: rgb(176 178 181 / .93);
+}
+/* 窓が透明になるので、透過の入では根元の地を塗らない。ただし作業画面を描いている間だけ（ホーム・読み込み中は根元の地が見えるように）。
+   ホーム・設定・ダイアログは自分の地を不透明に塗る。 */
+:root[data-glass]:has(.native-workspace), :root[data-glass]:has(.native-workspace) body, :root[data-glass]:has(.native-workspace) #root { background: transparent; }
+
+/* :root:root で鋼のライトの規則（:root[data-theme=light] …）と同じ重さ以上にし、ファイルの後ろに置いて勝たせる。 */
+:root:root .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density] {
+  background: var(--tone-chrome-solid);
+
+  /* 外枠: 上の帯・下の帯・左右の欄・縦タブ。中の見出しは外枠の地を透かす（透過の時に 83% が二重に重ならないように）。 */
+  & :is(.native-header,.native-status-bar,.native-library,.native-right-dock,.native-activity-bar,.native-tool-column) {
+    background: var(--tone-chrome);
+    color: var(--tone-chrome-fg);
+    --fg-2: var(--tone-chrome-fg2);
+    --fg-3: var(--tone-chrome-fg2);
+    --text-muted: var(--tone-chrome-fg2);
+    border-color: var(--tone-sep);
+  }
+  & :is(.native-library,.native-right-dock,.native-tool-column) :is(.native-panel-heading,.native-column-head,.native-inspector,.native-tools-vertical) { background: transparent; }
+  /* モニター（映像の周り）は透かさない。 */
+  & :is(.native-preview,.native-edit-source,.native-edit-sequence) { background: var(--tone-chrome-solid); border-color: var(--tone-sep); }
+  & .native-timeline-panel { background: transparent; border-color: var(--tone-sep); }
+  & .native-timeline-panel:has(> .native-timeline:not([data-timeline-chrome])) :is(.native-timeline-toolbar,.native-timeline-footer) {
+    background: var(--tone-chrome);
+    color: var(--tone-chrome-fg);
+    --fg-2: var(--tone-chrome-fg2);
+    --fg-3: var(--tone-chrome-fg2);
+    border-color: var(--tone-sep);
+  }
+
+  & .native-timeline:not([data-timeline-chrome]) {
+    --wave-rms: var(--tone-wave);
+    --wave-peak: color-mix(in srgb, var(--tone-wave) 55%, transparent);
+    background: var(--tone-lane);
+
+    & :is(.native-ruler,.native-track,.native-cut-lane,.native-edit-notes-board) { background: var(--tone-row-paint, var(--tone-row)); border-bottom: 1px solid var(--tone-sep); }
+    & .native-ruler { --tone-row: var(--tone-lane); }
+    & .native-ruler > span { color: var(--tone-ruler-fg); border-left-color: var(--tone-tick); }
+    & .native-ruler-minor { background: var(--tone-tick); }
+    & .native-track { --tone-row: var(--tone-lane); }
+    & .native-track:nth-child(even of .native-track) { --tone-row: var(--tone-lane-alt); }
+    & :is(.native-cut-lane,.native-edit-notes-board) { --tone-row: var(--tone-band); }
+    & .native-track-label { background: var(--tone-label); color: var(--tone-label-fg); border-right-color: var(--tone-sep); }
+    & :is(.native-cut-lane,.native-edit-notes-board) > .native-track-label { background: var(--tone-band); }
+    & .native-ruler-label { color: var(--tone-label-fg); }
+    /* 映像と音の間のすき間 3px（段の高さは変えず、最初の音の段の上端に区切り線の色で描く）。再生位置の線（z-index 4）より下、
+       名前欄（5）の下は名前欄が自分で描く。 */
+    & .native-track-visual + .native-track-audio::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: var(--tone-avgap);
+      background: var(--tone-sep);
+      z-index: 3;
+      pointer-events: none;
+    }
+    & .native-track-visual + .native-track-audio > .native-track-label { box-shadow: inset 0 var(--tone-avgap) var(--tone-sep); }
+
+    & .native-clip {
+      background: var(--tone-face, var(--tone-video-face));
+      border-color: var(--tone-edge, var(--tone-edge-neutral));
+      color: var(--tone-clip-fg);
+    }
+    & :is(.native-clip-name,.native-clip-link) { color: var(--tone-clip-fg); }
+    & .native-density-lane svg { color: var(--tone-edge, var(--tone-edge-neutral)); }
+    /* 選んだクリップは面を変えずに枠（縁 1px＋内側 1px）。 */
+    /* 試し中（仕上げでは欠片の親 .native-clip-pieces に付く）の注意の枠は消さない。 */
+    & .native-clip.is-selected:not(.native-clip-trial,.native-clip-trial > .native-clip) {
+      outline: none;
+      border-color: var(--tone-sel);
+      box-shadow: inset 0 0 0 1px var(--tone-sel);
+    }
+    & .native-playhead { width: 1px; background: var(--tone-playhead); box-shadow: none; }
+    & .native-playhead > span { border-top-color: var(--tone-playhead); filter: none; }
+  }
+}
+/* Harness 配置＋背景を透かすの、横に送った量（段の地に使う）と名前欄の下へ回り込んだ分の切り幅。toneScrollClip.ts が読む要素
+   （段・時間軸の描画）にだけ書く。どちらも子へ受け継がない値: 前は送り量を中身（.native-timeline-content）に受け継ぐ値として書いていて、
+   スクロールのたびに中身の全要素の見た目の計算がやり直しになっていた（.sdd/tl-gpu/AUDIT.md §3 の B）。--tone-clip-left は初期値なし
+   （書かれる前は下の規則の代わりの式＝送り 0 の時の値）。 */
+@property --tone-scroll-left { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --tone-row-paint { syntax: '*'; inherits: false; }
+@property --tone-clip-left { syntax: '*'; inherits: false; }
+/* 始めの画面（読み込み中・引き継ぎ前）では透かさない。:has(.native-start) で選ぶと、下の規則が全部「:has() の結果しだい」になり、
+   タイムラインの要素を 1 つ出し入れするたびに Chrome が数千の要素の見た目を計算し直す（300 本で 1 回 20〜35ms）。属性で見分ける（NativeWorkspace.tsx）。 */
+:root:root[data-glass] .native-workspace:is(.native-mode-review,.native-mode-edit,.native-mode-finish)[data-panel-layout][data-density]:not([data-native-start]) {
+  background: transparent;
+  & .native-timeline:not([data-timeline-chrome]) {
+    /* 地は段が塗る。段の並びより下の余りは中身が、中身より右の余り（広い窓・縮小時）はここが塗る
+       （NativeTimeline が --tone-rows-bottom・--tone-content-w を渡す。local で中身と一緒に動き、段と重ならない）。 */
+    background: linear-gradient(to right, transparent var(--tone-content-w, 100%), var(--tone-lane) 0) local;
+    /* 段の地は名前欄の下を塗らない（83% が二重に重ならないように）。名前欄は横に送っても左に留まるので、送った量（--tone-scroll-left）だけずらす。 */
+    & :is(.native-ruler,.native-track,.native-cut-lane,.native-edit-notes-board) {
+      --tone-row-paint: linear-gradient(to right, transparent calc(var(--tone-scroll-left) + var(--native-track-label-w, 132px)), var(--tone-row) 0);
+    }
+    & .native-timeline-content {
+      background: linear-gradient(transparent var(--tone-rows-bottom, 100%), var(--tone-lane) 0);
+    }
+    /* 横に送って名前欄（83%）の下へ回り込んだクリップ・コマ絵・波形・目盛・再生位置・指示の点などを、名前欄の右端
+       （中身の座標で 送った量＋名前欄の幅）で切る（名前欄の下には窓の後ろだけが透ける）。切り幅は toneScrollClip.ts が書く
+       （右端−要素の左端。--tone-x は各要素の左端、toneX.ts）。上下右は切らない（再生位置の三角・枠の影）。 */
+    & [style*="--tone-x"] {
+      clip-path: inset(-100vh -100vw -100vh var(--tone-clip-left, calc(var(--native-track-label-w, 132px) - var(--tone-x))));
+    }
+    /* 接合部の ▼（フェードの設定）は自分の幅の半分だけ左へずらして描く（native.css の translateX(-50%)）。切り幅は要素の箱の座標で数えるので、
+       --tone-x（接合の位置）から箱の左端までの半分を足す。 */
+    & .native-scene-fade-join[style*="--tone-x"] {
+      clip-path: inset(-100vh -100vw -100vh calc(var(--tone-clip-left, calc(var(--native-track-label-w, 132px) - var(--tone-x))) + 50%));
+    }
+    /* 指示の一覧を開いている間は段（隠れている）の下端ではなく、一覧の下端から塗る。一覧は中身の最後の行で、その下は中身の
+       下の余白（native.css の padding-bottom）だけなので、そこを塗る（一覧の帯と二重にしない）。 */
+    & .native-timeline-content:has(> .native-edit-notes-board) {
+      background: none;
+      &::after { content: ""; position: absolute; inset: auto 0 0; height: var(--sp-4,16px); background: var(--tone-lane); pointer-events: none; }
+    }
+  }
+}
+
+/* ライトのホームと設定の画面も編集画面の外枠と同じ灰色（2026-12-01 持ち主の追加の決定）。地は外枠の #dfe0e1、
+   欄・カード・行は #d0d1d2〜#e5e5e6 の段（明るい段 #e5e5e6 が浮く面、暗い段が押した・選んだ面）。補助の文字は #545455 で
+   いちばん暗い段の上でもコントラスト 4.5 以上。ダークは変えない。透過の入でもこの 2 画面は不透明のまま。
+   鋼のライトの規則（:root[data-theme=light] :is(…作業画面…, .native-home-app, …) ＝ 0,6,0）と同じ重さにしてファイルの後ろで勝たせる。
+   設定（.nsp）は作業画面の中にも描かれるので、上で計算済みの別名（--text-muted・--mg-*）もここで計算し直す。 */
+:root:root[data-theme=light] :is(.native-home-app.native-home-app.native-home-app,.nsp.nsp.nsp) {
+  --bg-0: #dfe0e1;
+  --bg-1: #e5e5e6;
+  --bg-2: #e5e5e6;
+  --bg-3: #d6d7d8;
+  --bg-4: #d0d1d2;
+  --fg-2: #545455;
+  --fg-3: #545455;
+  --border: #c9cacc;
+  --border-strong: #b0b2b5;
+  --sel-bg: #d0d1d2;
+  --steel-deck: #d6d7d8;
+  --steel-input: #e5e5e6;
+  --steel-tab-well: #d6d7d8;
+  --steel-tab-idle-ink: #545455;
+  --steel-tab-face: #e5e5e6;
+  --steel-tab-top: #e5e5e6;
+  --steel-choice-idle: #e5e5e6;
+  --steel-choice-on: #d0d1d2;
+  --steel-choice-hover: #dadbdc;
+  --mg-meter-base: #e5e5e6;
+  --text-muted: var(--fg-2);
+  --mg-panel: var(--bg-1);
+  --mg-header: var(--bg-2);
+  --mg-menu: var(--bg-2);
+  --mg-button: var(--bg-2);
+  --mg-hover: var(--bg-3);
+  --mg-pressed: var(--steel-deck);
+  --mg-disabled: var(--bg-2);
+  --mg-disabled-ink: var(--fg-3);
+  --mg-line: var(--border);
+  --mg-choice-fill: var(--steel-choice-on);
+  --mg-accent-disabled: var(--bg-2);
+  --mg-accent-disabled-ink: var(--fg-3);
+  --mg-source-ink: var(--fg-0);
+}
+:root:root[data-theme=light] .native-home-app.native-home-app.native-home-app { background: var(--bg-0); }

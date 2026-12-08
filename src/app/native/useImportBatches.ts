@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {useEventChannelWithSync} from '../eventBus';
 import type {SequenceDocument} from '../../core/sequence/model';
-import type {ImportBatchView,ImportItemView} from '../../shared/importBatches';
+import type {ImportBatchView,ImportItemView,ImportPlacement} from '../../shared/importBatches';
 import {cancelImportBatch,createImportBatch} from './api';
 import {importFrames,unplacedConfirmedImports,type ImportFrame} from './importFrames';
 import {forgetImportSeconds,importSeconds,noteImportSeconds,subscribeImportSeconds,takeOverImportSeconds} from './importSeconds';
@@ -82,8 +82,8 @@ export function useImportBatches(projectId:string,options:{ready:boolean;confirm
     setBatches(list=>list.some(batch=>batch.batchId===view.batchId)?list:[...list,view]);
   },[]);
   /** この画面で束を作る（自分の束＝準備完了で自動確定）。並べ順はサーバが受付時に固定する。 */
-  const start=useCallback(async(input:{mode:'link'|'copy';items:Array<{key:string;name:string;path?:string}>;seconds?:ReadonlyMap<string,number>}):Promise<ImportBatchView>=>{
-    const generation=epoch.current,view=await createImportBatch(projectId,{requestId:crypto.randomUUID(),mode:input.mode,origin:'ui',items:input.items});
+  const start=useCallback(async(input:{mode:'link'|'copy';placement?:ImportPlacement;items:Array<{key:string;name:string;path?:string}>;seconds?:ReadonlyMap<string,number>}):Promise<ImportBatchView>=>{
+    const generation=epoch.current,view=await createImportBatch(projectId,{requestId:crypto.randomUUID(),mode:input.mode,origin:'ui',placement:input.placement,items:input.items});
     // 作る間に案件が変わったら、次の案件の束としては覚えない（送信の合図も作らない＝送らない）。送信の合図は画面から送るコピーの束だけ。
     if(generation===epoch.current){if(input.mode==='copy')uploads.current.set(view.batchId,new AbortController());remember(view,input.seconds);}
     return view;

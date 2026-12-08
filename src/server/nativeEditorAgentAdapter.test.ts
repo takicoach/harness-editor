@@ -12,13 +12,16 @@ import {editorChangeSetSchema} from '../shared/editorCommands';
 import {sequenceContentBytes} from '../core/sequence/validate';
 import type {SequenceDocument} from '../core/sequence/model';
 import {rational as r} from '../core/sequence/time';
+import {createHash} from 'node:crypto';
+import {applySequenceCommand} from '../core/sequence/commands';
+import {applyNativeAgentEdit} from '../core/sequence/nativeAgentCommands';
 
 const folders:string[]=[];afterEach(()=>{for(const folder of folders.splice(0))rmSync(folder,{recursive:true,force:true});});
-function fixture(){
+function fixture(prepare:(doc:SequenceDocument)=>SequenceDocument=doc=>doc){
  const root=mkdtempSync(join(tmpdir(),'native-agent-'));folders.push(root);const directory=join(root,'case');mkdirSync(directory);
- const doc:SequenceDocument={schemaVersion:2,id:'document',name:'AI編集',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:120,background:'#000',
+ const doc:SequenceDocument=prepare({schemaVersion:2,id:'document',name:'AI編集',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:120,background:'#000',
    assets:[],tracks:[{id:'text',name:'字幕',kind:'visual',enabled:true}],clips:[{id:'caption',name:'字幕',trackId:'text',startFrame:0,durationFrames:120,
-     clock:{offset:r(0),rate:r(1),duration:r(120)},content:{kind:'telop',data:{text:'元の字幕'}}}],transcripts:[],transitions:[],ducking:{enabled:false,strength:'mid'}};
+     clock:{offset:r(0),rate:r(1),duration:r(120)},content:{kind:'telop',data:{text:'元の字幕'}}}],transcripts:[],transitions:[],ducking:{enabled:false,strength:'mid'}});
  const saved=new SequenceStore(directory);saved.save({document:doc,executionId:'initial',expectedSavedRevision:null});
  const service=new SequenceService(),adapter=createNativeEditorAgentAdapter(root,service),operations=new EditorOperationStore(join(root,'operations.json'),'server');
  const broker=new EditorAgentService(operations,id=>{if(id!=='case')throw new Error('PROJECT_MISMATCH');},Date.now,15000,
@@ -28,8 +31,8 @@ function fixture(){
    revision:sequenceEditorRevision(state.sessionId,state.document.revision),dirty:state.dirty,saving:false,humanBusy:false,
    ...(!state.dirty?{scriptEditingHash:state.savedContentHash}:{}),elements:sequenceEditorTargets(state.document)}});};
  heartbeat();const initial=service.open(directory);
- const request=()=>editorChangeSetSchema.parse({schemaVersion:1,projectId:'case',operationId:'cut-one',baseRevision:sequenceEditorRevision(initial.sessionId,0),changes:[],
-   sequence:{documentId:'document',commands:[{type:'ripple-delete',startFrame:30,endFrame:60}]}});
+ const request=(commands:unknown[]=[{type:'ripple-delete',startFrame:30,endFrame:60}])=>editorChangeSetSchema.parse({schemaVersion:1,projectId:'case',operationId:'cut-one',baseRevision:sequenceEditorRevision(initial.sessionId,0),changes:[],
+   sequence:{documentId:'document',commands}});
  return {root,directory,saved,service,adapter,operations,broker,credentials,heartbeat,initial,request};
 }
 it('dry-runs the same edit without changing live data, saved content, or operation history',()=>{
@@ -74,4 +77,17 @@ it('rejects mixed edit families, unverified broker evidence, and a sequence requ
  const f=fixture(),input=f.request();expect(()=>f.operations.enqueue(input)).toThrow(/REVIEW_UNAVAILABLE/);
  expect(()=>editorChangeSetSchema.parse({...input,changes:[{type:'set_telop_text',elementId:'caption',before:'元',after:'新',sourceFrameRange:{start:0,end:120}}]})).toThrow();
  const wrong=structuredClone(input);wrong.sequence!.documentId='other';expect(()=>f.broker.validate('browser',wrong)).toThrow();
+});
+
+it('validate の afterHash は、編集指示の「対応済み」でも operationId を aiRunId に入れた内容と一致する',()=>{
+ const AT='2026-10-16T01:02:03.000Z';
+ const f=fixture(doc=>{
+  let d=applySequenceCommand(doc,{type:'add-edit-note',text:'直して',frame:10,at:AT});
+  return {...applySequenceCommand(d,{type:'set-edit-note-status',noteId:d.editNotes![0]!.id,status:'requested',requestId:'enr-1',version:1}),revision:0};
+ });
+ const noteId=f.initial.document.editNotes![0]!.id;
+ const input=f.request([{type:'set-edit-note-status',noteId,requestId:'enr-1',version:1,status:'ai-done',summary:'直した'}]);
+ const expected=applyNativeAgentEdit(f.initial.document,input.sequence,{operationId:'cut-one'});
+ expect(expected.editNotes![0]!.aiRunId).toBe('cut-one');
+ expect(f.broker.validate('browser',input).nativeEvidence?.afterHash).toBe(createHash('sha256').update(sequenceContentBytes(expected)).digest('hex'));
 });

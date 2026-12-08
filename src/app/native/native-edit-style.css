@@ -1,0 +1,675 @@
+/* src/app/native/native-edit-style.css
+   編集タブの配置（Harness / 追加の編集配置）まわりの見た目。追加の編集配置の時の部品と並び、初回の案内。 */
+
+/* 工具は常に一列。狭い段では縦にスクロールできる。 */
+.native-tool-column {
+  position:relative;z-index:13;
+  min-width:0;min-height:0;display:flex;flex-direction:column;padding:var(--sp-1,4px) var(--sp-1,4px);
+  background:var(--bg-1);border:1px solid var(--border);border-radius:var(--radius-md);
+}
+.native-tool-column .native-tools-vertical {
+  display:grid;grid-template-columns:24px;justify-content:center;align-content:start;gap:2px;
+  padding:0;border:0;background:transparent;min-height:0;overflow-y:auto;
+  overscroll-behavior:contain;scrollbar-width:none;
+}
+.native-tool-column .native-tools-vertical>button {
+  width:24px;height:24px;min-height:0;padding:0;display:grid;place-items:center;border-radius:var(--radius-sm)
+}
+/* 既定の並びでは、編集・描画・表示の境目に少し余白を置く。 */
+.native-tools-vertical > :is([data-tool-slot=slip-slide]+[data-tool-slot=shape],[data-tool-slot=mask]+[data-tool-slot=navigation]) {
+  margin-block-start:4px;
+}
+.native-tool-column .native-tools-vertical>button:has(.native-tool-group-mark) {position:relative}
+.native-tool-group-mark {
+  position:absolute;inset:auto 2px 2px auto;width:5px;height:5px;
+  background:currentColor;clip-path:polygon(100% 0,100% 100%,0 100%);
+  pointer-events:none;
+}
+.native-timeline-toolbar .native-add-bar {margin-inline-start:auto;padding:0;flex:none;border:0;background:transparent}
+.native-workspace[data-panel-layout=track] .native-timeline-toolbar .native-add-bar>button {height:var(--btn-h-std,28px);min-height:var(--btn-h-std,28px);padding:0 var(--sp-2,8px)}
+
+/* 組み込みの操作アイコンは小さな単色の線に揃える。映像や素材の図柄には当てない。 */
+.native-workspace[data-panel-layout] :where(.native-header,.native-library,.native-preview,.native-right-dock,.native-tool-column,.native-timeline-panel)
+  button svg[aria-hidden=true][viewBox="0 0 24 24"] {
+  width:14px;height:14px;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;
+}
+
+/* Harness のグリッドでは、ラッパーの中の従来のパネルをそのままグリッド項目にする。 */
+.native-edit-monitors,.native-edit-program,.native-edit-sequence {display:contents}
+
+/* 追加の編集配置は上段と下段で幅を別々に割り当てる。 */
+.native-workspace[data-panel-layout=track] .native-main {
+  --native-edit-divider:var(--native-gap,6px);
+  --native-edit-tool-width:36px;
+  --native-edit-tools-start:calc(var(--native-left) + var(--native-edit-divider));
+  --native-edit-sequence-start:calc(var(--native-edit-tools-start) + var(--native-edit-tool-width) + var(--native-edit-divider));
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(200px,1fr) var(--native-edit-divider) var(--native-bottom,280px);
+}
+.native-workspace[data-panel-layout=track] .native-edit-monitors {
+  grid-area:1/1;
+  display:grid;
+  grid-template-columns:minmax(0,34fr) minmax(0,44fr);
+  grid-template-rows:minmax(0,1fr);
+  gap:var(--native-edit-divider);
+  margin-inline-start:calc(var(--native-left) + var(--native-edit-divider));
+  margin-inline-end:calc(var(--native-right) + var(--native-edit-divider));
+  min-width:0;
+}
+.native-workspace[data-panel-layout=track] .native-edit-monitors[data-compact] {
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+  row-gap:var(--sp-1,4px);
+}
+.native-edit-monitor-tabs {grid-area:1/1}
+.native-edit-monitor-tabs>button {min-height:var(--btn-h-std,28px);padding-block:0}
+.native-workspace[data-panel-layout=track] .native-edit-program {display:flex;min-width:0;min-height:0}
+.native-edit-program>.native-preview {flex:1}
+.native-edit-monitors[data-compact] :is(.native-edit-program,.native-edit-source) {grid-area:2/1}
+/* F9: タブが名前を示すので、欄の見出しの「プログラム」「素材プレビュー」は重ねて出さない（変更案・ソースなどの状態名は残す） */
+.native-edit-monitors[data-compact] .native-panel-heading > [data-monitor-title] {display:none}
+.native-edit-monitors [data-hidden] {visibility:hidden}
+.native-edit-source {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+  background:var(--bg-1);
+  border:1px solid var(--border);
+  border-radius:12px;
+  box-shadow:var(--panel-shadow);
+}
+.native-edit-source .native-panel-heading {
+  flex-basis:28px;
+  height:28px;
+  padding-inline:var(--sp-2,8px);
+  font-size:12px;
+}
+.native-edit-source .native-header-icon {width:var(--btn-h-tool,24px);height:var(--btn-h-tool,24px)}
+.native-edit-source-content {
+  flex:1;
+  min-height:0;
+  display:grid;
+  grid-template:minmax(0,1fr)/minmax(0,1fr);
+  place-items:center;
+  overflow:hidden;
+  margin:8px;
+  border-radius:7px;
+  background:var(--stage-bg);
+}
+.native-edit-source-content :is(img,video) {width:100%;height:100%;object-fit:contain}
+.native-edit-source-content audio {width:min(100%,360px)}
+.native-edit-source-content p {padding:var(--sp-2,8px);color:var(--fg-2);text-align:center}
+.native-edit-source-name {padding:var(--sp-1,4px) var(--sp-2,8px) var(--sp-2,8px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.native-workspace[data-panel-layout=track] .native-right-dock {grid-area:1/1;justify-self:end;width:var(--native-right)}
+.native-workspace[data-panel-layout=track] .native-resizer-right {
+  grid-area:1/1;
+  justify-self:end;
+  width:var(--native-edit-divider);
+  margin-inline-end:var(--native-right);
+}
+/* F9（2026-11-30 の添削）: プログラムと素材プレビューは常にタブで 1 枚。空いた左上の分、左の一覧と素材を上から下まで伸ばす。
+   上段のプレビューと下段のタイムラインは、どちらも左の一覧の右から始まる。 */
+.native-workspace[data-panel-layout=track] .native-resizer-bottom {grid-area:2/1;margin-inline-start:calc(var(--native-left) + var(--native-edit-divider))}
+.native-workspace[data-panel-layout=track] .native-library {grid-area:1/1/4/2;justify-self:start;width:var(--native-left)}
+.native-workspace[data-panel-layout=track] .native-resizer-left {
+  grid-area:1/1/4/2;
+  justify-self:start;
+  width:var(--native-edit-divider);
+  margin-inline-start:var(--native-left);
+}
+.native-workspace[data-panel-layout=track] .native-tool-column {
+  grid-area:3/1;
+  justify-self:start;
+  width:var(--native-edit-tool-width);
+  margin-inline-start:var(--native-edit-tools-start);
+}
+.native-workspace[data-panel-layout=track] .native-edit-sequence {
+  grid-area:3/1;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
+  min-width:0;
+  margin-inline-start:var(--native-edit-sequence-start);
+}
+.native-workspace[data-panel-layout=track] .native-edit-sequence[data-audio-meter] {
+  grid-template-columns:minmax(0,1fr) auto;
+  column-gap:var(--native-edit-divider);
+}
+.native-workspace[data-panel-layout=track] .native-timeline-panel {grid-area:1/1;min-width:0}
+.native-workspace[data-panel-layout=track] .native-column-collapse {display:none}
+
+/* パネル見出しのタブと、プレビューの操作部。 */
+.native-workspace[data-panel-layout=track] :is(.native-library-tabs,.native-material-tabs) {padding-top:2px}
+.native-left-panel-tabs {
+  display:flex;
+  flex:1;
+  min-width:0;
+  align-items:stretch;
+}
+.native-left-panel-tabs-viewport {
+  flex:1;
+  min-width:0;
+  overflow-x:auto;
+  scrollbar-width:none;
+}
+.native-left-panel-tabs-viewport > .native-library-tabs {
+  width:max-content;
+  min-width:100%;
+  padding-inline:var(--sp-1,4px);
+  flex-wrap:nowrap;
+}
+.native-left-panel-tabs-viewport > .native-library-tabs > button {padding-inline:var(--sp-2,8px)}
+.native-left-panel-tabs-viewport > .native-library-tabs > button[draggable=true] {cursor:grab}
+.native-left-panel-tabs-more {
+  flex:none;
+  min-width:26px;
+  min-height:0;
+  padding:0 var(--sp-1,4px);
+  border-radius:0;
+  border-block-end:1px solid var(--border);
+  font-size:17px;
+}
+.native-workspace[data-panel-layout=track] :is(.native-library-tabs,.native-material-tabs,.native-dock-tabs)>button {
+  min-height:24px;
+  padding-block:2px;
+}
+.native-workspace[data-panel-layout=track] .native-preview .native-panel-heading {
+  flex-basis:28px;
+  height:28px;
+  padding-inline:var(--sp-2,8px);
+  font-size:12px;
+}
+.native-workspace[data-panel-layout=track] .native-preview-tools .native-header-icon {width:var(--btn-h-tool,24px);height:var(--btn-h-tool,24px)}
+.native-workspace[data-panel-layout=track] .native-preview .native-transport {min-height:36px;padding:0 var(--sp-2,8px)}
+.native-workspace[data-panel-layout=track] .native-preview .native-transport-icon {width:26px;height:26px}
+.native-workspace[data-panel-layout=track] .native-preview .native-play {width:28px;height:28px}
+.native-workspace[data-panel-layout=track] .native-preview .native-play svg {width:16px;height:16px}
+.native-workspace[data-panel-layout=track] .native-preview .native-timecode {font-size:14px}
+.native-workspace[data-panel-layout=track] .native-library :is(.native-project-list,.fb-list,.native-material-content)::-webkit-scrollbar {
+  width:12px;
+  height:12px;
+}
+
+/* プロジェクトと素材は、名前と詳細を横に並べた一覧。 */
+.native-workspace[data-panel-layout=track] .native-header-center .native-seg>button {font-size:14px}
+.native-workspace[data-panel-layout=track] .native-library {
+  --native-list-row:24px;
+  --native-list-name:12px;
+  --native-list-meta:11px;
+}
+/* 案件の一覧の行は native-studio.css（F1: 編集タブと仕上げタブで同じ形）。 */
+
+.native-workspace[data-panel-layout=track] .native-material-content[data-material-source=project]:not([hidden]) {
+  display:flex;
+  flex-direction:column;
+}
+.native-workspace[data-panel-layout=track] .native-material-content[data-material-source=project]>:not(.native-asset-list) {flex-shrink:0}
+.native-workspace[data-panel-layout=track] .native-material-content[data-material-source=project] .native-asset-list {min-height:48px}
+@media (max-height:820px) {
+  .native-workspace[data-panel-layout=track] .native-material-content[data-material-source=project] {overflow-y:auto}
+  .native-workspace[data-panel-layout=track] .native-material-content[data-material-source=project] .native-asset-list {flex:1 0 96px}
+}
+.native-workspace[data-panel-layout=track] .native-material-source-row {padding:0 var(--sp-2,8px)}
+.native-workspace[data-panel-layout=track] .native-material-source-row .native-seg>button {min-height:24px;padding-block:2px}
+.native-workspace[data-panel-layout=track] .native-library-actions {padding:var(--sp-1,4px) var(--sp-2,8px);gap:var(--sp-1,4px)}
+.native-workspace[data-panel-layout=track] .native-library-actions>button {min-height:24px;padding:2px var(--sp-1,4px);font-size:12px}
+.native-workspace[data-panel-layout=track] [data-material-view-controls] {
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+}
+.native-workspace[data-panel-layout=track] [data-material-view-controls] > select {min-width:0;width:100%}
+.native-workspace[data-panel-layout=track] .native-library-hint {padding:var(--sp-1,4px) var(--sp-2,8px);line-height:16px}
+.native-workspace[data-panel-layout=track] .native-material-content .native-caption-list {flex:0 0 auto;max-height:72px}
+.native-material-filters {display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1,4px);padding:var(--sp-1,4px) var(--sp-2,8px)}
+.native-material-filter-group > summary {padding:2px var(--sp-2,8px);cursor:pointer;font-size:var(--native-list-meta)}
+.native-material-filter-group:not([data-compact]) > summary {display:none}
+.native-material-filters input {flex:1 1 108px;min-width:0}
+.native-material-filters summary {cursor:pointer;font-size:var(--native-list-meta)}
+.native-material-filters details[open] {flex-basis:100%}
+.native-material-filters details button {margin-inline-start:4px}
+.native-asset-list[data-asset-view=details] {--native-material-grid-width:456px}
+.native-asset-list[data-asset-view=details] :is(.native-asset-row,.native-edit-asset-columns,.native-material-folder,.native-asset-luts) {min-width:max(100%,var(--native-material-grid-width))}
+.native-asset-list[data-asset-view=details] .native-material-folder-items {padding-inline:0}
+.native-asset-list[data-asset-view=details] .native-material-folder {border-inline:0}
+.native-material-cells {display:grid;align-items:center;gap:var(--sp-1,4px);text-align:left;font-variant-numeric:tabular-nums}
+.native-material-cells > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.native-material-cells > span[data-material-column=name] {font-size:var(--native-list-name);font-weight:500}
+.native-edit-asset-columns {
+  position:sticky;top:0;z-index:2;height:20px;padding:0 85px 0 calc(var(--sp-1,4px) + 1px);font-size:12.5px;
+  border-bottom:1px solid var(--border);background:var(--bg-2);color:var(--fg-2);
+}
+.native-edit-asset-columns button {
+  border:0;background:transparent;color:inherit;text-align:left;padding:0;white-space:nowrap;cursor:pointer;font-size:inherit;
+}
+.native-asset-list[data-asset-view=details] [data-native-image-size] {position:absolute;inline-size:1px;block-size:1px;opacity:0;pointer-events:none}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset-row {
+  height:var(--native-list-row);
+  margin:0;
+}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset {
+  height:var(--native-list-row);
+  min-height:0;
+  grid-template-columns:36px minmax(0,1fr);
+  gap:var(--sp-1,4px);
+  padding:1px 108px 1px var(--sp-1,4px);
+  line-height:16px;
+}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset-type {width:36px;height:16px;font-size:var(--native-list-meta)}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset-body {
+  grid-auto-flow:column;
+  grid-template-columns:minmax(0,1fr);
+  align-items:center;
+  gap:var(--sp-1,4px);
+}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset-body strong {font-size:var(--native-list-name);font-weight:500}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset-meta {font-size:var(--native-list-meta)}
+.native-workspace[data-panel-layout=track] .native-asset-list .native-asset-place {
+  opacity:1;
+  pointer-events:auto;
+  transform:translate(0,-50%);
+  min-height:20px;
+  padding:1px var(--sp-1,4px);
+  font-size:var(--native-list-meta);
+  line-height:16px;
+}
+
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=details] .native-asset {
+  display:block;padding:1px 84px 1px var(--sp-1,4px);font-size:var(--native-list-meta);
+}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill,minmax(102px,1fr));
+  align-content: start;
+  gap: var(--sp-1,4px);
+  padding-block: var(--sp-1,4px);
+}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset-row {height: auto; min-width: 0}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset-head {width: 100%}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset {
+  width: 100%;
+  height: auto;
+  min-height: 68px;
+  grid-template-columns: minmax(0,1fr);
+  justify-items: center;
+  padding: var(--sp-1,4px);
+}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset-type {width: 48px;height: 26px}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset-body {display:block;width:100%;text-align:center}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset-meta {display:block}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] .native-asset-place {
+  position: static;
+  width: 100%;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.native-workspace[data-panel-layout=track] .native-asset-list[data-asset-view=icons] > :not(.native-asset-row) {grid-column: 1 / -1}
+.native-material-folder-bar {display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-1,4px);padding:var(--sp-1,4px) var(--sp-1,4px)}
+.native-material-folder-bar select {min-width:0;max-width:100%}
+.native-material-folder-bar form {flex-basis:100%;display:flex;gap:var(--sp-1,4px)}
+.native-material-folder-bar form input {flex:1;min-width:0}
+.native-material-folder-bar form select {max-width:40%}
+.native-material-folder {min-width:0;border:1px solid var(--border)}
+.native-material-folder summary {padding:var(--sp-1,4px) var(--sp-1,4px);overflow-wrap:anywhere;cursor:pointer}
+.native-material-folder summary small {color:var(--fg-2)}
+.native-material-folder-items {padding:0 var(--sp-1,4px) var(--sp-1,4px)}
+.native-asset-list[data-asset-view=icons] .native-material-folder-items {display:grid;grid-template-columns:repeat(auto-fill,minmax(102px,1fr));gap:var(--sp-1,4px)}
+.native-material-folder-items>.native-material-folder {margin-inline-start:var(--sp-2,8px)}
+.native-asset-list[data-asset-view=details] .native-material-folder-items>.native-material-folder {margin-inline-start:0}
+.native-asset-list[data-asset-view=icons] .native-material-folder-items>:is(button,.native-material-folder) {grid-column:1 / -1}
+.native-asset-list[data-asset-view=icons] .native-material-folder-items>button {justify-self:start}
+.native-clip-compound {margin-inline-end:4px;padding:0 var(--sp-1,4px);border:1px solid currentColor;border-radius:2px;font-size:var(--native-font-sub)}
+
+/* 素材置場も同じ行高に収め、挿入と試聴の入口を行内に残す。 */
+.native-workspace[data-panel-layout=track] .native-lib-grid {
+  grid-template-columns:minmax(0,1fr);
+  grid-auto-rows:var(--native-list-row);
+  gap:0;
+}
+.native-workspace[data-panel-layout=track] .native-lib-place {
+  min-height:0;
+  height:100%;
+  flex-direction:row;
+  align-items:center;
+  gap:var(--sp-1,4px);
+  padding:1px var(--sp-1,4px);
+}
+.native-workspace[data-panel-layout=track] .native-lib-card:has(.native-lib-audition) .native-lib-place {padding-inline-end:49px}
+.native-workspace[data-panel-layout=track] .native-lib-thumb {width:26px;height:16px;flex:none}
+.native-workspace[data-panel-layout=track] .native-lib-kind {margin:0;padding:0 var(--sp-1,4px);font-size:var(--native-list-meta)}
+.native-workspace[data-panel-layout=track] .native-lib-name {
+  flex:1;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:var(--sp-1,4px);
+  align-items:center;
+  padding:0;
+  line-height:16px;
+}
+.native-workspace[data-panel-layout=track] .native-lib-name strong {font-size:var(--native-list-name);font-weight:500}
+.native-workspace[data-panel-layout=track] .native-lib-name small {font-size:var(--native-list-meta);white-space:nowrap}
+.native-workspace[data-panel-layout=track] .native-lib-audition {top:1px;right:4px;padding:1px var(--sp-1,4px);font-size:var(--native-list-meta)}
+.native-workspace[data-panel-layout=track] .native-lib-filter {padding-top:2px}
+.native-workspace[data-panel-layout=track] .native-lib-filter>button {min-height:24px;padding-block:2px}
+.native-workspace[data-panel-layout=track] .native-lib-tools {padding:var(--sp-1,4px) var(--sp-2,8px)}
+.native-workspace[data-panel-layout=track] .native-lib-tools>button {min-height:24px;padding:2px var(--sp-1,4px)}
+
+.native-workspace[data-panel-layout=track] .native-inspector-section>h3>button {min-height:30px;font-size:12px}
+.native-workspace[data-panel-layout=track] .native-number-field>.native-property>span {font-size:12px}
+.native-workspace[data-panel-layout=track] .native-number-field>.native-property>input:is([type=number],[data-track-number]) {font-size:11px}
+.native-number-field input[data-track-number]:not(:focus),.native-number-field input[data-track-number][data-scrubbing] {cursor:ew-resize}
+
+/* シーケンス名とタイムラインの操作帯・ショートカット表示。 */
+.native-workspace[data-panel-layout=track] .native-timeline-toolbar {min-height:36px;padding-block:0}
+.native-workspace[data-panel-layout=track] .native-timeline-toolbar button {min-height:var(--btn-h-tool,24px);padding-block:0}
+.native-workspace[data-panel-layout=track] .native-timeline-toolbar .native-toggle-icon {width:var(--btn-h-tool,24px);height:var(--btn-h-tool,24px);flex:none}
+.native-workspace[data-panel-layout=track] .native-timeline-footer {padding-block:var(--sp-1,4px)}
+.native-workspace[data-panel-layout=track] .native-timeline-footer > :last-child {flex:none;white-space:nowrap}
+
+/* 初めて編集タブを開いた時の配置の案内（1 回だけ）。他の通知と同じく上端の流れの中に置き、他の部品に重ならない。 */
+.native-edit-style-intro {flex-shrink:0;display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2,8px) var(--sp-4,16px);padding:var(--sp-2,8px) var(--sp-4,16px);background:var(--bg-2);border-bottom:1px solid var(--border);color:var(--fg-1)}
+.native-edit-style-intro-text {flex:1;min-width:240px;display:flex;flex-direction:column;gap:2px}
+.native-edit-style-intro-text strong {font-weight:600;color:var(--fg-0)}
+.native-edit-style-intro-text small {font-size:var(--native-font-sub);color:var(--fg-2)}
+.native-edit-style-intro-actions {display:flex;align-items:center;gap:var(--sp-2,8px)}
+.native-workspace[data-panel-layout=track] .native-inspector .native-number-field>.native-property>span {white-space:normal;text-overflow:clip;line-height:1.3}
+@container (min-width:281px) {
+  .native-workspace[data-panel-layout=track] .native-inspector .native-number-field {
+    grid-template-columns:96px minmax(0,1fr) 52px;
+  }
+}
+.native-workspace[data-panel-layout=track] .native-inspector .native-property input[type=color] {height:30px;padding:var(--sp-1,4px);cursor:pointer}
+.native-workspace[data-panel-layout=track] .native-inspector .native-property input[type=color]::-webkit-color-swatch-wrapper {padding:0}
+.native-workspace[data-panel-layout=track] .native-inspector .native-property input[type=color]::-webkit-color-swatch {border:1px solid var(--border-strong);border-radius:4px}
+.native-workspace[data-panel-layout=track] .native-clip-audio-effects > fieldset {padding:var(--sp-2,8px) var(--sp-2,8px);margin-block:8px}
+.native-workspace[data-panel-layout=track] .native-clip-audio-effects [data-audio-treatment] > label:first-of-type {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-1,4px);margin-bottom:8px;
+}
+.native-workspace[data-panel-layout=track] .native-clip-audio-effects [data-audio-treatment] > button {
+  display:flex;max-width:100%;margin-block:4px;white-space:normal;text-align:start;
+}
+.native-workspace[data-panel-layout=track] .native-unlinked-trim {display:inline-flex;align-items:center;gap:var(--sp-1,4px);flex:none;white-space:nowrap;font-size:var(--native-font-sub);color:var(--fg-2);cursor:pointer}
+.native-workspace[data-panel-layout=track] .native-unlinked-trim input {margin:0;accent-color:var(--accent)}
+.native-workspace[data-panel-layout=track] .native-unlinked-trim:has(input:disabled) {opacity:.5;cursor:not-allowed}
+
+/* Keep the recorded program control order when the row wraps. */
+.native-preview .native-transport[data-program-controls] {grid-template-columns:minmax(max-content,1fr) minmax(0,auto) minmax(64px,1fr)}
+.native-transport[data-program-controls] .native-timecode-total {white-space:nowrap}
+.native-transport[data-program-controls] .native-transport-keys {justify-content:center;flex-wrap:wrap}
+.native-transport [data-tip-side=above]::after {inset:auto auto calc(100% + 6px) 50%;transform:translate(-50%,4px)}
+.native-transport [data-tip-side=above]:is(:hover,:focus-visible)::after {transform:translate(-50%,0)}
+
+.native-source-transport {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  min-height:0;
+  overflow-y:auto;
+  gap:var(--sp-1,4px);
+  padding:var(--sp-1,4px);
+  background:var(--mg-header,var(--bg-2));
+}
+.native-source-transport > input {width:100%;margin:0;min-width:0;accent-color:var(--accent)}
+.native-source-transport .native-transport-keys {flex-wrap:wrap;justify-content:center}
+.native-source-transport button.native-source-edit-button {
+  display:inline-flex; align-items:center; gap:var(--sp-1,4px);
+  width:auto; max-width:100%; min-width:0; height:auto;
+  min-height:var(--steel-h-small,var(--btn-h,24px)); font-size:var(--steel-small,var(--fs-aux,12px));
+  padding:2px var(--sp-2,8px); white-space:normal;
+  line-height:1.25; text-align:start;
+}
+.native-source-edit-button > svg {flex:none}
+.native-source-edit-button > span {min-width:0;overflow-wrap:anywhere}
+.native-source-transport [data-tip-side=above]::after {inset:auto auto calc(100% + 6px) 50%;transform:translate(-50%,0)}
+.native-workspace button[data-preparing] {color:var(--fg-3)}
+.native-edit-button-compat {font-size:12px}
+.native-edit-button-settings details {padding:var(--sp-1,4px) 0}
+.native-edit-button-settings summary {cursor:pointer}
+.native-edit-button-settings ol {list-style:none;margin:4px 0;padding:0}
+.native-edit-button-settings li {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--sp-1,4px);align-items:center}
+.native-edit-button-settings li label {display:flex;gap:var(--sp-1,4px);align-items:center}
+.native-edit-tool-members {grid-column:1 / -1;display:grid;gap:var(--sp-1,4px);padding:0 0 var(--sp-1,4px) var(--sp-3,12px)}
+
+.native-preview .native-transport[data-button-layout=customizable] {height:auto;min-height:36px;padding-block:var(--sp-1,4px)}
+
+.native-sequence-marker {
+  position:absolute;top:1px;z-index:5;width:16px;height:16px;min-height:0;padding:0;border:0;
+  transform:translateX(-50%);background:transparent;color:var(--mg-marker);
+}
+.native-sequence-marker[data-span] {transform:none;background:color-mix(in srgb,currentColor 32%,transparent);border-radius:3px;border:1px solid currentColor}
+.native-sequence-marker[data-span]::before {margin-inline:4px auto}
+.native-sequence-marker::before {content:"";display:block;width:8px;height:8px;margin:auto;background:currentColor;transform:rotate(45deg)}
+.native-marker-navigation {display:flex;flex-wrap:wrap;align-items:end;gap:var(--sp-2,8px);padding:var(--sp-2,8px)}
+.native-marker-form {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-2,8px);padding:var(--sp-2,8px);
+}
+.native-marker-form .native-marker-full-field,.native-marker-form p,.native-marker-submit {grid-column:1 / -1}
+.native-marker-form label,.native-marker-position,.native-marker-list-item form label {display:grid;gap:var(--sp-1,4px);min-width:0}
+.native-marker-position time {padding:var(--sp-1,4px) 0;color:var(--fg-0);font-variant-numeric:tabular-nums}
+.native-marker-form :is(select,input,textarea),.native-marker-list-item form :is(select,input,textarea) {width:100%;min-width:0}
+.native-marker-form textarea,.native-marker-list-item form textarea {resize:vertical}
+.native-marker-submit {display:flex;justify-content:space-between;align-items:center;gap:var(--sp-2,8px)}
+.native-marker-submit>button {margin-left:auto}
+.native-marker-navigation .native-subtle {margin:0}
+@media (max-width:440px) {.native-marker-form {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.native-sequence-markers ul {max-height:40vh;overflow:auto;margin:0;padding:var(--sp-2,8px);list-style:none}
+.native-sequence-markers li button {white-space:normal;text-align:start}
+
+.native-source-marks {color:var(--fg-2);font-size:var(--native-font-sub)}
+
+.native-monitor-options {
+  display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding-inline:var(--sp-1,4px);
+  color:var(--fg-2);font-size:var(--native-font-sub);
+}
+.native-monitor-options .btn-ghost {height:var(--btn-h-tool,24px);width:var(--btn-h-tool,24px);min-width:0;min-height:0;padding:0;display:grid;place-items:center}
+.native-monitor-options .native-monitor-select {
+  height:22px; max-width:100%; padding-block:0; padding-inline:var(--sp-1,4px); border:1px solid var(--border-strong);
+  border-radius:var(--radius-sm); background:var(--bg-1); font:inherit; line-height:1;
+}
+.native-monitor-select:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.native-monitor-options > output:last-child {margin-inline-start:auto}
+
+.native-timeline-display-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-1,4px) var(--sp-2,8px);
+  padding-block-end: var(--sp-2,8px);
+  margin-block-end: 8px;
+  border-block-end: 1px solid var(--border);
+  font-size: var(--native-font-sub);
+}
+.native-timeline-display-options .native-check { margin: 0; gap: var(--sp-1,4px); }
+.native-timeline-display-choice { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2,8px); }
+
+.native-workspace[data-panel-layout=track] .native-view-menu-panel > .native-track-tools {
+  display:flex;align-items:center;flex-wrap:wrap;
+}
+.native-workspace[data-panel-layout=track] .native-view-menu-panel .native-track-color-menu {position:static}
+
+.native-marker-form small {font-size:var(--native-font-sub)}
+.native-marker-form p {width:100%;margin:0;color:var(--fg-2)}
+.native-marker-list-item {display:flex;align-items:center;gap:var(--sp-1,4px)}
+.native-marker-list-item .native-marker-jump {flex:1;min-width:0;overflow-wrap:anywhere}
+.native-marker-list-item form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-1,4px);width:100%}
+.native-marker-list-item form .native-marker-full-field {grid-column:1 / -1}
+.native-color-curves {margin-block:8px}
+.native-color-curves>summary {cursor:pointer}
+.native-chroma-settings {margin-block:8px}
+.native-chroma-settings>summary {cursor:pointer}
+.native-color-curves fieldset {min-width:0;margin:6px 0;padding:var(--sp-2,8px);border:1px solid var(--border)}
+.native-color-curves fieldset>label:not(.native-property) {display:flex;justify-content:space-between;gap:var(--sp-2,8px);align-items:center}
+.native-color-curve-graph {
+  display:block;width:min(100%,158px);height:auto;aspect-ratio:1;margin:10px auto;
+  overflow:visible;background:var(--bg-0);border:1px solid var(--border);touch-action:none;cursor:crosshair;
+}
+.native-color-curve-graph path,.native-color-curve-graph polyline {fill:none;stroke-width:.75;pointer-events:none}
+.native-color-curve-graph path {stroke:var(--border-strong)}
+.native-color-curve-graph polyline {stroke:var(--fg-0);stroke-width:1.25}
+.native-color-curve-graph circle {fill:var(--bg-1);stroke:var(--fg-0);stroke-width:1;cursor:move}
+.native-color-curve-graph circle[data-selected] {fill:var(--accent);stroke:var(--bg-0)}
+.native-hsl-hue {
+  position:relative;height:10px;margin:6px 0;border-radius:3px;
+  background:linear-gradient(to right,#e44,#ee4,#4e4,#4ee,#44e,#e4e,#e44);
+}
+.native-hsl-hue i {
+  position:absolute;inset-block:-3px;width:2px;background:#fff;box-shadow:0 0 0 1px #111;
+}
+.native-frame-scopes {flex:none;padding:var(--sp-1,4px) var(--sp-2,8px);border-block-start:1px solid var(--border);background:var(--bg-1)}
+.native-frame-scopes header {display:flex;align-items:center;justify-content:space-between;gap:var(--sp-1,4px)}
+.native-frame-scopes header button {min-height:20px;padding:1px var(--sp-1,4px)}
+.native-scope-plots {display:flex;gap:var(--sp-2,8px)}
+.native-scope-plots figure {flex:1;min-width:0;margin:0}
+.native-scope-plots figcaption,.native-frame-scopes small {font-size:var(--native-font-sub);color:var(--fg-2)}
+.native-scope-plots canvas {display:block;width:100%;height:54px;background:#121212}
+
+.native-workspace.native-mode-edit[data-panel-layout=track]:not([data-thumbnail=true]) {
+  & .native-asset-list[data-asset-view=details] {
+    --native-material-grid-width: 280px;
+    --native-material-row-height: 36px;
+    container-type:inline-size;
+    & .native-material-cells {gap:var(--sp-1,4px)}
+    & .native-edit-asset-columns.native-material-cells {height:21px;padding-inline:calc(var(--sp-1,4px) + 1px) 33px;font-size:var(--native-list-meta)}
+    & .native-edit-asset-columns button {min-width:0;overflow:hidden;text-overflow:ellipsis}
+    & .native-asset-row,& .native-asset {height:var(--native-material-row-height)}
+    & .native-asset {
+      padding-inline:var(--sp-1,4px) 32px;
+      border-radius:0;
+      border-color:transparent;
+      border-block-end-color:var(--border);
+      background:transparent;
+      color:var(--fg-1);
+    }
+    & .native-asset:focus-visible {outline-offset:-2px}
+    & .native-asset-row.is-selected .native-asset {background:var(--steel-tab-face);color:var(--fg-0)}
+    & .native-asset-row.is-selected strong {font-weight:700}
+    & .native-material-cells > span[data-material-column=name] {
+      display:grid;
+      grid-template-columns:22px minmax(0,1fr);
+      gap:var(--sp-1,4px);
+      align-items:center;
+    }
+    & [data-material-column=name] > svg {justify-self:center;color:var(--fg-2)}
+    & [data-material-column=name] :is(strong,small) {
+      display:block;
+      overflow:hidden;
+      text-overflow:ellipsis;
+      line-height:15px;
+    }
+    & [data-material-column=name] strong {font-weight:500}
+    & [data-material-specification] {font-size:var(--native-list-meta);color:var(--fg-2)}
+    & .native-material-cells > span:not([data-material-column=name]) {font-family:var(--font-mono)}
+    & .native-asset-place {
+      display:grid;
+      place-items:center;
+      inset-inline-end:3px;
+      width:24px;
+      height:var(--steel-h-small);
+      padding:0;
+      border:1px solid var(--border);
+      border-radius:2px;
+      background:var(--steel-choice-idle);
+      color:var(--steel-key-ink);
+      box-shadow:none;
+    }
+    & .native-asset-place:enabled:hover {background:var(--steel-choice-hover)}
+  }
+  @container (max-width:310px) {
+    & .native-asset-list[data-asset-view=details] .native-material-cells > span[data-material-column=name] {
+      grid-template-columns:minmax(0,1fr);
+    }
+    & .native-asset-list[data-asset-view=details] [data-material-column=name] > svg {display:none}
+  }
+  & .native-inspector :is([data-compact-placement],[data-inline-curves]) {margin:0 0 6px;padding:var(--sp-1,4px) var(--sp-2,8px) var(--sp-2,8px)}
+  & .native-inspector :is([data-compact-placement],[data-inline-curves]) > h3 {
+    margin:0 0 5px;
+    font-size:var(--steel-body);
+    color:var(--fg-0);
+  }
+  & [data-compact-placement] .native-number-field {margin:2px 0;gap:2px var(--sp-1,4px)}
+  & [data-compact-placement] .native-number-field>.native-property>input[data-track-number] {
+    font:500 var(--steel-body)/1.2 var(--font-mono);
+    font-variant-numeric:tabular-nums;
+    min-height:22px;
+    padding:2px var(--sp-1,4px);
+  }
+  & [data-compact-placement] .native-number-field>.native-property>span {font-size:var(--steel-small)}
+  & [data-inline-curves] > fieldset {margin:0;padding:0;border:0}
+  & [data-inline-curves] .native-curve-channels {
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:2px;
+  }
+  & .native-curve-channels.native-seg>button {min-height:var(--steel-h-small);padding:1px 2px;justify-content:center;font-size:var(--steel-small)}
+  & [data-inline-curves] .native-color-curve-graph {
+    width:100%;
+    height:118px;
+    margin:4px 0;
+    aspect-ratio:auto;
+    outline:1px solid var(--border);
+    border:0;
+  }
+  & [data-inline-curves] .native-color-curve-graph :is(path,polyline,rect) {vector-effect:non-scaling-stroke}
+  & [data-inline-curves] .native-color-curve-graph rect {fill:var(--bg-0);stroke:var(--fg-0);stroke-width:1.2;cursor:move}
+  & [data-inline-curves] .native-color-curve-graph rect[data-selected] {fill:var(--fg-0)}
+  & .native-curve-point-settings > summary {margin:3px 0 0;font-size:var(--steel-small);color:var(--fg-2)}
+  @container (min-width:254px) {
+    & .native-inspector [data-compact-placement] .native-number-field {grid-template-columns:52px minmax(0,1fr) 62px}
+    & [data-compact-placement] .native-number-field>.native-property>span {grid-column:1;grid-row:1}
+    & [data-compact-placement] .native-number-field>.native-property-slider {grid-column:2;grid-row:1}
+    & [data-compact-placement] .native-number-field>.native-property>input {grid-column:3;grid-row:1}
+  }
+  @media (forced-colors:active) {
+    & .native-asset-list[data-asset-view=details] .native-asset-row.is-selected .native-asset {
+      forced-color-adjust:none;
+      color:HighlightText;
+      background:Highlight;
+      --border-focus:CanvasText;
+      --fg-2:HighlightText;
+    }
+    & [data-inline-curves] .native-color-curve-graph rect {fill:Canvas;stroke:CanvasText}
+    & [data-inline-curves] .native-color-curve-graph rect[data-selected] {fill:Highlight}
+  }
+}
+
+.native-track-mixer {display:grid;align-content:start;gap:var(--sp-2,8px);padding:var(--sp-2,8px);overflow:auto}
+.native-track-mixer-strip {padding:var(--sp-2,8px);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.native-track-mixer-strip h3 {margin:0 0 4px;font-size:var(--native-font-sub)}
+.native-track-mixer-strip fieldset {display:contents}
+.native-track-mixer-strip>button {margin-inline-start:6px}
+.native-track-mixer-strip button[aria-pressed=true] {background:var(--accent);color:var(--accent-on)}
+.native-track-mixer-meter {display:grid;gap:var(--sp-1,4px)}
+.native-track-mixer-meter meter {width:100%;height:8px}
+.native-track-mixer-meter meter::-webkit-meter-optimum-value {background:var(--accent)}
+.native-edit-button-settings button[aria-disabled=true] {opacity:.5;cursor:not-allowed}
+.native-edit-button-confirm {display:flex;gap:var(--sp-1,4px);flex-wrap:wrap;padding-block:var(--sp-1,4px)}
+.native-edit-button-confirm p {flex-basis:100%;margin:0}
+
+.native-tool-hand :is(.native-ruler,.native-track,.native-clip,.native-trim),
+.native-preview-box[data-hand] .native-preview-stage {cursor:grab}
+.native-tool-hand:active :is(.native-ruler,.native-track,.native-clip,.native-trim),
+.native-preview-box[data-hand]:active .native-preview-stage {cursor:grabbing}
+
+.native-tool-zoom :is(.native-ruler,.native-track,.native-clip,.native-trim) {cursor:zoom-in}
+.native-timeline-zoom-band {
+  position:absolute; inset-block:0; z-index:7; pointer-events:none;
+  border-inline:1px solid var(--accent); background:var(--accent-soft);
+}
+
+/* AI 配置の工程。隣り合う件数の桁と、工程が変わる位置を揃える。 */
+.native-placement-list {flex:0 1 auto;min-height:0;max-height:min(40%,320px);overflow-y:auto;overscroll-behavior:contain}
+.native-placement-list:empty {display:none}
+.native-placement-id {overflow-wrap:anywhere}
+.native-placement-work {padding:var(--sp-2,8px) var(--sp-3,12px);border-bottom:1px solid var(--border);background:var(--bg-2);color:var(--fg-0)}
+.native-placement-work header,.native-placement-work li>div {display:flex;align-items:center;gap:var(--sp-2,8px)}
+.native-placement-work header>span,.native-placement-work li span:last-child {margin-inline-start:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.native-placement-work ol {list-style:none;margin:6px 0;padding:0}
+.native-placement-work li>div {min-height:26px}
+.native-placement-work li i {display:block;width:8px;height:8px;flex:none;background:var(--border-strong)}
+.native-placement-work li[data-step=done] {color:var(--fg-2)}
+.native-placement-work li[data-step=done] i {background:#858585}
+.native-placement-work li[data-step=current] i {background:white;outline:1px solid #888}
+.native-placement-work progress {display:block;width:100%;height:4px;border:0;appearance:none;background:var(--bg-0);margin:2px 0 6px}
+.native-placement-work progress::-webkit-progress-bar {background:var(--bg-0)}
+.native-placement-work progress::-webkit-progress-value {background:var(--fg-0)}
+.native-placement-work progress::-moz-progress-bar {background:var(--fg-0)}
+.native-placement-actions {display:flex;flex-wrap:wrap;gap:var(--sp-1,4px)}
+.native-placement-work p {margin:4px 0 0;color:var(--fg-2);font-size:var(--native-font-sub)}

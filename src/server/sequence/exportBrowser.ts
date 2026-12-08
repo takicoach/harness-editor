@@ -9,6 +9,11 @@ import { chromium, type Browser, type LaunchOptions } from 'playwright-core';
 
 export interface ExportBrowserLaunch { timeoutMs: number; attempts: number; pauseMs: number }
 export const EXPORT_BROWSER_LAUNCH: Readonly<ExportBrowserLaunch> = Object.freeze({ timeoutMs: 30_000, attempts: 3, pauseMs: 500 });
+/** Switches for every export browser. The headless compositor otherwise paces each requestAnimationFrame at 60 Hz,
+ * so the two-animation-frame wait before each screenshot (exportRunner.capture) idles about 25 ms per frame;
+ * without vsync pacing the same wait measured 10.5 ms (2026-10-28, M4 Mac mini, Chrome for Testing 148, 1080p page).
+ * The wait itself stays; pixels are unchanged (export-baseline compare, N=1 and N=4). */
+export const EXPORT_BROWSER_SWITCHES: readonly string[] = Object.freeze(['--disable-gpu-vsync', '--disable-frame-rate-limit']);
 const STOP_POLL_MS = 100;
 
 const firstLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0]!;
@@ -38,7 +43,7 @@ type Launch = (options: LaunchOptions) => Promise<Browser>;
  * to give up, then rejects with the stop reason. A failure kills whatever the attempt started. */
 async function launchOnce(launch: Launch, executablePath: string, timeoutMs: number, signal: AbortSignal): Promise<Browser> {
   const marker = `--harness-export-launch=${randomUUID()}`;
-  const pending = launch({ executablePath, timeout: timeoutMs, args: [marker] });
+  const pending = launch({ executablePath, timeout: timeoutMs, args: [marker, ...EXPORT_BROWSER_SWITCHES] });
   let settled = false;
   const ended = pending.then(() => { settled = true; }, () => { settled = true; });
   let onStop: (() => void) | undefined;

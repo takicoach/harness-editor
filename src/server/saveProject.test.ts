@@ -1211,3 +1211,22 @@ describe('saveProjectToDir — 上書き前の退避 (data-safety-4)', () => {
     });
   });
 });
+
+it.each([0.5, 1.5, 2])('R-1: saves a short subvideo within its source at rate %s and keeps the clamped save stable', (playbackRate) => {
+  withProjectCopy((dir) => {
+    const loaded = loadProjectFromDir(dir);
+    const clip = { id: 77, originalStart: 10, originalEnd: 130, file: 'sub/cam2.mp4', sourceInFrame: 5, playbackRate };
+    const result = saveProjectToDir(dir, {
+      project: { ...loaded.project, videoInserts: [clip] }, fingerprint: loaded.save.fingerprint,
+    });
+    const expectedEnd = 10 + Math.floor(25 / playbackRate); // cam2: 30 frames, 5 already trimmed.
+    expect(result.clampedVideoInserts).toEqual([{ id: 77, originalEnd: expectedEnd }]);
+    const saved = loadProjectFromDir(dir);
+    expect(saved.project.videoInserts).toEqual([{ ...clip, originalEnd: expectedEnd }]);
+    expect(5 + (expectedEnd - 10) * playbackRate).toBeLessThanOrEqual(30);
+    const again = saveProjectToDir(dir, { project: saved.project, fingerprint: saved.save.fingerprint });
+    expect(again.ok).toBe(true);
+    expect(again.clampedVideoInserts ?? []).toEqual([]);
+    expect(loadProjectFromDir(dir).project.videoInserts).toEqual(saved.project.videoInserts);
+  });
+});

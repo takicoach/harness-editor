@@ -73,3 +73,10 @@ it('すでに区間内にいるときは送らない',async()=>{
   await act(async()=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:440,clientY:60}));
   expect(t.props.onSeek).not.toHaveBeenCalled();
 });
+
+it('seekOnClipClick=false のときは、クリックしても送らず選ぶだけ（追加の編集配置の編集タブ）',async()=>{
+  const t=setup({seekOnClipClick:false});down(t.clip(),440);
+  await act(async()=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:440,clientY:60}));
+  expect(t.props.onSeek).not.toHaveBeenCalled();
+  expect(t.props.onSelect).toHaveBeenCalledWith(['c']);
+});

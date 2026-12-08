@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { shuttleAction, SLOW_RATE, shuttleKeyDown, shuttleKeyUp, shuttleBlur, type ShuttleKeyState, type ShuttlePlayer } from './shuttleKeys';
+import { shuttleAction, SLOW_RATE, shuttleKeyDown, shuttleKeyUp, shuttleCommand, shuttleBlur, type ShuttleKeyState, type ShuttlePlayer } from './shuttleKeys';
 
 const idle = { rate: 1, playing: false, kHeld: false };
 
@@ -87,5 +87,20 @@ describe('shuttleKeyDown（キー配線）', () => {
     expect(shuttleKeyDown(event, state, player)).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(player.stop).not.toHaveBeenCalled();
+  });
+});
+
+describe('shuttleCommand（割り当て済みの J/K/L）', () => {
+  const player = (): ShuttlePlayer & { calls: string[] } => { const calls: string[] = []; return { calls, stop: () => calls.push('stop'), seekBy: (d: number) => calls.push(`seek ${d}`), shuttle: (k, s) => calls.push(`shuttle ${k} ${s}`) }; };
+  const event = (repeat = false) => ({ repeat, preventDefault: vi.fn() });
+  it('stop は停止して押下中を記録、forward は順再生', () => {
+    const p = player(), state: ShuttleKeyState = { kHeld: false };
+    shuttleCommand('stop', false, event(), state, p); expect(state.kHeld).toBe(true); expect(p.calls).toEqual(['stop']);
+    shuttleCommand('forward', false, event(), state, p); expect(p.calls).toEqual(['stop', 'stop', 'seek 1']);
+  });
+  it('押下中でなければ slow を渡して再生、repeat は無視', () => {
+    const p = player(), state: ShuttleKeyState = { kHeld: false };
+    shuttleCommand('reverse', true, event(), state, p); shuttleCommand('reverse', true, event(true), state, p);
+    expect(p.calls).toEqual(['shuttle j true']);
   });
 });

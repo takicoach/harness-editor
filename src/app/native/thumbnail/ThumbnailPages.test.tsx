@@ -47,7 +47,7 @@ describe('下部の案の帯: メインの案', () => {
 describe('下部の案の帯: 案を追加', () => {
   it('「＋ 案を追加」「空の案」は、送る直前の文書で次の案の名前を決める（続けて押しても同じ名前で断られない）', async () => {
     const { execute } = view();
-    fireEvent.click(screen.getByRole('button', { name: '＋ 案を追加' }));
+    fireEvent.click(screen.getByRole('button', { name: '案を追加' }));
     fireEvent.click(screen.getByRole('button', { name: '空の案' }));
     expect(execute).toHaveBeenCalledTimes(2);
     const [first, second] = execute.mock.calls.map(call => (call as unknown[])[0]);

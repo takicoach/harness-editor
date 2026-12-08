@@ -126,7 +126,7 @@ it('checks the decision request, leaves the batch to decide again when a copy ca
 });
 it('places an AI import of the same slow video as before, without holding it',async()=>{
   const project=await setup(),adapter=createEditorImportAdapter(dirname(project.project));
-  const view=adapter.start({projectId:'case',operationId:'op-1',paths:[join(project.sd,'a-slow.mp4')],placement:'append-main'});
+  const view=await adapter.start({projectId:'case',operationId:'op-1',paths:[join(project.sd,'a-slow.mp4')],placement:'append-main'});
   await importBatches.idle(project.project,view.batchId);expect(adapter.runs('case',view.batchId)[0]).toMatchObject({phase:'ready',items:[{phase:'ready',audioOnly:true}]});
   expect(adapter.runs('case',view.batchId)[0]!.decision).toBeUndefined();
 });

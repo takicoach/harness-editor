@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import {placementWorkId} from './placementWork';
 import type { ScriptDocument } from '../core/scriptAlignment';
 import { editorTextReferenceSchema } from './editorCommands';
 
@@ -51,7 +52,7 @@ export const editorSessionSnapshotSchema = z.discriminatedUnion('status', [
 ]);
 export type EditorSessionSnapshot = z.infer<typeof editorSessionSnapshotSchema>;
 export const editorSessionHeartbeatSchema = z.object({ sessionId: id, sessionKey: z.string().min(32).max(256),
-  sequence: z.number().int().nonnegative().safe(), snapshot: editorSessionSnapshotSchema }).strict();
+  sequence: z.number().int().nonnegative().safe(), snapshot: editorSessionSnapshotSchema, followedWorkIds:z.array(placementWorkId).optional() }).strict();
 export type EditorSessionHeartbeat = z.infer<typeof editorSessionHeartbeatSchema>;
 export interface EditorSessionSummary {
   sessionId: string; status: EditorSessionSnapshot['status']; projectId: string | null;

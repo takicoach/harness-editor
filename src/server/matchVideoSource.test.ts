@@ -50,6 +50,20 @@ describe('findSizeMatches', () => {
     }
   });
 
+  it('sizeBytes=null なら名前だけで拾う（受け渡し先の編集ソフトの読み込みは素材の大きさを知らない）', async () => {
+    const { root, cleanup } = tmpRoot('sme-match-');
+    try {
+      mkdirSync(join(root, 'sub'), { recursive: true });
+      writeFileSync(join(root, 'sub', 'a.mp4'), 'x'.repeat(10));
+      writeFileSync(join(root, 'b.mp4'), 'x'.repeat(10));
+      const r = await findSizeMatches(roots(root), { name: 'a.mp4', sizeBytes: null });
+      expect(r.candidates.map((c) => c.path)).toEqual([join(root, 'sub', 'a.mp4')]);
+      await expect(findSizeMatches(roots(root), { name: null, sizeBytes: null })).rejects.toThrow('名前か大きさ');
+    } finally {
+      cleanup();
+    }
+  });
+
   it('name=null ならサイズ一致だけで拾う（コピー実体は元の名前を失っているため）', async () => {
     const { root, cleanup } = tmpRoot('sme-match-');
     try {
@@ -252,6 +266,18 @@ describe('findLinkTarget', () => {
     writeFileSync(src, body(7, 5000));
     return { root, cleanup, src };
   }
+  it('skips unavailable added places and still links a matching video', async () => {
+    const {root, cleanup, src} = setup();
+    try {
+      const target = join(root, 'ssd', 'take.mp4'), missing = join(root, 'disconnected');
+      writeFileSync(target, body(7, 5000));
+      expect(await findLinkTarget(
+        {path:src, name:'take.mp4', sizeBytes:5000},
+        [...roots(join(root, 'ssd')), {key:'added', label:'added', path:missing, userAdded:true}],
+        {chunkBytes:1024},
+      )).toMatchObject({matched:true, target});
+    } finally { cleanup(); }
+  });
 
   it('同名・同サイズ・内容一致の 1 件だけが見つかればリンク先になる', async () => {
     const { root, cleanup, src } = setup();

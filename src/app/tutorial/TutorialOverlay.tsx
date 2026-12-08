@@ -1,3 +1,4 @@
+import { Icon } from '../Icon';
 import { useAiPresence } from '../useAiPresence';
 import { useFeatureBadge } from '../useFeatureBadge';
 import { resolveTarget, resolveText } from './tutorialMachine';
@@ -27,6 +28,8 @@ export interface TutorialOverlayOptions {
   /** 照準の矩形。null＝見えない・押せない → 中央に unavailableText を出し、「次へ」を必ず出す。 */
   locate?: (selector: string) => TutorialRect | null;
   unavailableText?: string;
+  /** タイムライン左の小さなボタンを吹き出しで覆わないようにする。 */
+  besideTarget?: boolean;
 }
 
 /**
@@ -70,22 +73,32 @@ export function TutorialOverlay({ tutorial, options }: { tutorial: TutorialApi; 
   } else {
     const bubbleW = 360;
     const bubbleH = 180; // 概算。画面外クランプ用
-    const below = rect.bottom + 14;
-    const top =
-      step.placement === 'above'
-        ? Math.max(12, rect.top - bubbleH - 14) // ドロップダウンが下へ開くステップはメニューと重ねない
-        : below + bubbleH < window.innerHeight
-          ? below
-          : Math.max(12, rect.top - bubbleH - 14);
-    const left = Math.min(Math.max(12, rect.left + rect.width / 2 - bubbleW / 2), window.innerWidth - bubbleW - 12);
-    bubbleStyle.left = left;
-    bubbleStyle.top = top;
+    const right = rect.right + 14;
+    if (options?.besideTarget && right + bubbleW <= window.innerWidth - 12) {
+      bubbleStyle.left = right;
+      // 下端寄りなら、文が何行に折り返されても画面内に収まるよう下端から置く。
+      if (rect.top + bubbleH < window.innerHeight - 12) bubbleStyle.top = Math.max(12, rect.top);
+      else bubbleStyle.bottom = 12;
+    } else {
+      const below = rect.bottom + 14;
+      const top =
+        step.placement === 'above'
+          ? Math.max(12, rect.top - bubbleH - 14) // ドロップダウンが下へ開くステップはメニューと重ねない
+          : below + bubbleH < window.innerHeight
+            ? below
+            : Math.max(12, rect.top - bubbleH - 14);
+      const left = Math.min(Math.max(12, rect.left + rect.width / 2 - bubbleW / 2), window.innerWidth - bubbleW - 12);
+      bubbleStyle.left = left;
+      bubbleStyle.top = top;
+    }
   }
 
   const secondary =
     waiting !== null || step.secondary === null ? null : (step.secondary ?? { label: 'スキップ', action: 'skip' as const });
   const offerUrl = waiting === null && !unavailable ? step.offerUrl?.(ctx) : undefined;
   const showNext = waiting === null && (unavailable || (step.nextButton ?? true));
+  // 入口が複数ある手順は、入口のボタンだけを縦に並べる（「次へ」「あとで」「n / m」は出さない）。照準が見つからない時は通常の表示へ戻す。
+  const choices = waiting === null && !unavailable ? step.choices?.(ctx) : undefined;
 
   // 新画面（options 指定あり）だけ滑らかな動きを付ける。旧画面の描画・DOM は変えない（既存の約束）。
   const isNative = options !== undefined;
@@ -141,6 +154,20 @@ export function TutorialOverlay({ tutorial, options }: { tutorial: TutorialApi; 
               )}
             </div>
           )}
+          {choices !== undefined ? (
+            <div className="tut-foot tut-choices">
+              {choices.map((choice, position) => (
+                <button
+                  key={choice.label}
+                  type="button"
+                  className={position === 0 ? 'tut-next' : 'help-nav-btn'}
+                  onClick={() => (choice.to === undefined ? tutorial.next() : tutorial.choose?.(choice.to))}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+          ) : (
           <div className="tut-foot">
             <span className="tut-progress">{tutorial.index} / {tutorial.total}</span>
             <span className="tut-actions">
@@ -160,9 +187,10 @@ export function TutorialOverlay({ tutorial, options }: { tutorial: TutorialApi; 
               )}
             </span>
           </div>
+          )}
         </div>
-        <button type="button" className="tut-close" title="チュートリアルを閉じる" aria-label="チュートリアルを閉じる" onClick={tutorial.close}>
-          ×
+        <button type="button" className="tut-close" data-tooltip="チュートリアルを閉じる" aria-label="チュートリアルを閉じる" onClick={tutorial.close}>
+          <Icon name="x" />
         </button>
       </div>
     </div>

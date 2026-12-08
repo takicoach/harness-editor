@@ -59,6 +59,23 @@ describe('buildAppendToMain',()=>{
     const next=apply(emptyDoc(),buildAppendToMain(emptyDoc(),[video('rot',{width:640,height:360,rotation:90})],ids()));
     expect(next.resolution).toEqual({width:360,height:640});
   });
+  it('最初の可変フレームレート素材は標準の名目 fps で作品を始め、素材の平均と既存作品の fps は保つ',()=>{
+    const asset=video('vfr',{fps:[49200,841],seconds:4});
+    asset.streams[0]!.nominalFrameRate=r(60000,1001);
+    const doc=emptyDoc(),next=apply(doc,buildAppendToMain(doc,[asset],ids()));
+    expect(next.fps).toEqual(r(60000,1001));
+    expect(next.sequenceEndFrame).toBe(240);
+    expect(next.assets[0]!.streams[0]!.frameRate).toEqual(r(49200,841));
+    const existing=withMainIds();
+    expect(apply(existing,buildAppendToMain(existing,[asset],ids())).fps).toEqual(existing.fps);
+  });
+  it.each([
+    [r(30),r(60000,1001)], [r(2997,100),r(60000,1001)], [r(49200,841),r(31)], [r(49200,841),undefined],
+  ] as const)('既に対応する平均、または使える名目がない素材の fps %j を保つ',(average,nominal)=>{
+    const asset=video('take',{fps:[average.num,average.den]});
+    asset.streams[0]!.nominalFrameRate=nominal;
+    expect(videoSequenceFormat(asset)?.fps).toEqual(average);
+  });
   it('does not change the format after everything was cut, and the cut can still be restored',()=>{
     const cut=applySequenceCommand(mainOnly(),{type:'ripple-delete',startFrame:0,endFrame:300});
     expect(cut.clips).toEqual([]);expect(isUninitializedSequence(cut)).toBe(false);

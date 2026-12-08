@@ -1,5 +1,7 @@
 import { editorSessionHeartbeatSchema, type EditorSessionHeartbeat, type EditorSessionSnapshot, type EditorSessionSummary } from '../shared/editorSessions';
 
+/** サーバーが担当の実行を表す ID の頭（editorServerExecutor の SERVER_EXECUTOR_SESSION_ID）。 */
+export const SERVER_SESSION_PREFIX = 'server:';
 type Session = EditorSessionHeartbeat & { expiresAt: number };
 const sameSnapshot = (a: EditorSessionSnapshot, b: EditorSessionSnapshot) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -26,6 +28,9 @@ export class EditorSessionRegistry {
   }
   heartbeat(input: unknown): EditorSessionSummary {
     const request = editorSessionHeartbeatSchema.parse(input);
+    // 「server:」で始まる ID はサーバーが担当の実行の記録に使う（editorServerExecutor）。画面が名乗ると、その実行を
+    // 自分の配達と取り違えるので受けない（画面の ID は UUID で、この形にはならない）。
+    if (request.sessionId.startsWith(SERVER_SESSION_PREFIX)) throw new Error('SESSION_INVALID: この ID は編集画面に使えません');
     this.expire();
     const current = this.sessions.get(request.sessionId);
     if (!current && request.sequence <= (this.lastSequences.get(request.sessionId) ?? -1)) {

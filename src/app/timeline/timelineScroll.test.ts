@@ -10,7 +10,20 @@ import {
   EDGE_ZONE_PX,
   MAX_EDGE_SCROLL_PX,
   MAX_EDGE_SCROLL_FRAME_SCALE,
+  wheelZoomFactor,
+  WHEEL_ZOOM_MAX_STEP,
+  startZoomStretch,
+  stretchZoom,
+  zoomStretchScale,
+  zoomStretchScrollLeft,
+  zoomStretchOutOfRange,
+  zoomStretchLabelShift,
+  zoomStretchEdgeScroll,
+  zoomStretchReach,
+  ZOOM_STRETCH_MAX,
+  ZOOM_STRETCH_MIN,
 } from './timelineScroll';
+import { MAX_PX_PER_FRAME } from './timelineGeometry';
 
 describe('followScrollLeft', () => {
   // 可視幅 1000・anchor 0.45 → anchor 線は X=450。
@@ -67,14 +80,15 @@ describe('zoomAnchoredScrollLeft', () => {
 describe('wheelAction', () => {
   const base = { ctrlKey: false, metaKey: false, shiftKey: false, deltaX: 0, deltaY: 0 };
 
-  it('Ctrl＋上ホイールはズームイン（factor>1）', () => {
-    expect(wheelAction({ ...base, ctrlKey: true, deltaY: -10 })).toEqual({ kind: 'zoom', factor: 1.2 });
+  it('Ctrl＋上ホイールはズームイン（factor>1・量に比例）', () => {
+    expect(wheelAction({ ...base, ctrlKey: true, deltaY: -10 })).toEqual({ kind: 'zoom', factor: wheelZoomFactor(-10) });
+    expect(wheelZoomFactor(-10)).toBeGreaterThan(1);
   });
 
   it('Cmd＋下ホイールはズームアウト（factor<1）', () => {
     const a = wheelAction({ ...base, metaKey: true, deltaY: 10 });
     expect(a.kind).toBe('zoom');
-    expect(a.kind === 'zoom' && a.factor).toBeCloseTo(1 / 1.2);
+    expect(a.kind === 'zoom' && a.factor).toBeCloseTo(1 / wheelZoomFactor(-10));
   });
 
   it('Shift＋縦ホイールは横パン（縦量を dx へ）', () => {
@@ -87,6 +101,136 @@ describe('wheelAction', () => {
 
   it('横スワイプ（deltaX 主体）は native（ブラウザ標準の横スクロール）', () => {
     expect(wheelAction({ ...base, deltaX: 40, deltaY: 2 })).toEqual({ kind: 'native' });
+  });
+});
+
+describe('wheelZoomFactor（ホイールの量→倍率）', () => {
+  it('倍率の対数がホイールの量に比例する（半分の量を 2 回 = 1 回ぶん）', () => {
+    expect(wheelZoomFactor(-10)).toBeCloseTo(Math.exp(0.1), 10);
+    expect(wheelZoomFactor(-5) ** 2).toBeCloseTo(wheelZoomFactor(-10), 10);
+    expect(wheelZoomFactor(-3) * wheelZoomFactor(3)).toBeCloseTo(1, 10);
+    expect(wheelZoomFactor(0)).toBe(1);
+  });
+
+  it('1 回のイベントは前の段階（×1.2）より大きく動かない（マウスの 1 目盛り = 前と同じ）', () => {
+    expect(WHEEL_ZOOM_MAX_STEP).toBe(1.2);
+    expect(wheelZoomFactor(-40)).toBeCloseTo(1.2, 10);
+    expect(wheelZoomFactor(-1000)).toBeCloseTo(1.2, 10);
+    expect(wheelZoomFactor(40)).toBeCloseTo(1 / 1.2, 10);
+  });
+
+  it('行・ページ単位の量は px に直してから比べる。数でない量は 1', () => {
+    expect(wheelZoomFactor(-1, 1)).toBeCloseTo(Math.exp(0.16), 10);
+    expect(wheelZoomFactor(-1, 2)).toBeCloseTo(1.2, 10);
+    expect(wheelZoomFactor(Number.NaN)).toBe(1);
+  });
+});
+
+describe('ズームの伸び縮み（指を動かしている間・止まった時に確定）', () => {
+  // ズーム 2・送り 800・名前欄 132・画面 1000・全幅 4000。ポインターは画面の 700px（中身の座標 1500）。
+  const vp = { gutter: 132, scrollLeft: 800, clientWidth: 1000, scrollWidth: 4000 };
+  const visual = (s: ReturnType<typeof startZoomStretch>, x: number) => zoomStretchScale(s) * x + s.shift;
+
+  it('ポインターの下の点は伸び縮みの間も確定の後も同じ場所に留まる', () => {
+    const s = stretchZoom(startZoomStretch(2), 1500, 1.2, vp);
+    expect(s.zoom).toBeCloseTo(2.4, 10);
+    expect(visual(s, 1500)).toBeCloseTo(1500, 10);
+    // 確定: ポインターの下のコマ（(1500-132)/2 = 684）が、新しいズームでも画面の 700px に来る（前の段階式と同じ値）。
+    const left = zoomStretchScrollLeft(s, vp);
+    expect(left).toBeCloseTo(1073.6, 6);
+    expect(132 + 684 * 2.4 - left).toBeCloseTo(700, 6);
+  });
+
+  it('続けて伸ばすと倍率は掛け合わせ（同じ点なら 1 回でまとめて伸ばしたのと同じ）', () => {
+    const twice = stretchZoom(stretchZoom(startZoomStretch(2), 1500, 1.1, vp), 1500, 1.1, vp);
+    const once = stretchZoom(startZoomStretch(2), 1500, 1.21, vp);
+    expect(twice.zoom).toBeCloseTo(once.zoom, 10);
+    expect(twice.shift).toBeCloseTo(once.shift, 10);
+    expect(zoomStretchScrollLeft(twice, vp)).toBeCloseTo(zoomStretchScrollLeft(once, vp), 6);
+  });
+
+  it('ズームの上限・下限で止まる（伸び縮みも確定と同じ値まで）', () => {
+    let s = stretchZoom(startZoomStretch(11), 1500, 1.2, vp);
+    expect(s.zoom).toBe(MAX_PX_PER_FRAME);
+    const atMax = s;
+    s = stretchZoom(s, 1500, 1.2, vp);
+    expect(s).toEqual(atMax);
+  });
+
+  it('先頭より左へは送れない: 0 秒が名前欄の右端から離れない（確定で跳ばない）', () => {
+    const start = { ...vp, scrollLeft: 0 };
+    const s = stretchZoom(startZoomStretch(2), 500, 0.5, start);
+    expect(zoomStretchScrollLeft(s, start)).toBe(0);
+    expect(visual(s, 132)).toBeCloseTo(132, 10);
+  });
+
+  it('末尾より右へは送れない（伸び縮みの後の全幅で数える）', () => {
+    const end = { ...vp, scrollLeft: 3000 };
+    const s = stretchZoom(startZoomStretch(2), 3900, 0.8, end);
+    const width = 132 + (4000 - 132) * 0.8;
+    expect(zoomStretchScrollLeft(s, end)).toBeCloseTo(width - 1000, 6);
+  });
+
+  it('短いタイムラインが画面に収まっている時は、送れる幅を中身の実際の幅（最小 800px を含む）で数える（確定で跳ばない）', () => {
+    // 画面 1200・名前欄 132。中身は 132 + max(800, コマ数×ズーム)。収まっている間は要素の scrollWidth が画面の幅（1200）になる。
+    const fits = { gutter: 132, scrollLeft: 0, clientWidth: 1200, scrollWidth: 1200 };
+    const short = { ...fits, contentWidthAt: (zoom: number) => 132 + Math.max(800, 300 * zoom) };
+    const s = stretchZoom(startZoomStretch(2), 600, 1.2, short);
+    // 拡大しても 132 + 800 で画面に収まる: 送り量は 0 のまま、0 秒は名前欄の右端に留まる。
+    expect(zoomStretchScrollLeft(s, short)).toBe(0);
+    expect(visual(s, 132)).toBeCloseTo(132, 10);
+    // 拡大で画面を少し越える中身（500 コマ: 1000px → 1200px）は、越えた分（132 + 1200 - 1200 = 132px）までしか送らない。
+    const longer = { ...fits, contentWidthAt: (zoom: number) => 132 + Math.max(800, 500 * zoom) };
+    const right = stretchZoom(startZoomStretch(2), 1190, 1.2, longer);
+    expect(zoomStretchScrollLeft(right, longer)).toBeCloseTo(132, 6);
+    // 伸び縮みの見た目（送り量 0 のまま）と確定の後の位置が同じ（どの点でも跳ばない）。
+    for (const x of [132, 600, 1100]) expect(visual(right, x)).toBeCloseTo(132 + (x - 132) * 1.2 - zoomStretchScrollLeft(right, longer), 6);
+  });
+
+  it('縮める伸び縮みで新しく見えてくる範囲は、見えている時間の領域の外へ zoomStretchReach までに収まる（確定する 0.5 倍まで）', () => {
+    const area = vp.clientWidth - vp.gutter, reach = zoomStretchReach(area);
+    expect(reach).toBeCloseTo(area, 10);
+    for (const pointer of [0, .25, .55, 1]) for (const factor of [1 / 1.2, 1 / 1.44, .55, .5]) {
+      const x = vp.scrollLeft + vp.gutter + pointer * area, s = stretchZoom(startZoomStretch(2), x, factor, vp), scale = zoomStretchScale(s);
+      // 中身の座標で見えている範囲（時間の領域）。
+      const from = (vp.scrollLeft + vp.gutter - s.shift) / scale, to = (vp.scrollLeft + vp.clientWidth - s.shift) / scale;
+      expect(from).toBeGreaterThanOrEqual(vp.scrollLeft + vp.gutter - reach - 1e-6);
+      expect(to).toBeLessThanOrEqual(vp.scrollLeft + vp.clientWidth + reach + 1e-6);
+    }
+  });
+
+  it('伸び縮みが大きくなり過ぎたら途中でも確定する', () => {
+    expect(ZOOM_STRETCH_MAX).toBe(4);
+    expect(ZOOM_STRETCH_MIN).toBe(0.5);
+    expect(zoomStretchOutOfRange({ from: 1, zoom: 4.3, shift: 0 })).toBe(true);
+    expect(zoomStretchOutOfRange({ from: 1, zoom: 0.45, shift: 0 })).toBe(true);
+    expect(zoomStretchOutOfRange({ from: 1, zoom: 3.9, shift: 0 })).toBe(false);
+    expect(zoomStretchOutOfRange({ from: 1, zoom: 0.55, shift: 0 })).toBe(false);
+  });
+
+  it('名前欄は伸び縮みさせない: 打ち消しの移動と 1/倍率 で、見える位置は送り量・幅はそのまま', () => {
+    const s = stretchZoom(startZoomStretch(2), 1500, 1.2, vp), scale = zoomStretchScale(s);
+    const tx = zoomStretchLabelShift(vp.scrollLeft, s);
+    expect(scale * (vp.scrollLeft + tx) + s.shift).toBeCloseTo(vp.scrollLeft, 10);
+    expect(scale * (vp.scrollLeft + tx + 132 / scale) + s.shift).toBeCloseTo(vp.scrollLeft + 132, 10);
+  });
+
+  it('全体が収まる倍率（minZoom）より小さく縮めない（右に何も無い所を見せた後、確定で床へ引き上げられて跳ばない）', () => {
+    let s = startZoomStretch(2);
+    for (let i = 0; i < 10; i++) s = stretchZoom(s, vp.scrollLeft + 500, 1 / 1.2, { ...vp, minZoom: 1.5 });
+    expect(s.zoom).toBe(1.5);
+    // 既に床より小さい倍率からは、それ以上縮めない（床へ引き上げもしない）
+    const below = startZoomStretch(1);
+    expect(stretchZoom(below, vp.scrollLeft + 500, 1 / 1.2, { ...vp, minZoom: 1.5 })).toBe(below);
+    expect(stretchZoom(below, vp.scrollLeft + 500, 1.2, { ...vp, minZoom: 1.5 }).zoom).toBeCloseTo(1.2);
+  });
+
+  it('名前欄の下を切る位置: 伸び縮みの中の座標で、見える名前欄の右端に当たる', () => {
+    for (const factor of [0.6, 1.2, 3]) {
+      const s = stretchZoom(startZoomStretch(2), 1500, factor, vp);
+      const scroll = zoomStretchEdgeScroll(vp.scrollLeft, vp.gutter, s);
+      expect(visual(s, scroll + vp.gutter)).toBeCloseTo(vp.scrollLeft + vp.gutter, 10);
+    }
   });
 });
 

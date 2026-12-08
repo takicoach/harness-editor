@@ -1,6 +1,7 @@
 import type {SequenceDocument} from '../../core/sequence/model';
 import {resolveCutBoundary} from '../../core/sequence/cutArchive';
 import type {CutBoundarySelection} from '../../core/sequence/cutBoundary';
+import {finishGapTraces} from '../../core/sequence/finishCutBands';
 
 export type FinishBoundaryBias = 'before' | 'after';
 export interface FinishLivePiece {
@@ -43,14 +44,19 @@ export type FinishDisplayPoint =
  * units; every archived span keeps its own saved local-frame units. This is
  * neither a single media-source axis nor the current-rate restoration length.
  * Asset IDs, source seconds and inventory order never establish cut lineage. */
-export function buildFinishDisplayMap(document: SequenceDocument): FinishDisplayMap {
+export interface FinishDisplayOptions {
+  /** 帯にも「位置の確認」にも入れない記録（組の中の記録には効かない）。設計 §4.3 の跡に使う。 */
+  omitEntryIds?: ReadonlySet<string>;
+}
+export function buildFinishDisplayMap(document: SequenceDocument,options: FinishDisplayOptions = {}): FinishDisplayMap {
   const result: FinishDisplayMap = {completionEnd: document.sequenceEndFrame,
     displayEnd: 0,blocks: [],cuts: [],unresolved: []};
   const entries = new Map(document.cutArchive?.entries.map(entry => [entry.id,entry]) ?? []);
   const grouped = new Set(document.cutArchive?.groups?.flatMap(group => group.entryIds) ?? []);
+  const omitted = options.omitEntryIds ?? new Set<string>();
   const selections = [
     ...(document.cutArchive?.groups ?? []).map(group => ({cut: {kind: 'group' as const,id: group.id},entryIds: [...group.entryIds]})),
-    ...(document.cutArchive?.entries ?? []).filter(entry => !grouped.has(entry.id))
+    ...(document.cutArchive?.entries ?? []).filter(entry => !grouped.has(entry.id) && !omitted.has(entry.id))
       .map(entry => ({cut: {kind: 'entry' as const,id: entry.id},entryIds: [entry.id]})),
   ];
   const resolved: Array<{cut: CutBoundarySelection;entryIds: string[];frame: number}> = [];
@@ -137,4 +143,16 @@ export function projectFinishLiveRange(map: FinishDisplayMap,startFrame: number,
     return start < end ? [{displayStart: block.displayStart + start - block.startFrame,
       displayEnd: block.displayStart + end - block.startFrame,startFrame: start,endFrame: end}] : [];
   });
+}
+
+const sharedMaps = new WeakMap<SequenceDocument,FinishDisplayMap>();
+/** 仕上げタブの表示の表（設計 §4.1・§4.3）。組に入っていない「詰めた空きの跡」は帯にせず印にする。
+ * 同じ文書オブジェクトなら同じ表を返し、タイムラインとカット込み再生が共有する（座標が食い違わない）。 */
+export function finishDisplayMapFor(document: SequenceDocument): FinishDisplayMap {
+  let map = sharedMaps.get(document);
+  if (!map) {
+    map = buildFinishDisplayMap(document,{omitEntryIds: new Set(finishGapTraces(document).map(trace => trace.entryId))});
+    sharedMaps.set(document,map);
+  }
+  return map;
 }

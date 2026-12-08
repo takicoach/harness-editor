@@ -2,7 +2,7 @@
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {HttpError,sendJson} from '../../http';
 import {JOB_BODY_MAX_BYTES,readJsonBody} from '../../readBody';
-import {assertBrowsablePath,browseRoots} from '../../browsePaths';
+import {resolveBrowsablePath} from '../../browsePaths';
 import {SequenceError} from '../../../core/sequence/errors';
 import type {SequenceAsset} from '../../../core/sequence/model';
 import {MAX_COPY_ITEMS,type CopyDestinationRequest} from '../../../shared/mediaCopy';
@@ -27,26 +27,28 @@ const MIGRATE='先に案件を新形式へ移行してください';
 const FALLBACK:Record<string,string>={'/media-copy/jobs':'コピーの作業を読めません','/media-copy/advice':'案内を確かめられません','/media-copy/destinations':'コピー先を調べられません',
   '/media-copy/start':'コピーを始められません','/media-copy/cancel':'コピーを中止できません','/media-copy/dismiss':'コピーの作業を閉じられません','/media-copy/suppress':'「今後この場所では出さない」を記録できません',
   '/imports/decide':'選んだ扱いで始められません'};
-/** assertBrowsablePath の理由は指定したパスを含むので、状態ごとの決まった文言に替える。 */
-const PLACE_REASON:Record<number,string>={400:'コピー先の場所は絶対パスで指定してください',403:'この場所は選べません（外付け・デスクトップ・ダウンロード・ムービーの中から選んでください）',404:'コピー先の場所が見つかりません'};
+/** パスを含む失敗は、HTTP の状態ごとに決まった文言に替える。 */
+const PLACE_REASON:Record<number,string>={400:'コピー先の場所は絶対パスで指定してください',403:'この場所は選べません。「場所を指定」から選べる場所か、追加した場所を選んでください。',404:'コピー先の場所が見つかりません',503:'コピー先が応答しません。ドライブの接続を確認してください。'};
 const JAPANESE=/[぀-ヿ㐀-鿿]/;
 /** 絶対パスの始まり（語の途中ではない「/」）。案件の中の相対的な場所（.harness/references/…）は理由に残してよい。 */
 const ABSOLUTE_PATH=/(?:^|[^\w.~\-/])\/[^\s/]/;
 
 /** 「場所を指定」のパス: 許可された場所（素材を選べる場所と同じ）の中だけ（リンクをたどった先も）。実パスで返す。理由に指定したパスを出さない。 */
-export function customPath(value:unknown):string|undefined{
+async function customPath(value:unknown):Promise<string|undefined>{
   if(value===undefined)return undefined;
   if(typeof value!=='string'||!value||value.length>MAX_PATH)throw new HttpError(400,'コピー先の場所が不正です');
-  try{return assertBrowsablePath(value,browseRoots());}
-  catch(error){if(error instanceof HttpError)throw new HttpError(error.status,PLACE_REASON[error.status]??'コピー先の場所が不正です',{cause:error});throw error;}
+  try{return await resolveBrowsablePath(value);}
+  catch(error){if(error instanceof HttpError)throw new HttpError(error.status,error.reason==='browse-permission'
+    ? 'コピー先へのアクセスが許可されていません。macOS の設定でアクセスを許可してください。'
+    : PLACE_REASON[error.status]??'コピー先の場所が不正です',{cause:error});throw error;}
 }
 /** 画面が選んだコピー先（選んだ時点の識別つき。開始時に今の識別と照合する）。場所を指定（custom）の時だけ customPath を受ける。 */
-export function parseDestinationRequest(value:unknown):CopyDestinationRequest{
+export async function parseDestinationRequest(value:unknown):Promise<CopyDestinationRequest>{
   const body=object(value),{key,uuid,dev}=body;
   if(typeof key!=='string'||!/^(internal|custom|volume:.{1,200})$/.test(key)||typeof uuid!=='string'||!uuid||uuid.length>200||typeof dev!=='number'||!Number.isSafeInteger(dev)||dev<0)
     throw new HttpError(400,'コピー先の指定が不正です');
   if(key!=='custom'){if(body.customPath!==undefined)throw new HttpError(400,'コピー先の指定が不正です');return {key,uuid,dev};}
-  const path=customPath(body.customPath);if(!path)throw new HttpError(400,'場所を指定してください');
+  const path=await customPath(body.customPath);if(!path)throw new HttpError(400,'場所を指定してください');
   return {key,uuid,dev,customPath:path};
 }
 /**
@@ -122,12 +124,12 @@ export async function handleMediaCopyApi(req:IncomingMessage,res:ServerResponse,
     if(route==='/media-copy/destinations'){
       // 追加時（取り込みの束の判断待ち）は、束が覚えている元の実パスと大きさ。開いた時は台帳の接続先
       if(body.batchId!==undefined&&body.assetIds!==undefined)throw new HttpError(400,'素材と取り込みの束は同時に指定できません');
-      const path=customPath(body.customPath),sources=body.batchId!==undefined?importBatches.copyInput(directory,id(body.batchId)):await referenceSources(root,await linkAssets(root,assets,body.assetIds));
+      const path=await customPath(body.customPath),sources=body.batchId!==undefined?importBatches.copyInput(directory,id(body.batchId)):await referenceSources(root,await linkAssets(root,assets,body.assetIds));
       sendJson(res,200,{destinations:await listCopyDestinations(io,{project,...sources,...(path?{customPath:path}:{})}),totalBytes:sources.sources.reduce((sum,source)=>sum+source.sizeBytes,0)});
       return true;
     }
     if(route==='/media-copy/start'){
-      const request=parseDestinationRequest(body.destination),targets=await linkAssets(root,assets,body.assetIds);
+      const request=await parseDestinationRequest(body.destination),targets=await linkAssets(root,assets,body.assetIds);
       const destination=await resolveCopyDestination(io,{project,...await referenceSources(root,targets)},request);
       sendJson(res,200,{job:await mediaCopyJobs.startReconnect({root,projectId,destination,assets:targets})});return true;
     }

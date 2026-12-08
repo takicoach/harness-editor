@@ -11,7 +11,7 @@ import {pinnedSequenceAsset,probePinnedSequenceAsset} from './media';
 import type {ImportHooks,RegisteredSequenceAsset} from './assets';
 import {assertStillResolved,SOURCE_MOVED_MESSAGE,type ImportSourceOptions} from './sourceCheck';
 import {HttpError} from '../http';
-import {FileChangedError,sharedFileDigest,stuckDigestRead} from './sharedDigest';
+import {AssetContentMismatchError,FileChangedError,sharedFileDigest,stuckDigestRead} from './sharedDigest';
 import {UnresponsiveFileError,watchedFs,type ReadLimit} from './fsWatch';
 import {copiedAndVerified,copyItemTesting,sourceReadAndVerified} from './mediaCopy/copyItem';
 
@@ -60,8 +60,10 @@ function assetIdentity(a:SequenceAsset){return [a.id,a.file,a.kind,a.fingerprint
 function validateAsset(a:SequenceAsset){
  if(!a||!['media','image'].includes(a.kind)||!isSequenceReferenceFile(a.file)||filePattern.exec(a.file)?.[1]!==a.fingerprint)
   throw error('参照素材の登録情報が不正です');
+ // Folder membership belongs to the editing document, outside the reference record.
+ const {materialFolderId:_folder,...reference}=a;
  validateSequenceDocument({schemaVersion:2,id:'reference',name:'参照',revision:0,fps:{num:1,den:1},resolution:{width:1,height:1},
-  sequenceEndFrame:0,background:'#000',assets:[a],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}});
+  sequenceEndFrame:0,background:'#000',assets:[reference],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}});
 }
 async function readRecord(dir:string,file:string,recordPath=join(dir,basename(file)+'.json')):Promise<{record:ReferenceRecord;bytes:string;info:Stats}>{
  if(!isSequenceReferenceFile(file))throw error('参照素材の保存先が不正です');
@@ -224,10 +226,10 @@ function verification(root:string,path:string,expected:string,info:FileInfo,urge
   catch(e){
    // 見張りで切り上げた（読みが止まった）媒体の速さは捨てる（止まる前の速さで「速い」と見せない）。
    if(watchdog.signal.aborted&&(watchdog.signal.reason as NodeJS.ErrnoException|undefined)?.code==='ETIMEDOUT')readSpeeds.delete(path);
-   if(e instanceof FileChangedError)throw error('読み取り中に参照素材が変更されました');throw e;
+   if(e instanceof FileChangedError)throw new AssetContentMismatchError('読み取り中に参照素材が変更されました');throw e;
   }
   finally{clearTimeout(stall);}
-  if(digest!==expected)throw error('参照素材の内容が保存時と一致しません');
+  if(digest!==expected)throw new AssetContentMismatchError('参照素材の内容が保存時と一致しません');
   rememberVerified(path,expected,info);
   for(const root of job.roots)await persistVerified(root,path,expected,info);
  })};
@@ -355,7 +357,7 @@ async function pinSequenceReference(project:string,asset:SequenceAsset,signal?:A
  const handle=await watchedFs('open',path,()=>open(path,constants.O_RDONLY|constants.O_NOFOLLOW),{limitMs,dispose:late=>late.close()});let closed=false;
  try{
   const before=await handle.stat();if(!before.isFile())throw error('参照先が通常のファイルではありません');
-  if(before.size!==initial.record.sizeBytes)throw error('参照素材の大きさが一致しません');
+  if(before.size!==initial.record.sizeBytes)throw new AssetContentMismatchError('参照素材の大きさが一致しません');
   const verify=async()=>{
    signal?.throwIfAborted();if(closed)throw error('参照素材の読み取りは終了しています');
    if(await directory(project)!==dir)throw error('参照台帳の場所が変更されました');await unlocked(dir);
@@ -383,7 +385,7 @@ async function verifyHash(pinned:PinnedReference,expected:string,signal?:AbortSi
   const claim=copyClaims.get(path);if(claim){if(limit.unresponsiveMs!==undefined)throw error(COPYING_EXPORT_MESSAGE);await waitFor(claim.gate,signal);await pinned.verify();continue;}
   const failed=rememberedFailure(verificationKey(path,expected,before));if(failed)throw unresponsive(failed);
   try{await awaitVerification(verification(root,path,expected,before,true),signal);}catch(e){if(isCopying(e)){await pinned.verify();continue;}throw unresponsive(e);}   // 待っていた照合がコピーのために止められた
-  if(identity(before)!==identity(await handle.stat()))throw error('読み取り中に参照素材が変更されました');
+  if(identity(before)!==identity(await handle.stat()))throw new AssetContentMismatchError('読み取り中に参照素材が変更されました');
   return;
  }
  throw error('参照素材の照合を完了できません。もう一度お試しください');
@@ -606,6 +608,22 @@ export async function registerSequenceReferenceDetailed(project:string,source:st
 }
 
 /**
+ * 受け渡し先の編集ソフトの XML を読み込んだ時につなげなかった素材（オフライン）。接続先は記録パス（無ければ案件の中の存在しない場所）で、リンクは切れたまま作る。
+ * 状態は missing になり、画面の「素材が見つかりません」に出る。中身の指紋は分からないので、記録パスと XML の file id から作った印を指紋の欄に入れる
+ * （実物の全体 SHA-256 と一致することはないので、後で同じ場所にファイルが現れても取り違えてつながらない。大きさも 0 で記録する）。
+ */
+export async function registerOfflineSequenceReference(project:string,input:{key:string;name:string;target:string;kind:'media'|'image';streams:SequenceAsset['streams']}):Promise<SequenceAsset>{
+ const extension=extname(input.name).toLowerCase();
+ if(!isSequenceReferenceFile(`.harness/references/${'0'.repeat(64)}${extension}`))throw error('参照できない素材形式です');
+ if(!isAbsolute(input.target))throw error('参照台帳の接続先が不正です');
+ const fingerprint=createHash('sha256').update(`harness-offline\0${input.key}\0${input.target}`).digest('hex');
+ const asset:SequenceAsset={id:`${input.kind}-${fingerprint.slice(0,24)}`,kind:input.kind,name:input.name,file:`.harness/references/${fingerprint}${extension}`,fingerprint,streams:input.streams};
+ validateAsset(asset);
+ await mutation(project,async(dir,journal)=>{await publishReference(dir,journal,asset,input.target,0);});
+ return asset;
+}
+
+/**
  * リンク素材の由来（「BGM として取り込んだ」など）を参照台帳の asset に書き足す。台帳の形・接続先・世代・大きさは変えない。
  * 管理素材は素材の台帳（.harness/assets/…json）に由来を持つが、リンク素材の登録情報はこの参照台帳だけにある。
  * 管理素材の台帳の形で同じ場所へ書くと参照台帳が壊れ、以後の登録・再生が読めなくなっていた（2026-10-15）。
@@ -709,6 +727,14 @@ async function settledMutation<T>(project:string,body:(dir:string,journal:(trans
   try{return await mutation(project,(dir,journal)=>{entered=true;return body(dir,journal);});}
   catch(e){if(entered||!busy(e)||attempt>=SETTLE_ATTEMPTS)throw e;await settleWait();}
  }
+}
+/**
+ * 参照台帳（.harness/references）の変更の鍵を取ってから body を動かす。素材のゴミ箱（assetTrash.ts）がリンクと台帳を
+ * 組で動かす間に、つなぎ直し・由来の書き足し・同じ素材の登録と重ならないようにする。鍵の中で台帳の一覧（registeredSequenceReferences）は読まない
+ * （同じプロセスの鍵を「変更中」として断るため）。body は同期の処理だけにする（間に他の要求を挟まない）。
+ */
+export function withSequenceReferenceLock<T>(project:string,body:()=>T):Promise<T>{
+ return settledMutation(project,async()=>body());
 }
 /** 台帳の generation と接続先（コピーの作業の開始時に読む）。 */
 export async function referenceConnection(project:string,asset:SequenceAsset):Promise<{generation:string;target:string}>{

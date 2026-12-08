@@ -21,7 +21,19 @@ describe('使えるまでの案内', () => {
     for (const phase of ['need-install', 'need-login', 'starting', 'connected'] as const)
       expect(readinessSteps({ phase, purpose: 'work', connected: false })?.message).not.toMatch(/設定ファイル|json|config/i);
   });
+  it('導入の案内は、Claude も Codex も「インストール」から（Codex も管理フォルダへ入れられるようになった）', () => {
+    const message = readinessSteps({ phase: 'need-install', purpose: 'work', connected: false })?.message ?? '';
+    expect(message).toContain('「インストール」');
+    expect(message).not.toContain('導入手順を見る');
+  });
   it('終了・切断・確認中は出さない（それぞれの画面が案内する）', () => {
     for (const phase of ['checking', 'exited', 'takeover', 'failed'] as const) expect(readinessSteps({ phase, purpose: 'work', connected: false })).toBeNull();
+  });
+  it('試し打ちが落ちた時は、待つ案内ではなく理由を出す', () => {
+    const view = readinessSteps({ phase: 'connected', purpose: 'work', connected: false, cliCheckFailed: 'harness-editor が見つかりません' });
+    expect(view?.ready).toBe(false);
+    expect(view?.message).toContain('AI とエディタをつなぐ部品（harness-editor）を確かめられませんでした');
+    expect(view?.message).toContain('harness-editor が見つかりません');
+    expect(readinessSteps({ phase: 'connected', purpose: 'work', connected: false })?.message).toContain('接続を確かめています');
   });
 });

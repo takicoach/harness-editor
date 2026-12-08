@@ -7,8 +7,13 @@ import {
   ensureNodePtySpawnHelperExecutable,
   sanitizeEnv,
   isSaneProjectRoot,
+  toolMissingMessage,
+  toolTooOldMessage,
+  type PtySpawnInfo,
 } from './ptySession';
 import { AI_TOOLS } from './aiTools';
+import { lastAiOutputAt } from './keepAwake';
+import { CLI_BRIEF } from '../shared/cliGuide';
 import { codexRuntimeDir } from './codexHome';
 
 
@@ -123,6 +128,66 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     expect(mgr.state()).toBe('exited');
   });
 
+  it('起動ごとに hooks の受け口と合言葉を環境変数で渡し、合言葉はその世代でだけ通る', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sme-pty-hook-'));
+    mkdirSync(join(dir, 'projects-root'));
+    const fake = join(dir, 'fake-claude.mjs');
+    writeFileSync(fake, 'process.stdout.write("HOOK "+process.env.SME_AI_HOOK_URL+" "+process.env.SME_AI_HOOK_TOKEN+"\\r\\n");setInterval(function(){},1000);');
+    const mgr = createPtySessionManager(), spawned: PtySpawnInfo[] = [], chunks: string[] = [];
+    mgr.onSpawn((info) => spawned.push(info));
+    mgr.onData((c) => chunks.push(c));
+    const r = await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), env: { ...process.env, SME_CLAUDE_BIN: fake }, port: 2361, firstPrompt: 'こんにちは' });
+    expect(r.ok).toBe(true);
+    await new Promise((res) => setTimeout(res, 800));
+    const [, url, token] = /HOOK (\S+) ([0-9a-f]{64})/.exec(chunks.join(''))!;
+    expect(url).toBe('http://127.0.0.1:2361/api/ai/hooks');
+    expect(spawned).toEqual([{ sessionId: mgr.sessionId(), tool: 'claude', withPrompt: true, hooks: true }]);
+    expect(mgr.verifyHook(token!)).toBe(mgr.sessionId());
+    expect(mgr.verifyHook('0'.repeat(64))).toBeNull();
+    expect(mgr.verifyHook('short')).toBeNull();
+    mgr.killAll();
+    await new Promise((res) => setTimeout(res, 300));
+    expect(mgr.verifyHook(token!)).toBeNull();
+  });
+
+  it('起動ごとに CLI の接続先と合言葉を環境変数で渡し、harness-editor の置き場を PATH の先頭に置く。合言葉はその世代でだけ通る', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sme-pty-cli-'));
+    mkdirSync(join(dir, 'projects-root'));
+    const fake = join(dir, 'fake-claude.mjs');
+    writeFileSync(fake, 'process.stdout.write("CLI "+process.env.HARNESS_EDITOR_URL+" "+process.env.HARNESS_EDITOR_TOKEN+" "+process.env.SME_AI_HOOK_TOKEN+" "+process.env.PATH.split(":")[0]+"\\r\\n");setInterval(function(){},1000);');
+    const mgr = createPtySessionManager(), chunks: string[] = [];
+    mgr.onData((c) => chunks.push(c));
+    const r = await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), env: { ...process.env, SME_CLAUDE_BIN: fake }, port: 2362 });
+    expect(r.ok).toBe(true);
+    await new Promise((res) => setTimeout(res, 800));
+    const [, url, token, hookToken, firstPath] = /CLI (\S+) ([0-9a-f]{64}) ([0-9a-f]{64}) (\S+)/.exec(chunks.join(''))!;
+    expect(url).toBe('http://127.0.0.1:2362');
+    expect(firstPath).toBe(join(dir, 'src', 'cli', 'bin'));
+    expect(token).not.toBe(hookToken);
+    expect(mgr.verifyCli(token!)).toBe(mgr.sessionId());
+    expect(mgr.verifyCli(hookToken!)).toBeNull();
+    expect(mgr.cliCheckEnv()).toEqual({ PATH: expect.stringContaining(join(dir, 'src', 'cli', 'bin')), HARNESS_EDITOR_URL: 'http://127.0.0.1:2362', HARNESS_EDITOR_TOKEN: token });
+    expect(mgr.verifyCli('short')).toBeNull();
+    mgr.killAll();
+    await new Promise((res) => setTimeout(res, 300));
+    expect(mgr.verifyCli(token!)).toBeNull();
+    expect(mgr.cliCheckEnv()).toBeNull();
+  });
+
+  it('AI の端末の出力が届くたびに、最後の出力の時刻を「スリープさせない」へ知らせる（長い自走で眠らせない）', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sme-pty-output-'));
+    mkdirSync(join(dir, 'projects-root'));
+    const fake = join(dir, 'fake-claude.mjs');
+    writeFileSync(fake, 'process.stdout.write("working\\r\\n");setInterval(function(){},1000);');
+    const before = lastAiOutputAt();
+    const mgr = createPtySessionManager();
+    const r = await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), env: { ...process.env, SME_CLAUDE_BIN: fake }, port: 2363 });
+    expect(r.ok).toBe(true);
+    await vi.waitFor(() => expect(lastAiOutputAt()).toBeGreaterThan(before), { timeout: 3000 });
+    mgr.killAll();
+    await new Promise((res) => setTimeout(res, 300));
+  });
+
   it('spawn する PATH に採用パスの親と node の bin が前置される（T26）', async () => {
     dir = mkdtempSync(join(tmpdir(), 'sme-pty-path-'));
     mkdirSync(join(dir, 'projects-root'));
@@ -145,8 +210,10 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     expect(r.ok).toBe(true);
     await new Promise((res) => setTimeout(res, 500));
     const path = chunks.join('').split(':');
-    expect(path[0]).toBe(dirname(fixtureBin));
-    expect(path[1]).toBe(dirname(process.execPath));
+    // 一番前は harness-editor コマンドの置き場（src/cli/bin）。その次が採用パスの親と node の bin。
+    expect(path[0]).toBe(join(dir, 'src', 'cli', 'bin'));
+    expect(path[1]).toBe(dirname(fixtureBin));
+    expect(path[2]).toBe(dirname(process.execPath));
     expect(path).toContain('/usr/bin');
     mgr.killAll();
     await new Promise((res) => setTimeout(res, 300));
@@ -172,6 +239,55 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
       const running = mgr.state() === 'running';
       mgr.killAll();
       if (running) await vi.waitFor(() => expect(mgr.state()).toBe('exited'), { timeout: 5000 });
+    }
+  });
+
+  it('Antigravity は最初の依頼を --prompt-interactive の値（案内の後）で渡し、位置引数には出さない。依頼が無くても準備の頼みを渡す', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sme-pty-agy-'));
+    mkdirSync(join(dir, 'projects-root'));
+    const fake = join(dir, 'argv.mjs');
+    // 引数の形と、自動更新を切る環境変数が届いたかを出す（案内は長いので、--prompt-interactive の値の頭と、案内の後ろだけ）。
+    writeFileSync(fake, `const a = process.argv.slice(2); const i = a.indexOf('--prompt-interactive');
+process.stdout.write('ARGC:' + a.length + ' FLAG:' + i + ' TAIL:' + JSON.stringify(i >= 0 ? a[i + 1].slice(${CLI_BRIEF.length}) : null) + ' HEAD:' + JSON.stringify(i >= 0 ? a[i + 1].slice(0, 12) : null) + ' AU:' + process.env.AGY_CLI_DISABLE_AUTO_UPDATE + ' GK:' + (process.env.GEMINI_API_KEY ?? 'none') + '\\n'); setInterval(() => {}, 1000);`);
+    const run = async (firstPrompt: string | null) => {
+      const mgr = createPtySessionManager(), spawned: PtySpawnInfo[] = [];
+      mgr.onSpawn((info) => spawned.push(info));
+      try {
+        expect((await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), tool: 'antigravity', firstPrompt,
+          env: { ...process.env, SME_AGY_BIN: fake, GEMINI_API_KEY: 'g-key' } })).ok).toBe(true);
+        await vi.waitFor(() => expect(mgr.scrollback()).toContain('ARGC:'), { timeout: 5000 });
+        return { out: mgr.scrollback(), spawned, notes: mgr.notes(), removed: mgr.removedEnvKeys() };
+      } finally {
+        mgr.killAll();
+        await vi.waitFor(() => expect(mgr.state()).toBe('exited'), { timeout: 5000 });
+      }
+    };
+    const withPrompt = await run('冒頭を詰めてください');
+    // 引数は --prompt-interactive とその値の 2 つだけ（依頼は位置引数に出ない）。値は案内で始まり、依頼で終わる。
+    expect(withPrompt.out).toContain('ARGC:2 FLAG:0 TAIL:"\\n\\n冒頭を詰めてください"');
+    expect(withPrompt.out).toContain(`HEAD:${JSON.stringify(CLI_BRIEF.slice(0, 12))}`);
+    expect(withPrompt.out).toContain('AU:true GK:none');
+    expect(withPrompt.removed).toEqual(['GEMINI_API_KEY']);
+    expect(withPrompt.notes).toEqual(AI_TOOLS.antigravity.prepare!({ editorDir: dir, env: {} }).notes);
+    expect(withPrompt.spawned[0]).toMatchObject({ tool: 'antigravity', withPrompt: true });
+    const without = await run(null);
+    expect(without.out).toContain('ARGC:2 FLAG:0 TAIL:"\\n\\n準備ができたら「準備できました」とだけ返してください。"');
+    // 準備の頼みは利用者の依頼ではないので、作業中の印（withPrompt）は付けない。
+    expect(without.spawned[0]).toMatchObject({ tool: 'antigravity', withPrompt: false });
+  });
+
+  it('ログインのための起動では、Antigravity は引数なしの agy を起動する（本体の「引数なしで起動してログイン」の案内どおり）', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sme-pty-agy-login-'));
+    mkdirSync(join(dir, 'projects-root'));
+    const fake = join(dir, 'argv.mjs');
+    writeFileSync(fake, `process.stdout.write('ARGV:' + JSON.stringify(process.argv.slice(2)) + '\\n'); setInterval(() => {}, 1000);`);
+    const mgr = createPtySessionManager();
+    try {
+      expect((await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), tool: 'antigravity', purpose: 'login', firstPrompt: null, env: { ...process.env, SME_AGY_BIN: fake } })).ok).toBe(true);
+      await vi.waitFor(() => expect(mgr.scrollback()).toContain('ARGV:[]'), { timeout: 5000 });
+    } finally {
+      mgr.killAll();
+      await vi.waitFor(() => expect(mgr.state()).toBe('exited'), { timeout: 5000 });
     }
   });
 
@@ -208,9 +324,25 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     expect(await run('claude')).toEqual({ reasons: [null], last: null });
   });
 
+  it('Antigravity が未ログインの案内（引数なしで起動してログイン）で終わったら、終了の理由を auth にする', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sme-pty-agy-auth-'));
+    mkdirSync(join(dir, 'projects-root'));
+    const fake = join(dir, 'dead-auth.mjs');
+    writeFileSync(fake, `process.stdout.write('Launch the CLI without arguments to sign in.\\n'); setTimeout(() => process.exit(1), 50);`);
+    const mgr = createPtySessionManager();
+    const reasons: Array<string | null> = [];
+    mgr.onExit((_code, reason) => reasons.push(reason));
+    expect((await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), tool: 'antigravity', env: { ...process.env, SME_AGY_BIN: fake } })).ok).toBe(true);
+    await vi.waitFor(() => expect(mgr.state()).toBe('exited'), { timeout: 5000 });
+    expect(reasons).toEqual(['auth']);
+    expect(mgr.lastExitReason()).toBe('auth');
+  });
+
   it('入力欄に貼るだけで、Enter は送らない。起動していなければ断る', async () => {
-    const idle = createPtySessionManager();
+    const idle = createPtySessionManager(), idlePasted = vi.fn();
+    idle.onPaste(idlePasted);
     expect(idle.paste('x')).toEqual({ ok: false, error: 'AI が起動していません' });
+    expect(idlePasted).not.toHaveBeenCalled();
     dir = mkdtempSync(join(tmpdir(), 'sme-pty-paste-'));
     mkdirSync(join(dir, 'projects-root'));
     const fake = join(dir, 'paste-reader.mjs');
@@ -227,11 +359,13 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
         }
       });
     `);
-    const mgr = createPtySessionManager();
+    const mgr = createPtySessionManager(), onPaste = vi.fn();
+    mgr.onPaste(onPaste);
     try {
       expect((await mgr.ensure({ editorDir: dir, projectRoot: join(dir, 'projects-root'), tool: 'claude', env: { ...process.env, SME_CLAUDE_BIN: fake } })).ok).toBe(true);
       await vi.waitFor(() => expect(mgr.scrollback()).toContain('READY'), { timeout: 5000 });
       expect(mgr.paste('スライド: 構成案を作って（依頼 #3）')).toEqual({ ok: true });
+      expect(onPaste).toHaveBeenCalledTimes(1);
       await vi.waitFor(() => expect(mgr.scrollback()).toContain('PASTED:"スライド: 構成案を作って（依頼 #3）" REST:""'), { timeout: 5000 });
     } finally {
       const running = mgr.state() === 'running';
@@ -275,13 +409,11 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     };
     const rA = await mgr.ensure(optsA);
     expect(rA.ok).toBe(true);
-    await new Promise((res) => setTimeout(res, 300));
-    expect(mgr.scrollback()).toContain('READY-A');
+    await vi.waitFor(() => expect(mgr.scrollback()).toContain('READY-A'));
 
     // 自然終了させる（SIGTERM/kill ではなく、テスト対象そのものの「exit 検出」経路）。
     mgr.write('exit\r');
-    await new Promise((res) => setTimeout(res, 500));
-    expect(mgr.state()).toBe('exited');
+    await vi.waitFor(() => expect(mgr.state()).toBe('exited'));
 
     // 再起動: switchTool ではなく ensure を再度呼ぶ（AiTerminal の restart ボタンと同じ経路）。
     const optsB = {
@@ -291,9 +423,7 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     };
     const rB = await mgr.ensure(optsB);
     expect(rB.ok).toBe(true);
-    await new Promise((res) => setTimeout(res, 300));
-
-    expect(mgr.scrollback()).toContain('READY-B');
+    await vi.waitFor(() => expect(mgr.scrollback()).toContain('READY-B'));
     expect(mgr.scrollback()).not.toContain('READY-A');
     mgr.killAll();
     await new Promise((res) => setTimeout(res, 300));
@@ -304,7 +434,7 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     const mgr = createPtySessionManager();
     const r = await mgr.ensure({ editorDir: dir, projectRoot: homedir(), env: process.env });
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toContain('プロジェクト置き場');
+    if (!r.ok) expect(r.error).toContain('プロジェクトの保存先');
   });
 
   it('killAll 直後に待たず ensure を呼んでも新セッションが生き続ける（stale onExit ガード）', async () => {
@@ -352,7 +482,7 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     // A: kill（node-pty既定は SIGHUP）を受けても 800ms 生き延びてから exit 9 する（遅延 exit）。
     writeFileSync(
       fakeA,
-      "process.on('SIGHUP', () => setTimeout(() => process.exit(9), 800)); setInterval(() => {}, 1000);",
+      "process.on('SIGHUP', () => setTimeout(() => process.exit(9), 800)); console.log('READY-A'); setInterval(() => {}, 1000);",
     );
     // B: 300ms 後に自然終了で exit 7 する（先に確定させたい世代）。
     writeFileSync(fakeB, 'setTimeout(() => process.exit(7), 300);');
@@ -370,9 +500,8 @@ describe('PtySessionManager（偽 claude で実 spawn）', () => {
     expect(rA.ok).toBe(true);
     expect(mgr.state()).toBe('running');
 
-    // A の SIGHUP ハンドラ登録を待つ（無ければ SIGHUP の既定動作＝即死してしまい、
-    // 狙いの「800ms 遅延 exit」レースが再現しない）。
-    await new Promise((res) => setTimeout(res, 100));
+    // ハンドラ登録後の出力を待つ。登録前に kill すると A が即死し、遅延 exit を試せない。
+    await vi.waitFor(() => expect(mgr.scrollback()).toContain('READY-A'), { timeout: 5000 });
 
     mgr.killAll(); // A は 800ms 後に exit 9 で死ぬ予約が入った状態（onExit はまだ発火していない）
 
@@ -611,12 +740,10 @@ describe('switchTool（原子的なツール切替）', () => {
     const { base } = setupTwoFakes();
     const mgr = createPtySessionManager();
     await mgr.ensure({ ...base, tool: 'claude' });
-    await new Promise((res) => setTimeout(res, 500));
-    expect(mgr.scrollback()).toContain('AAA');
+    await vi.waitFor(() => expect(mgr.scrollback()).toContain('AAA'));
     await mgr.switchTool({ ...base, tool: 'codex' });
-    await new Promise((res) => setTimeout(res, 500));
+    await vi.waitFor(() => expect(mgr.scrollback()).toContain('BBB'));
     expect(mgr.scrollback()).not.toContain('AAA');
-    expect(mgr.scrollback()).toContain('BBB');
     mgr.killAll();
     await new Promise((res) => setTimeout(res, 300));
   });
@@ -873,5 +1000,26 @@ describe('X-1: 死んだ pty への resize/write でサーバが落ちない', (
       }
     }
     expect(observed, 'fd 死亡の窓を一度も再現できず、検査が成立していない').toBe(true);
+  });
+});
+
+describe('道具が見つからない・古い時の文言（計画 B1 Task 3）', () => {
+  it('どちらの道具も AI タブの「インストール」へ案内し、npm i -g は案内しない', () => {
+    for (const adapter of [AI_TOOLS.claude, AI_TOOLS.codex]) {
+      const missing = toolMissingMessage(adapter), old = toolTooOldMessage(adapter, '0.1.0');
+      expect(missing).toBe(`${adapter.label} が見つかりません。AI タブの「インストール」から入れられます。`);
+      expect(old).toBe(`${adapter.label} が古すぎます（見つかった版: 0.1.0 / 必要: ${adapter.minVersion} 以上）。AI タブの「インストール」から新しい版を入れられます。`);
+      for (const text of [missing, old]) expect(text).not.toMatch(/npm i(nstall)? -g/);
+    }
+  });
+
+  it('版が分からない時は「不明」', () => {
+    expect(toolTooOldMessage(AI_TOOLS.codex, null)).toContain('見つかった版: 不明');
+  });
+
+  it('自動導入できない道具は、入れ方を案内しない（推測で npm i -g を書かない）', () => {
+    const manual = { ...AI_TOOLS.codex, installPackage: null };
+    expect(toolMissingMessage(manual)).toBe('Codex が見つかりません。');
+    expect(toolTooOldMessage(manual, '0.1.0')).toBe('Codex が古すぎます（見つかった版: 0.1.0 / 必要: 0.145.0 以上）。');
   });
 });

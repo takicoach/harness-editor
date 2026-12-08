@@ -136,11 +136,15 @@ it('does not take a result the copy did not read as verified: a hand-made releas
   expect(read(b.path)).toBe(await size(b.path));expect(await sequenceReferenceStatus(project,b.asset)).toEqual({state:'ok'});
 });
 it('tells the advice which links are being copied (from the claim to the release; drop ends it too)',async()=>{
-  const a=await unverified('a.wav',4,1),b=await unverified('b.wav',4,2);
+  // Only claim state is at issue here. The fixtures need no full-size copy workload.
+  const a=await unverified('a.wav',0.125,1),b=await unverified('b.wav',0.125,2);
   expect((await referenceReadState(project,a.asset))?.copying).toBeUndefined();
   const claims=await claimReferenceCopies([{path:a.path,dev:await dev(a.path)},{path:b.path,dev:await dev(b.path)}]);
-  expect((await referenceReadState(project,a.asset))?.copying).toBe(true);expect((await referenceReadState(project,b.asset))?.copying).toBe(true);
-  claims.get(a.path)!.release();claims.get(b.path)!.drop();
+  try {
+    expect((await referenceReadState(project,a.asset))?.copying).toBe(true);expect((await referenceReadState(project,b.asset))?.copying).toBe(true);
+  } finally {
+    claims.get(a.path)!.release();claims.get(b.path)!.drop();
+  }
   expect((await referenceReadState(project,a.asset))?.copying).toBeUndefined();expect((await referenceReadState(project,b.asset))?.copying).toBeUndefined();
 });
 it('refuses a second claim on the same file while one is held, and ignores a second release',async()=>{

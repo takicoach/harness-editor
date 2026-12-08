@@ -1,6 +1,11 @@
 /** @vitest-environment jsdom */
-import {expect,it} from 'vitest';
-import {readNativeView,writeNativeView} from './viewState';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {DEFAULT_NATIVE_ARRANGEMENT,NATIVE_WORKSPACE_PRESETS_KEY,deleteNativeWorkspacePreset,readNativeWorkspacePresetState,readNativeWorkspacePresets,saveNativeWorkspacePreset,readNativeView,writeNativeView} from './viewState';
+
+beforeEach(()=>{
+  Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async (_name:string,update:()=>unknown)=>update()}});
+});
+afterEach(()=>{Reflect.deleteProperty(navigator,'locks');});
 
 it('カラムの折りたたみ状態は保存・復元される',()=>{
   writeNativeView('p1',{...readNativeView('p1'),leftHidden:true,rightHidden:true});
@@ -68,4 +73,125 @@ it('サムネの画面は覚えない。前の版が残した thumbnail:true が
   expect('thumbnail' in view).toBe(false);
   writeNativeView('p-thumb',{...view,thumbnail:true} as typeof view);
   expect(JSON.parse(sessionStorage.getItem('harness-native-view:p-thumb')!)).not.toHaveProperty('thumbnail');
+});
+
+it('stores named workspaces without putting the playhead or selection into them',async()=>{
+  localStorage.clear();
+  const arrangement={...DEFAULT_NATIVE_ARRANGEMENT,left:320,leftTab:'effects',rightTab:'script'} as const;
+  expect(await saveNativeWorkspacePreset('  色の確認  ',arrangement)).toBe(true);
+  expect(readNativeWorkspacePresets()).toEqual([{name:'色の確認',arrangement}]);
+  expect(await saveNativeWorkspacePreset('色の確認',{...arrangement,left:350})).toBe(true);
+  expect(readNativeWorkspacePresets()[0]?.arrangement.left).toBe(350);
+  expect(Object.keys(localStorage)).toHaveLength(1);
+  expect(readNativeView('named').frame).toBe(0);
+  expect(DEFAULT_NATIVE_ARRANGEMENT.leftTab).toBe('projects');
+});
+
+it('指定した配置だけを削除し、別の画面幅で保存した値と他の記録を保つ',async()=>{
+  const keep={name:'残す',arrangement:{...DEFAULT_NATIVE_ARRANGEMENT,bottom:700}};
+  localStorage.setItem(NATIVE_WORKSPACE_PRESETS_KEY,JSON.stringify([
+    {name:'Cafe\u0301',arrangement:DEFAULT_NATIVE_ARRANGEMENT},keep,
+  ]));
+  try{
+    const {fingerprints}=readNativeWorkspacePresetState();
+    expect(await deleteNativeWorkspacePreset('Café',fingerprints.get('Café')!)).toBe(true);
+    const remaining=JSON.stringify([keep]);
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(remaining);
+    expect(await deleteNativeWorkspacePreset('Café',fingerprints.get('Café')!)).toBe('changed');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(remaining);
+    expect(await deleteNativeWorkspacePreset('残す',fingerprints.get('残す')!)).toBe(true);
+    expect(readNativeWorkspacePresets()).toEqual([]);
+  }finally{localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY);}
+});
+
+it('読み取れない配置を含む場合は個別削除でも保存内容を書き換えない',async()=>{
+  const raw=JSON.stringify([{name:'読める配置',arrangement:DEFAULT_NATIVE_ARRANGEMENT},{name:'壊れた配置',arrangement:{}}]);
+  localStorage.setItem(NATIVE_WORKSPACE_PRESETS_KEY,raw);
+  try{
+    const {fingerprints}=readNativeWorkspacePresetState();
+    expect(await deleteNativeWorkspacePreset('読める配置',fingerprints.get('読める配置')!)).toBe('unreadable');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(raw);
+  }finally{localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY);}
+});
+
+it('同名を上書きすると古い選択を拒否し、書き込み失敗でも最新の保存値を保つ',async()=>{
+  localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY);
+  try{
+    expect(await saveNativeWorkspacePreset('配置',DEFAULT_NATIVE_ARRANGEMENT)).toBe(true);
+    const previous=readNativeWorkspacePresetState().fingerprints.get('配置')!;
+    expect(await saveNativeWorkspacePreset('配置',DEFAULT_NATIVE_ARRANGEMENT)).toBe(true);
+    const current=readNativeWorkspacePresetState().fingerprints.get('配置')!;
+    const raw=localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY);
+    expect(await deleteNativeWorkspacePreset('配置',previous)).toBe('changed');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(raw);
+    const blocked=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw new DOMException('保存できません','QuotaExceededError');});
+    try{
+      expect(await deleteNativeWorkspacePreset('配置',current)).toBe(false);
+      expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(raw);
+    }finally{blocked.mockRestore();}
+    expect(await deleteNativeWorkspacePreset('配置',current)).toBe(true);
+  }finally{localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY);}
+});
+
+it('reopens a named workspace with the left panel order and validates the saved tab IDs',async()=>{
+  localStorage.clear();
+  try{
+    const leftPanelOrder=['info','projects','materials','history','markers','effects'] as const;
+    const arrangement={...DEFAULT_NATIVE_ARRANGEMENT,leftPanelOrder};
+    expect(await saveNativeWorkspacePreset('情報から',arrangement)).toBe(true);
+    expect(readNativeWorkspacePresets()).toEqual([{name:'情報から',arrangement}]);
+    expect(await saveNativeWorkspacePreset('重複',{...arrangement,leftPanelOrder:['info','info']})).toBe(false);
+    expect(localStorage.length).toBe(1);
+    expect(localStorage.key(0)).toBe(NATIVE_WORKSPACE_PRESETS_KEY);
+  }finally{localStorage.clear();}
+});
+
+it.each([
+  '',
+  '[{"name":',
+  JSON.stringify({presets:[]}),
+  JSON.stringify([{name:'読める配置',arrangement:DEFAULT_NATIVE_ARRANGEMENT},{name:'壊れた配置',arrangement:{}}]),
+])('preserves the stored value when attempting to save over unreadable workspace presets (%s)',async raw=>{
+  localStorage.setItem(NATIVE_WORKSPACE_PRESETS_KEY,raw);
+  try {
+    expect(await saveNativeWorkspacePreset('新しい配置',DEFAULT_NATIVE_ARRANGEMENT)).toBe('unreadable');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(raw);
+  } finally { localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY); }
+});
+
+it('rewrites unreadable workspace entries only on explicit recovery and keeps readable layouts',async()=>{
+  const valid={name:'読める配置',arrangement:DEFAULT_NATIVE_ARRANGEMENT};
+  const broken=JSON.stringify([valid,{name:'壊れた配置',arrangement:{}}]);
+  localStorage.setItem(NATIVE_WORKSPACE_PRESETS_KEY,broken);
+  try{
+    expect(await saveNativeWorkspacePreset('追加した配置',DEFAULT_NATIVE_ARRANGEMENT)).toBe('unreadable');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(broken);
+    expect(await saveNativeWorkspacePreset('追加した配置',DEFAULT_NATIVE_ARRANGEMENT,{discardUnreadable:true,expectedUnreadableRaw:'broken'})).toBe('changed');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(broken);
+    expect(await saveNativeWorkspacePreset('追加した配置',DEFAULT_NATIVE_ARRANGEMENT,{discardUnreadable:true,expectedUnreadableRaw:broken})).toBe(true);
+    expect(readNativeWorkspacePresets()).toEqual([valid,{name:'追加した配置',arrangement:DEFAULT_NATIVE_ARRANGEMENT}]);
+  }finally{localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY);}
+});
+
+it('32件で新規保存を止めても既存の明示的な上書きはできる',async()=>{
+  const stored=JSON.stringify(Array.from({length:32},(_,index)=>({name:`配置 ${index}`,arrangement:DEFAULT_NATIVE_ARRANGEMENT})));
+  localStorage.setItem(NATIVE_WORKSPACE_PRESETS_KEY,stored);
+  try{
+    expect(await saveNativeWorkspacePreset('新規',DEFAULT_NATIVE_ARRANGEMENT)).toBe('limit');
+    expect(localStorage.getItem(NATIVE_WORKSPACE_PRESETS_KEY)).toBe(stored);
+    expect(await saveNativeWorkspacePreset('配置 0',DEFAULT_NATIVE_ARRANGEMENT,{expectedFingerprint:null})).toBe('changed');
+    const expectedFingerprint=readNativeWorkspacePresetState().fingerprints.get('配置 0')!;
+    expect(await saveNativeWorkspacePreset('配置 0',DEFAULT_NATIVE_ARRANGEMENT,{expectedFingerprint})).toBe(true);
+    expect(readNativeWorkspacePresets()).toHaveLength(32);
+  }finally{localStorage.removeItem(NATIVE_WORKSPACE_PRESETS_KEY);}
+});
+
+it('記録なし・壊れた値・未知のモードは仕上げで開く（2026-11-29 段 4。編集はプロモードの時だけ）', () => {
+  expect(readNativeView('p-none').mode).toBe('finish');
+  sessionStorage.setItem('harness-native-view:p-broken','{"mode":');
+  expect(readNativeView('p-broken').mode).toBe('finish');
+  sessionStorage.setItem('harness-native-view:p-unknown',JSON.stringify({mode:'thumbnail'}));
+  expect(readNativeView('p-unknown').mode).toBe('finish');
+  sessionStorage.setItem('harness-native-view:p-edit',JSON.stringify({mode:'edit'}));
+  expect(readNativeView('p-edit').mode).toBe('edit');
 });

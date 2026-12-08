@@ -5,6 +5,7 @@ import {
   markNativeTutorialDone, saveNativeTutorialResume, takeNativeTutorialResume, type TutorialStorage,
 } from './nativeTutorialStorage';
 
+
 const VALID = ['modes', 'save'];
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
@@ -74,9 +75,9 @@ describe('ページをまたぐ再開', () => {
     expect(sessionStorage.getItem(NATIVE_TUTORIAL_RESUME_KEY)).toBeNull();
   });
   it('実際の sessionStorage が拒否されても false を返すだけ（拒否が本当に起きたことも確かめる）', () => {
-    // sessionStorage は jsdom の実体（testSetup は差し替えない）。Storage.prototype を spy しても効かない。
+    // 実際の sessionStorage の prototype を spy する。グローバルStorageとの一致はNodeの版で異なる。
     const proto = Object.getPrototypeOf(sessionStorage) as Storage;
-    expect(proto === Storage.prototype).toBe(false); // toBe で比べると jsdom の prototype を表示しようとして Illegal invocation になる
+    expect(typeof proto.setItem).toBe('function');
     const spy = vi.spyOn(proto, 'setItem').mockImplementation(() => { throw new Error('denied'); });
     expect(saveNativeTutorialResume({ projectId: 'p1', stepId: 'modes' })).toBe(false);
     expect(spy).toHaveBeenCalledWith(NATIVE_TUTORIAL_RESUME_KEY, expect.any(String));

@@ -46,6 +46,6 @@ it('タブは 4 件で、ラベルは名前＋件数（0 でも出す）',()=>{
   expect(items.map(item=>item.label)).toEqual(['動画 1','画像 0','BGM 0','効果音 0']);
 });
 it('空タブの文言を 4 件持つ',()=>{
-  expect(MATERIAL_TAB_EMPTY.bgm).toBe('BGM がありません。「＋ BGM を追加」で読み込みます。');
+  expect(MATERIAL_TAB_EMPTY.bgm).toBe('BGM がありません。「BGM を追加」で読み込みます。');
   expect(Object.keys(MATERIAL_TAB_EMPTY)).toEqual(['video','image','bgm','se']);
 });

@@ -28,3 +28,28 @@ it('toggle は明示テーマとして保存する（ホーム画面の既存ボ
   expect(result.current.preference).toBe(result.current.theme);
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe(result.current.theme);
 });
+
+it('デスクトップ版には決まったテーマを知らせて、窓の下地を合わせさせる（F17）', () => {
+  const sent: string[] = [];
+  vi.stubGlobal('harnessDesktop', { getPathForFile: () => '', setWindowTheme: (theme: string) => sent.push(theme) });
+  localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+  const { result } = renderHook(() => useTheme());
+  act(() => result.current.setPreference('light'));
+  expect(sent).toEqual(['dark', 'light']);
+});
+
+it('デスクトップ版には設定のテーマも渡す（Mac の背景の透過の素材の明暗を合わせるため）', () => {
+  const sent: unknown[][] = [];
+  vi.stubGlobal('harnessDesktop', { getPathForFile: () => '', setWindowTheme: (...args: unknown[]) => sent.push(args) });
+  localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+  const { result } = renderHook(() => useTheme());
+  act(() => result.current.setPreference('system'));
+  expect(sent[0]).toEqual(['dark', 'dark']);
+  expect(sent.at(-1)?.[1]).toBe('system');
+});
+
+it('知らせる口の無いブラウザでも落ちない', () => {
+  vi.stubGlobal('harnessDesktop', undefined);
+  const { result } = renderHook(() => useTheme());
+  expect(result.current.theme).toBe('light');
+});

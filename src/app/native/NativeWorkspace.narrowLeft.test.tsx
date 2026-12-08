@@ -5,7 +5,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {NativeWorkspace} from './NativeWorkspace';
 
 /**
- * I-5: 1200px 未満では `leftHidden=false` だけでは左カラムは開かない（`narrow && !leftPinned` で
+ * I-5: 1100px 未満（F12）では `leftHidden=false` だけでは左カラムは開かない（`narrow && !leftPinned` で
  * 畳まれたまま）。推奨窓 1280×800 はこの幅に入るので、素材の導線（＋ 画像／＋ BGM／＋ 効果音）が
  * 「押しても何も起きない」ように見えていた。openLeft() が leftPinned まで立てることを固定する。
  */
@@ -22,7 +22,7 @@ vi.mock('./NativeInspector',()=>({NativeInspector:forwardRef((_props:any,ref)=>{
 vi.mock('./NativeTimeline',()=>({NativeTimeline:forwardRef((_props:any,ref)=>{
   // I-1: NativeTimelineHandle（NativeTimeline.tsx:75）と同形。空だと flush() 呼び出しが
   // 「is not a function」で Unhandled Rejection になる。
-  useImperativeHandle(ref,()=>({flush:async()=>true,restoreCut:async()=>true,fitZoom:()=>{}}));return null;
+  useImperativeHandle(ref,()=>({flush:async()=>true,restoreCut:async()=>true,fitZoom:()=>{},revealClipRow:()=>{}}));return null;
 })}));
 vi.mock('./NativeScriptPanel',()=>({NativeScriptPanel:forwardRef(()=>null)}));
 vi.mock('./NativeExportControl',()=>({NativeExportControl:()=>null}));
@@ -38,18 +38,18 @@ vi.mock('./useNativeSession',()=>({useNativeSession:()=>({state:{sessionId:'test
   background:'#000',assets:[],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}
 }},busy:false})}));
 
-/** 窓幅 1100（= narrow）を ResizeObserver 越しに知らせる。jsdom は自前で通知しない。 */
+/** 窓幅 1090（= narrow。F12 で左を畳む幅は 1100 未満）を ResizeObserver 越しに知らせる。jsdom は自前で通知しない。 */
 beforeEach(()=>{
   vi.stubGlobal('ResizeObserver',class{
     constructor(private readonly callback:ResizeObserverCallback){}
-    observe(){this.callback([{contentRect:{width:1100,height:800}} as ResizeObserverEntry],this as unknown as ResizeObserver);}
+    observe(){this.callback([{contentRect:{width:1090,height:800}} as ResizeObserverEntry],this as unknown as ResizeObserver);}
     disconnect(){}unobserve(){}
   });
   vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({status:'unchanged',autoSaveDefaultEnabled:false})})));
 });
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
-it('幅 1100 で「＋ 画像」を押すと左カラムが開く（レールのままにしない）',()=>{
+it('幅 1090 で「＋ 画像」を押すと左カラムが開く（レールのままにしない）',()=>{
   const view=render(<NativeWorkspace projectId="narrow-left"/>);
   const workspace=view.container.querySelector('.native-workspace')!;
   expect(workspace.className).toContain('native-hide-left');   // 前提: 狭いので自動でレールに畳まれている

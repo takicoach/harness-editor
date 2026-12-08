@@ -80,3 +80,17 @@ it('preserves signed source time for a provisional extension before the material
   expect(view.request.sourceIn).toEqual(r(-1));expect(view.clip.clock.offset).toEqual(r(-30));
   expect(waveformGainAt(new ScenePlan({...doc,sequenceEndFrame:90}),view.clip,15)).toBe(1);
 });
+it('色は描く canvas から読み（段の色を継ぐ）、palette が替わったら描き直す',async()=>{
+  const {props}=setup(),styles:string[]=[],clearRect=vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({clearRect,fillRect:vi.fn(),set fillStyle(value:string){styles.push(value);},get fillStyle(){return styles.at(-1)??'';}} as unknown as CanvasRenderingContext2D);
+  const original=window.getComputedStyle.bind(window);
+  vi.spyOn(window,'getComputedStyle').mockImplementation((element,pseudo)=>element instanceof HTMLCanvasElement
+    ?({getPropertyValue:(name:string)=>name==='--wave-rms'?'rgb(1, 2, 3)':name==='--wave-peak'?'rgb(4, 5, 6)':''} as unknown as CSSStyleDeclaration)
+    :original(element,pseudo));
+  const view=render(<NativeWaveform {...props} palette="bgm"/>);
+  await waitFor(()=>expect(view.container.querySelector('canvas')!.getAttribute('data-native-waveform')).toBe('ready'));
+  expect(styles).toEqual(expect.arrayContaining(['rgb(4, 5, 6)','rgb(1, 2, 3)']));
+  const before=clearRect.mock.calls.length;
+  view.rerender(<NativeWaveform {...props} palette="se"/>);
+  expect(clearRect.mock.calls.length).toBeGreaterThan(before);
+});

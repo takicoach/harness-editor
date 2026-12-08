@@ -21,14 +21,14 @@ describe('Viteの作成→旧サーバclose→新listenの永続化所有権', (
       wireInboxPersistence(oldServer, oldInbox, file, deps, oldAttached);
       oldServer.listening = true; oldServer.emit('listening');
       expect(oldAttached).toHaveBeenLastCalledWith(true);
-      oldInbox.enqueue(input('旧サーバで受付'));
+      oldInbox.enqueuePasted(input('旧サーバで受付'));
       wireInboxPersistence(newServer, newInbox, file, deps, newAttached);
       expect(newAttached).not.toHaveBeenCalled();
       oldServer.emit('close');
       newServer.listening = true; newServer.emit('listening');
       expect(newAttached).toHaveBeenCalledExactlyOnceWith(true);
       expect(newInbox.list('fixture')).toHaveLength(1);
-      newInbox.enqueue(input('再起動後の受付'));
+      newInbox.enqueuePasted(input('再起動後の受付'));
       expect(JSON.parse(readFileSync(file, 'utf8')).records).toHaveLength(2);
     } finally {
       oldInbox.releasePersistence(); newInbox.releasePersistence(); rmSync(directory, { recursive: true, force: true });
@@ -67,7 +67,7 @@ describe('Viteの作成→旧サーバclose→新listenの永続化所有権', (
       nonOwner.emit('close');
 
       expect(readFileSync(`${file}.lock`, 'utf8')).toBe(String(process.pid));
-      inbox.enqueue(input('所有者close前の受付'));
+      inbox.enqueuePasted(input('所有者close前の受付'));
       expect(JSON.parse(readFileSync(file, 'utf8')).records).toHaveLength(1);
     } finally {
       inbox.releasePersistence(); rmSync(directory, { recursive: true, force: true });

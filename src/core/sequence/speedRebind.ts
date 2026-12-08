@@ -1,5 +1,6 @@
 import {SequenceError} from './errors';
-import {clipEnd,type SequenceClip,type SequenceDocument,type SpeedCaptionPart} from './model';
+import {rememberOwnershipCaptionPart} from './rippleOwnershipContext';
+import {activeEditGroupIds,clipEnd,type SequenceClip,type SequenceDocument,type SpeedCaptionPart} from './model';
 import {addTime,compareTime,divideTime,subtractTime} from './time';
 import {rebindCaptionContinuations,refreshCaptionBaselines,captionLedgers,captionPartWindow,materializeSpeedCaptions,speedProjectionForDocument} from './speedCaptionLedger';
 
@@ -52,6 +53,7 @@ export function rebindSpeedSplit(before:SequenceDocument,next:SequenceDocument,f
   const oldLedgers=captionLedgers(before),oldRenderIds=new Set(oldLedgers.flatMap(l=>l.parts.map(p=>p.reservedRenderId)));
   const recipeCaptionIds=new Set<string>();for(const id of oldRenderIds)for(const f of fragments.get(id)??[])recipeCaptionIds.add(f.clip.id);
   const nextProjection=speedProjectionForDocument(next);
+  let activeGroups:Set<string>|undefined;
   for(const old of oldLedgers){
     const ledger=structuredClone(old),updated:SpeedCaptionPart[]=[];
     for(const part of old.parts){
@@ -71,13 +73,19 @@ export function rebindSpeedSplit(before:SequenceDocument,next:SequenceDocument,f
       if(!pending.length)fail('字幕intentを分割できません',[part.partId]);
       const preserve=pending.findIndex(x=>x.visible?.id===part.reservedRenderId);
       const retain=preserve>=0?preserve:0;
+      // 通常の分割（commands.ts の split）と同じく、2 本未満の組の ID は分かれた片から外す。記録から作り直すので、外さないと
+      // 片同士が同じ ID の組になる。同じ記録を使う分かれていない片には触れないよう、この片だけの template にする。
+      const template=part.presentation?.template??ledger.template;
+      const loneGroup=pending.length>1&&!!template.editGroupId&&!(activeGroups??=activeEditGroupIds(before.clips)).has(template.editGroupId);
       for(const [i,{p,visible}] of pending.entries()){
+        if(loneGroup){const own=structuredClone(template);delete own.editGroupId;p.presentation={template:own};}
         p.partId=i===retain?part.partId:fresh('caption-part');
         p.reservedRenderId=visible?.id??(i===retain?part.reservedRenderId:fresh('caption-render'));
         delete p.continuationGroupId;
         const continuation=visible?.continuationGroupId??part.continuationGroupId;
         if(continuation)p.continuationGroupId=continuation;
         updated.push(p);
+        rememberOwnershipCaptionPart(next,old.captionId,part.partId,ledger.captionId,p);
       }
     }
     ledger.parts=updated;rebindCaptionContinuations(ledger,old,fragments);

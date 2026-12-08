@@ -6,7 +6,7 @@ import { ClaudePanel } from './ClaudePanel';
 
 const state = vi.hoisted(() => ({ receive: (_message: unknown) => {}, post: vi.fn(), get: vi.fn() }));
 vi.mock('../eventBus', () => ({ useEventChannel: (_ch: string, receive: (m: unknown) => void) => { state.receive = receive; } }));
-vi.mock('../useAiPresence', () => ({ useAiPresence: () => ({ terminal: 'idle', tool: null, mcp: false, connected: false, focus: { primary: null, request: null, lastRead: null } }) }));
+vi.mock('../useAiPresence', () => ({ useAiPresence: () => ({ terminal: 'idle', tool: null, called: false, connected: false, focus: { primary: null, request: null, lastRead: null } }) }));
 vi.mock('../fetchJson', () => ({ putJsonPost: (...args: unknown[]) => state.post(...args), fetchJson: (...args: unknown[]) => state.get(...args) }));
 vi.mock('./AiTerminal', () => ({ AiTerminal: () => <div data-testid="actual-terminal">接続画面</div> }));
 vi.mock('../useAiFocus', () => ({ useAiFocus: () => ({ pageId: 'page-test', screen: null, beat: () => ({ pageId: 'page-test', seq: 1, screen: null }) }) }));
@@ -81,8 +81,8 @@ it('does not regress history on stale events or infer save from the agent reply'
   act(() => state.receive({ type: 'update', record: receipt(input, { status: 'done', updatedAt: 30, reply: 'できました' }) }));
   act(() => state.receive({ type: 'update', record: receipt(input, { status: 'processing', updatedAt: 20 }) }));
   act(() => state.receive({ type: 'update', record: receipt({ ...input, projectId: 'B' }, { text: '別案件の依頼' }) }));
-  await waitFor(() => expect(screen.getByText('処理結果あり')).toBeTruthy());
-  expect(screen.queryByText('処理中')).toBeNull();expect(screen.queryByText('別案件の依頼')).toBeNull();
+  await waitFor(() => expect(screen.getByText('終わりました')).toBeTruthy());
+  expect(screen.queryByText('作業中')).toBeNull();expect(screen.queryByText('別案件の依頼')).toBeNull();
   expect(screen.queryByText('保存済み')).toBeNull();expect(screen.getByText('AIからの返答')).toBeTruthy();
 });
 
@@ -94,4 +94,29 @@ it('reports unavailable history as unknown, and recovers through a normal read',
   fireEvent.click(screen.getByRole('button', { name: '履歴を更新' }));
   await screen.findByText('まだ依頼はありません。');
   expect(state.post).not.toHaveBeenCalled();
+});
+
+it('shows why a request is waiting, and offers "deliver now" only while it waits for the previous request', async () => {
+  render(<ClaudePanel {...props} projectId="A" />);
+  const input = { projectId: 'A', text: '字幕修正', context: context() };
+  act(() => state.receive({ type: 'update', record: receipt(input, { delivery: { state: 'waiting', reason: 'permission', submitted: false } }) }));
+  expect(await screen.findByText('待っています')).toBeTruthy();
+  expect(screen.getByText('AI が確認を待っています。AI タブで答えてください')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '今すぐ届ける' })).toBeNull();
+  act(() => state.receive({ type: 'update', record: receipt(input, { updatedAt: 11, delivery: { state: 'waiting', reason: 'previous', submitted: false } }) }));
+  expect(await screen.findByText('前の依頼が終わるのを待っています')).toBeTruthy();
+  state.post.mockResolvedValueOnce({ ok: true, record: receipt(input, { updatedAt: 12, delivery: { state: 'delivered', reason: null, submitted: true } }) });
+  fireEvent.click(screen.getByRole('button', { name: '今すぐ届ける' }));
+  await screen.findByText('届きました');
+  expect(state.post).toHaveBeenLastCalledWith('/api/ai/requests/deliver', { id: 'inst-1', projectId: 'A' });
+  expect(screen.queryByRole('button', { name: '今すぐ届ける' })).toBeNull();
+});
+
+it('shows the server refusal when "deliver now" cannot deliver', async () => {
+  render(<ClaudePanel {...props} projectId="A" />);
+  const input = { projectId: 'A', text: '字幕修正', context: context() };
+  act(() => state.receive({ type: 'update', record: receipt(input, { delivery: { state: 'waiting', reason: 'previous', submitted: false } }) }));
+  state.post.mockRejectedValueOnce(new Error('入力欄に書きかけがあります。AI タブで確かめてください'));
+  fireEvent.click(await screen.findByRole('button', { name: '今すぐ届ける' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('入力欄に書きかけがあります');
 });

@@ -70,8 +70,8 @@ test('ホーム: 本物のフォルダを落とすと、下の階層の動画ま
   const id = new URL(page.url()).searchParams.get('project')!; made.push(id);
   await expect(page.getByRole('button', { name: 'first.mp4を再生位置に置く' })).toBeAttached({ timeout: 30_000 });
   await expect(page.getByRole('button', { name: 'second.mp4を再生位置に置く' })).toBeAttached();
-  const { document } = await (await page.request.post(`/api/sequence/session?${new URLSearchParams({ id })}`, { data: {} })).json() as { document: { assets: unknown[]; clips: unknown[] } };
-  expect(document.assets).toHaveLength(2); expect(document.clips).toEqual([]);
+  const { document } = await (await page.request.post(`/api/sequence/session?${new URLSearchParams({ id })}`, { data: {} })).json() as { document: { assets: { kind: string }[]; clips: unknown[] } };
+  expect(document.assets.filter(asset => asset.kind !== 'component')).toHaveLength(2); expect(document.clips).toEqual([]);
 });
 
 async function dropRealFolders(page: Page, folders: string[]) {
@@ -107,8 +107,8 @@ test('ホーム: 本物のフォルダを 2 つ落とすと 2 プロジェクト
   // 待ち終えた時点で準備が済んでいる。開くと素材欄へ自動で入る。
   await page.goto(`/?${new URLSearchParams({ project: one })}`);
   await expect(page.getByRole('button', { name: 'first.mp4を再生位置に置く' })).toBeAttached({ timeout: 30_000 });
-  const { document } = await (await page.request.post(`/api/sequence/session?${new URLSearchParams({ id: one })}`, { data: {} })).json() as { document: { assets: unknown[]; clips: unknown[] } };
-  expect(document.assets).toHaveLength(1); expect(document.clips).toEqual([]);
+  const { document } = await (await page.request.post(`/api/sequence/session?${new URLSearchParams({ id: one })}`, { data: {} })).json() as { document: { assets: { kind: string }[]; clips: unknown[] } };
+  expect(document.assets.filter(asset => asset.kind !== 'component')).toHaveLength(1); expect(document.clips).toEqual([]);
   await openScriptPanel(page);
   const documents = page.getByRole('region', { name: '資料' });
   await expect(documents).toContainText('台本/第1回.txt');
@@ -126,7 +126,7 @@ test('ホーム: 「素材フォルダから作成」で選んだフォルダは
   writeFileSync(join(folder, 'first.mp4'), vertical); writeFileSync(join(folder, '2日目', 'second.mp4'), longer);
   writeFileSync(join(folder, '構成.md'), '# 構成\n'); writeFileSync(join(folder, '.hidden.mp4'), vertical);
   await page.goto('/');
-  await expect(page.getByTestId('home-create-media-folder')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: '＋ 新しく作る', exact: true })).toBeVisible({ timeout: 15_000 }); // 「素材フォルダから」はこのメニューの中（添削 F6）
   await page.getByTestId('home-create-folder-input').setInputFiles(folder);
   const dialog = page.locator('.home-create-dialog');
   await expect(dialog).toContainText(`フォルダ「${name}」の動画 2 本を素材欄に入れます`);
@@ -162,7 +162,7 @@ test('フォルダの流れ: 動画は素材欄にだけ入り、最初に置い
   await expect(place('clip-b.mp4')).toBeVisible();
   const session = async () => (await (await page.request.post(`/api/sequence/session?${new URLSearchParams({ id })}`, { data: {} })).json() as { document: { clips: unknown[]; assets: unknown[]; resolution: { width: number; height: number }; fps: { num: number; den: number } } }).document;
   const before = await session();
-  expect(before.clips).toEqual([]);expect(before.assets).toHaveLength(2);
+  expect(before.clips).toEqual([]);expect((before.assets as { kind: string }[]).filter(asset => asset.kind !== 'component')).toHaveLength(2);
   await expect(page.locator('.native-import-frame')).toHaveCount(0);
   // 「再生位置に置く」は行に指を乗せた時だけ押せる重ね表示。
   await page.locator('.native-asset-row', { hasText: 'clip-a.mp4' }).hover();

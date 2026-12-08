@@ -24,6 +24,30 @@ beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'harness-sequence-stor
 afterEach(() => { failure.rename = false; rmSync(directory, { recursive: true, force: true }); });
 
 describe('v2 atomic save boundary', () => {
+  it('restores hierarchy after an old writer replaces a renamed folder record', () => {
+    const store = new SequenceStore(directory);
+    const nested={...document(),materialFolders:[{id:'a',name:'撮影'},{id:'b',name:'素材',parentId:'a'}]};
+    store.save({expectedSavedRevision:null,executionId:'nested',document:nested});
+    const saved=JSON.parse(readFileSync(store.file,'utf8'));
+    saved.document.materialFolders[1]={id:'b',name:'旧版で改名'};
+    writeFileSync(store.file,JSON.stringify(saved));
+    expect(store.load()?.document).toEqual({...nested,materialFolders:[{id:'a',name:'撮影'},{id:'b',name:'旧版で改名',parentId:'a'}]});
+    const flat={...nested,revision:1,materialFolders:[{id:'a',name:'撮影'},{id:'b',name:'旧版で改名'}]};
+    store.save({expectedSavedRevision:0,executionId:'flat-again',document:flat});
+    expect(JSON.parse(readFileSync(store.file,'utf8')).document).toEqual(flat);
+  });
+  it('rejects a missing child in the saved hierarchy instead of discarding it', () => {
+    const store = new SequenceStore(directory);
+    const nested={...document(),materialFolders:[{id:'a',name:'撮影'},{id:'b',name:'素材',parentId:'a'}]};
+    store.save({expectedSavedRevision:null,executionId:'nested',document:nested});
+    const saved=JSON.parse(readFileSync(store.file,'utf8'));
+    saved.document.materialFolders.pop();
+    const broken=JSON.stringify(saved);
+    writeFileSync(store.file,broken);
+    expect(()=>store.load()).toThrow('素材フォルダの階層');
+    expect(()=>store.save({expectedSavedRevision:0,executionId:'overwrite',document:document(1)})).toThrow('素材フォルダの階層');
+    expect(readFileSync(store.file,'utf8')).toBe(broken);
+  });
   it('stores and loads one authoritative document, leaving legacy files untouched', () => {
     writeFileSync(join(directory, 'legacy.ts'), 'do not change');
     const store = new SequenceStore(directory);
@@ -81,6 +105,30 @@ describe('v2 atomic save boundary', () => {
     store.save({ expectedSavedRevision: null, executionId: 'create', document: document() });
     writeFileSync(join(directory, '.harness', 'sequence.save.lock'), JSON.stringify({ pid: process.pid }));
     expect(() => store.save({ expectedSavedRevision: 0, executionId: 'other-process', document: document(1) })).toThrow(/進行中/);
+    expect(store.load()!.savedRevision).toBe(0);
+  });
+  // 保存中に落ちたプロセスのロックが残ると、以後の保存が全部拒まれる。スライド側（design/documentStore）と同じ判定で回収する。
+  it('reclaims a lock left by a dead process and saves', () => {
+    const store = new SequenceStore(directory), lock = join(directory, '.harness', 'sequence.save.lock');
+    store.save({ expectedSavedRevision: null, executionId: 'create', document: document() });
+    writeFileSync(lock, JSON.stringify({ pid: 999999, startedAt: new Date(Date.now() - 1000).toISOString(), nonce: 'dead' }));
+    expect(store.save({ expectedSavedRevision: 0, executionId: 'after-crash', document: document(1, '復旧後') }).savedRevision).toBe(1);
+    expect(store.load()!.document.name).toBe('復旧後');
+    expect(readdirSync(join(directory, '.harness')).filter(name => name.includes('save.lock'))).toEqual([]);
+  });
+  it('reclaims an unreadable lock only after it is old, and keeps a fresh one', () => {
+    const store = new SequenceStore(directory), lock = join(directory, '.harness', 'sequence.save.lock');
+    store.save({ expectedSavedRevision: null, executionId: 'create', document: document() });
+    writeFileSync(lock, 'not json');
+    expect(() => store.save({ expectedSavedRevision: 0, executionId: 'fresh-garbage', document: document(1) })).toThrow(/進行中/);
+    const old = new Date(Date.now() - 60_000); utimesSync(lock, old, old);
+    expect(store.save({ expectedSavedRevision: 0, executionId: 'old-garbage', document: document(1, '古いロック') }).savedRevision).toBe(1);
+  });
+  it('keeps a live process lock even when it carries an old start time within the limit', () => {
+    const store = new SequenceStore(directory), lock = join(directory, '.harness', 'sequence.save.lock');
+    store.save({ expectedSavedRevision: null, executionId: 'create', document: document() });
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date(Date.now() - 60_000).toISOString(), nonce: 'live' }));
+    expect(() => store.save({ expectedSavedRevision: 0, executionId: 'live-lock', document: document(1) })).toThrow(/進行中/);
     expect(store.load()!.savedRevision).toBe(0);
   });
 });

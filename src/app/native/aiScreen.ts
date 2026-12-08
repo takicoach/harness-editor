@@ -4,7 +4,9 @@ import type { AiScreen } from '../../shared/aiFocus';
 /** AI に渡す素材の要約（ファイル名や中身は入れない）。 */
 export function materialsSummary(document: Pick<SequenceDocument, 'assets' | 'clips'>): string {
   const media = document.assets.filter(asset => asset.kind === 'media').length, images = document.assets.filter(asset => asset.kind === 'image').length;
-  return `素材 ${document.assets.length} 件（映像・音声 ${media}、画像 ${images}）・クリップ ${document.clips.length} 件`;
+  // テロップスタイルの部品は作った時点で入るので、素材には数えない。
+  const materials = document.assets.filter(asset => asset.kind !== 'component').length;
+  return `素材 ${materials} 件（映像・音声 ${media}、画像 ${images}）・クリップ ${document.clips.length} 件`;
 }
 export interface NativeAiScreenInput {
   projectId: string; document: SequenceDocument | null; thumbnailOpen: boolean;

@@ -33,10 +33,12 @@ it('rolls back only newly published leaves when source changes between inspectio
 });
 it('reads and reconnects an asset after canonical document storage reorders nested stream keys',async()=>{
  const f=await fixture(),asset=await registerSequenceReference(f.project,f.source);
- const d=parseSequence(serializeSequence({schemaVersion:2,id:'saved',name:'saved',revision:0,fps:{num:30,den:1},resolution:{width:1,height:1},sequenceEndFrame:0,background:'#000',assets:[asset],tracks:[],clips:[],transcripts:[],transitions:[],ducking:{enabled:false,strength:'mid'}}));
- const saved=d.assets[0]!;expect(saved).toEqual(asset);expect(JSON.stringify(saved.streams)).not.toBe(JSON.stringify(asset.streams));
+ const filed={...asset,materialFolderId:'recording'};
+ const d=parseSequence(serializeSequence({schemaVersion:2,id:'saved',name:'saved',revision:0,fps:{num:30,den:1},resolution:{width:1,height:1},sequenceEndFrame:0,background:'#000',assets:[filed],materialFolders:[{id:'recording',name:'収録'}],tracks:[],clips:[],transcripts:[],transitions:[],ducking:{enabled:false,strength:'mid'}}));
+ const saved=d.assets[0]!;expect(saved).toEqual(filed);expect(JSON.stringify(saved.streams)).not.toBe(JSON.stringify(asset.streams));
  const lease=await openSequenceReference(f.project,saved);await lease.verify();await lease.close();
  const moved=join(f.root,'moved.wav');await rename(f.source,moved);await reconnectSequenceReference(f.project,saved,moved);expect((await sequenceReferenceStatus(f.project,saved)).state).toBe('ok');
+ expect(parseSequence(serializeSequence(d)).assets[0]?.materialFolderId).toBe('recording');
 });
 it('recognizes only explicit reference media paths, not generic assets, components or traversal',()=>{
  const hash='a'.repeat(64);expect(isSequenceReferenceFile(`.harness/references/${hash}.mov`)).toBe(true);

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { SequenceDocument } from '../../../core/sequence/model';
 import type { ThumbnailDocument } from '../../../core/thumbnail/model';
 import { Icon } from '../../Icon';
-import { ThumbnailAiPanel, ThumbnailAiShortcut } from './ThumbnailAiPanel';
+import { ThumbnailAiPanel, ThumbnailAiStatus } from './ThumbnailAiPanel';
 import { ThumbnailContextBar } from './ThumbnailContextBar';
 import { thumbnailRequest } from './thumbnailApi';
 import { ThumbnailDrawer } from './ThumbnailDrawer';
@@ -13,6 +13,7 @@ import { ThumbnailStage } from './ThumbnailStage';
 import { ThumbnailRail, type ThumbnailDrawerId } from './ThumbnailRail';
 import { useCanvasKeys } from './useCanvasKeys';
 import { useThumbnailAi } from './useThumbnailAi';
+import { useThumbnailReferences } from './useThumbnailReferences';
 import { useThumbnailEditor } from './useThumbnailEditor';
 import type { ThumbnailExportHook } from './useThumbnailExport';
 import { useThumbnailPreviews } from './useThumbnailPreviews';
@@ -35,6 +36,7 @@ export function ThumbnailEditorView({ projectId, session, document, videoDocumen
   const previews = useThumbnailPreviews(projectId, session);
   // 「AI に頼む」の状態の照会と欄の開閉は、つまみを畳んでも続くようにここで持つ。
   const ai = useThumbnailAi(projectId), [aiOpen, setAiOpen] = useState(false);
+  const references = useThumbnailReferences(projectId, aiOpen);
   useCanvasKeys(editor);
   useEffect(() => { if (current !== pageId) onPage(current); }, [current, pageId, onPage]);
   // 素材が無い・中身が変わったかを確かめる（コマなら「元の動画が見つかりません」を出す）。
@@ -49,8 +51,8 @@ export function ThumbnailEditorView({ projectId, session, document, videoDocumen
     <ThumbnailRail open={drawer} onOpen={setDrawer} />
     <ThumbnailDrawer open={drawer} editor={editor} videoDocument={videoDocument} onClose={() => setDrawer(null)} />
     <section className="native-thumbnail-stage" aria-label="キャンバス"><ThumbnailContextBar editor={editor} /><ThumbnailStage editor={editor} previews={previews} phoneOpen={phoneOpen} onPhone={changePhone} /></section>
-    <ThumbnailKnobsPanel editor={editor} open={knobsOpen} onOpen={setKnobsOpen} top={<ThumbnailAiPanel editor={editor} ai={ai} open={aiOpen} onOpenChange={setAiOpen} onOpenAi={onOpenAi} />}
-      closedTop={<ThumbnailAiShortcut ai={ai} onAsk={() => { setKnobsOpen(true); setAiOpen(true); }} />} />
+    <ThumbnailKnobsPanel editor={editor} open={knobsOpen} onOpen={setKnobsOpen} top={<ThumbnailAiPanel editor={editor} ai={ai} references={references} open={aiOpen} onOpenChange={setAiOpen} onOpenAi={onOpenAi} />}
+      closedTop={<ThumbnailAiStatus ai={ai} onOpen={() => { setKnobsOpen(true); setAiOpen(true); }} />} />
     <ThumbnailPages editor={editor} exporter={exporter} previews={previews} phoneOpen={phoneOpen} onPhone={changePhone} />
     {(session.notice || session.error) && <div className="native-notice native-thumbnail-notice" role="alert"><span>{session.notice ?? session.error}</span>
       <button type="button" className="btn-ghost native-header-icon" aria-label="サムネの通知を閉じる" onClick={() => { session.clearNotice(); session.clearError(); }}><Icon name="x" /></button></div>}

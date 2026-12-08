@@ -1,0 +1,253 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { applySequenceCommand } from '../src/core/sequence/commands';
+import { clipEnd } from '../src/core/sequence/model';
+import { sequenceContentBytes } from '../src/core/sequence/validate';
+import { resolveFfprobeBin } from '../src/server/resolveFfmpeg';
+import { resolveNativeChromiumBin } from '../src/server/resolveNativeChromium';
+import { createNativeProject, disposeSamples, makeSampleDir, makeVideo, openNative, save, session, settled, storedDocument } from './native-edit-helpers';
+import { removeTempProject } from './helpers';
+
+test('選んだクリップの長さ、共通の隙間への移動、前後の余白', async ({ page }) => {
+  const samples = makeSampleDir();
+  const project = await createNativeProject(page, 'native-gap-edges-tmp', makeVideo(join(samples, 'main.mp4')));
+  try {
+    const path = join(project.dir, '.harness', 'project.v2.json');
+    const initial = storedDocument(project.dir);
+    const firstId = initial.clips.find(clip => clip.content.kind === 'video')!.id;
+    let seeded = applySequenceCommand(initial, { type: 'split', clipIds: [firstId], frame: 60 });
+    const second = seeded.clips.find(clip => clip.content.kind === 'video' && clip.startFrame === 60)!;
+    seeded = applySequenceCommand(seeded, { type: 'split', clipIds: [second.id], frame: 120 });
+    for (const clip of seeded.clips) clip.startFrame = new Map([[0, 15], [60, 100], [120, 180]]).get(clip.startFrame)!;
+    seeded.sequenceEndFrame = 255;
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), document: seeded }));
+    await openNative(page, project.id);
+    await page.getByRole('button', { name: '編集', exact: true }).click();
+    const read = async () => (await session(page, project.id)).document;
+    const before = await read();
+    const [first, middle, last] = before.clips.filter(clip => clip.content.kind === 'video').sort((a,b) => a.startFrame - b.startFrame);
+    const monitor = page.locator('iframe[data-native-preview]');
+    const clip = (id: string) => page.locator(`[data-native-clip-id="${id}"]`).first();
+    const menu = (name: string) => page.getByRole('menuitem', { name, exact: true });
+    const rulerMenu = () => page.locator('.native-ruler').click({ button: 'right', position: { x: 220, y: 8 } });
+    const undo = () => page.getByRole('button', { name: '元に戻す', exact: true }).click();
+    await clip(first!.id).click();
+    await clip(middle!.id).click({ modifiers: ['Shift'] });
+    await clip(middle!.id).click({ button: 'right' });
+    await menu('クリップの長さを揃える').click();
+    const dialog = page.getByRole('dialog', { name: 'クリップの長さを揃える' });
+    await dialog.getByRole('textbox', { name: '長さ（時:分:秒:コマ）' }).fill('30f');
+    await dialog.getByRole('button', { name: '変更する', exact: true }).click();
+    await expect.poll(async () => (await read()).clips.filter(item => item.startFrame !== last!.startFrame).map(item => item.durationFrames))
+      .toEqual([30, 30, 30, 30]);
+    expect((await read()).clips.filter(item => item.startFrame === last!.startFrame)).toEqual(before.clips.filter(item => item.startFrame === last!.startFrame));
+    await settled(page, project.id);
+    await undo();
+    await expect.poll(async () => sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await settled(page, project.id);
+    await page.keyboard.press('Home');
+    await expect(monitor).toHaveAttribute('data-native-frame', '0');
+    await rulerMenu();
+    await menu('次の共通の隙間へ移動').click();
+    await expect(monitor).toHaveAttribute('data-native-frame', '75');
+    await rulerMenu();
+    await menu('次の共通の隙間へ移動').click();
+    await expect(monitor).toHaveAttribute('data-native-frame', '160');
+    await rulerMenu();
+    await menu('前の共通の隙間へ移動').click();
+    await expect(monitor).toHaveAttribute('data-native-frame', '75');
+    expect(sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await rulerMenu();
+    await menu('共通の隙間をすべて詰める').click();
+    await expect.poll(async () => (await read()).sequenceEndFrame).toBe(210);
+    const closed = await read();
+    expect(Math.min(...closed.clips.map(item => item.startFrame))).toBe(15);
+    expect(closed.sequenceEndFrame - Math.max(...closed.clips.map(clipEnd))).toBe(15);
+    await settled(page, project.id);
+    await undo();
+    await expect.poll(async () => sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await settled(page, project.id);
+    const audio = before.tracks.find(track => track.kind === 'audio')!;
+    const lock = page.getByRole('button', { name: `${audio.name}をロック`, exact: true });
+    await lock.click();
+    await expect(lock).toHaveAttribute('aria-pressed', 'true');
+    await rulerMenu();
+    await menu('先頭の余白を詰める').click();
+    await expect(page.locator('[data-native-toast-announcement]')).toContainText('ロックを外してください');
+    expect(sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await lock.click();
+    await expect(lock).toHaveAttribute('aria-pressed', 'false');
+    await rulerMenu();
+    await menu('ここを開始点にする').click();
+    await rulerMenu();
+    await menu('先頭の余白を詰める').click();
+    await expect(page.locator('[data-native-toast-announcement]')).toContainText('開始点・終了点の位置');
+    expect(sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await rulerMenu();
+    await menu('開始点を外す').click();
+    await rulerMenu();
+    await menu('先頭の余白を詰める').click();
+    await expect.poll(async () => (await read()).sequenceEndFrame).toBe(240);
+    const afterLeading = await read();
+    expect(afterLeading.clips).toEqual(before.clips.map(item => ({...item, startFrame: item.startFrame - 15})));
+    expect(afterLeading.sequenceEndFrame - Math.max(...afterLeading.clips.map(clipEnd))).toBe(15);
+    await settled(page, project.id);
+    await save(page);
+    expect(sequenceContentBytes(storedDocument(project.dir))).toBe(sequenceContentBytes(afterLeading));
+    await undo();
+    await expect.poll(async () => sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await settled(page, project.id);
+    await rulerMenu();
+    await menu('末尾の余白を詰める').click();
+    await expect.poll(async () => (await read()).sequenceEndFrame).toBe(240);
+    expect((await read()).clips).toEqual(before.clips);
+    await settled(page, project.id);
+    await save(page);
+    expect(storedDocument(project.dir).sequenceEndFrame).toBe(240);
+    await undo();
+    await expect.poll(async () => sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await settled(page, project.id);
+    await save(page);
+    expect(sequenceContentBytes(storedDocument(project.dir))).toBe(sequenceContentBytes(before));
+    await openNative(page, project.id);
+    expect(sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+  } finally {
+    await page.close();
+    removeTempProject(project.dir);
+    disposeSamples(samples);
+  }
+});
+
+test('範囲外のリンク素材を残す末尾詰めは、保存と短い動画の書き出しでも新しい尺を使う', async ({ page }) => {
+  test.setTimeout(150_000);
+  const samples = makeSampleDir();
+  const project = await createNativeProject(page, 'native-hidden-tail-tmp', makeVideo(join(samples, 'main.mp4'), 2));
+  try {
+    const path = join(project.dir, '.harness', 'project.v2.json');
+    const initial = storedDocument(project.dir);
+    const firstId = initial.clips.find(clip => clip.content.kind === 'video')!.id;
+    let seeded = applySequenceCommand(initial, { type: 'split', clipIds: [firstId], frame: 30 });
+    for (const clip of seeded.clips) if (clip.startFrame === 30) clip.startFrame = 70;
+    seeded = applySequenceCommand(seeded, { type: 'add-edit-note', text: '範囲外の目印', frame: 15, at: '2026-12-06T00:00:00.000Z', marker: { durationFrames: 5 } });
+    const note = seeded.editNotes![0]!;
+    note.frame = 75;
+    delete note.anchor;
+    note.resolution = 'frame-only';
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), document: seeded }));
+    await openNative(page, project.id);
+    await page.getByRole('button', { name: '編集', exact: true }).click();
+    const read = async () => (await session(page, project.id)).document;
+    const marked = await read();
+    await page.locator('.native-ruler').click({ button: 'right', position: { x: 220, y: 8 } });
+    await page.getByRole('menuitem', { name: '末尾の余白を詰める', exact: true }).click();
+    await expect(page.locator('[data-native-toast-announcement]')).toContainText('マーカーや編集メモの位置・長さ');
+    expect(sequenceContentBytes(await read())).toBe(sequenceContentBytes(marked));
+    await page.getByRole('tab', { name: 'マーカー', exact: true }).click();
+    await page.getByRole('button', { name: '範囲外の目印を削除', exact: true }).click();
+    await expect.poll(async () => (await read()).editNotes?.length ?? 0).toBe(0);
+    await settled(page, project.id);
+    const before = await read();
+    expect(before.sequenceEndFrame).toBe(60);
+    const monitor = page.locator('iframe[data-native-preview]');
+    const timeline = page.locator('.native-timeline');
+    const rulerMenu = () => page.locator('.native-ruler').click({ button: 'right', position: { x: 220, y: 8 } });
+    const menu = (name: string) => page.getByRole('menuitem', { name, exact: true });
+    const markerDraft = page.getByRole('textbox', { name: '新しいマーカーの名前' });
+    await markerDraft.fill('入力途中のマーカー');
+    const assertOutAvailable = async (frame: number) => {
+      await timeline.focus();
+      await page.keyboard.press('End');
+      await expect(monitor).toHaveAttribute('data-native-frame', String(frame));
+      await page.keyboard.press('o');
+      await rulerMenu();
+      await expect(menu('終了点を外す')).toBeEnabled();
+      await menu('終了点を外す').click();
+    };
+    const trimWhileEnteringOut = async (fail: boolean) => {
+      let releaseTail!: () => void;
+      let observeTail!: () => void;
+      const held = new Promise<void>(resolve => { releaseTail = resolve; });
+      const requested = new Promise<void>(resolve => { observeTail = resolve; });
+      const commandUrl = '**/api/sequence/command?*';
+      await page.route(commandUrl, async route => {
+        if (route.request().postDataJSON().command?.type !== 'trim-visible-tail-gap') return route.continue();
+        observeTail();
+        await held;
+        if (fail) await route.fulfill({ status: 400, json: { error: '見本の末尾詰めの失敗', code: 'INVALID_RANGE' } });
+        else await route.continue();
+      });
+      await timeline.focus();
+      await page.keyboard.press('End');
+      await expect(monitor).toHaveAttribute('data-native-frame', '59');
+      await rulerMenu();
+      await menu('末尾の余白を詰める').click();
+      try {
+        await requested;
+        await expect(monitor).toHaveAttribute('data-native-frame', '59');
+        await timeline.focus();
+        await page.keyboard.press('o');
+        await expect(page.locator('[data-native-toast-announcement]')).toContainText('完了してから位置を指定');
+        await page.getByRole('button', { name: 'マーカーを追加', exact: true }).first().click();
+        await expect(page.getByRole('dialog', { name: 'シーケンスのマーカー' })).toHaveCount(0);
+        await expect(markerDraft).toHaveValue('入力途中のマーカー');
+      } finally {
+        releaseTail();
+      }
+      if (fail) {
+        await expect(page.getByRole('alert').filter({ hasText: '見本の末尾詰めの失敗' })).toBeVisible();
+        expect(sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+      } else {
+        await expect.poll(async () => (await read()).sequenceEndFrame).toBe(30);
+        expect((await read()).clips).toEqual(before.clips);
+      }
+      await page.unroute(commandUrl);
+      await settled(page, project.id);
+      await rulerMenu();
+      await expect(menu('終了点を外す')).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(markerDraft).toHaveValue('入力途中のマーカー');
+    };
+    await trimWhileEnteringOut(true);
+    await assertOutAvailable(59);
+    await trimWhileEnteringOut(false);
+    await assertOutAvailable(29);
+    await page.getByRole('button', { name: '元に戻す', exact: true }).click();
+    await expect.poll(async () => sequenceContentBytes(await read())).toBe(sequenceContentBytes(before));
+    await settled(page, project.id);
+    await assertOutAvailable(59);
+    await rulerMenu();
+    await menu('末尾の余白を詰める').click();
+    await expect.poll(async () => (await read()).sequenceEndFrame).toBe(30);
+    await settled(page, project.id);
+    await save(page);
+    await openNative(page, project.id);
+    expect(storedDocument(project.dir).sequenceEndFrame).toBe(30);
+    expect((await read()).clips).toEqual(before.clips);
+    const probe = resolveFfprobeBin();
+    if (!resolveNativeChromiumBin().ok || !probe.ok) {
+      test.info().annotations.push({ type: 'export', description: '書き出し用Chromiumまたはffprobeが未設定' });
+      return;
+    }
+    await page.getByRole('button', { name: '書き出し', exact: true }).click();
+    await page.getByRole('button', { name: '書き出し開始', exact: true }).click();
+    const exportPanel = page.getByRole('region', { name: '動画の書き出し' });
+    await expect(exportPanel.getByRole('heading', { name: '書き出しが完了しました', exact: true })).toBeVisible({ timeout: 100_000 });
+    const link = exportPanel.getByRole('link', { name: '動画を保存' });
+    const response = await page.request.get((await link.getAttribute('href'))!);
+    expect(response.ok()).toBe(true);
+    const output = join(samples, 'trimmed.mp4');
+    writeFileSync(output, await response.body());
+    const info = JSON.parse(execFileSync(probe.bin, ['-v', 'error', '-select_streams', 'v:0', '-count_frames',
+      '-show_entries', 'stream=nb_read_frames,duration', '-of', 'json', output], { encoding: 'utf8' })) as {
+      streams: Array<{ nb_read_frames: string; duration: string }>;
+    };
+    expect(info.streams).toMatchObject([{ nb_read_frames: '30', duration: '1.000000' }]);
+    console.log(`末尾詰め後の書き出し: ${info.streams[0]?.nb_read_frames}フレーム / ${info.streams[0]?.duration}秒`);
+  } finally {
+    await page.close();
+    removeTempProject(project.dir);
+    disposeSamples(samples);
+  }
+});

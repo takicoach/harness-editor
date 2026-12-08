@@ -1,11 +1,11 @@
 import {clipEnd,effectFrameAt,isMediaContent,sourceTimeAt,type SequenceDocument,type SequenceClip} from '../../core/sequence/model';
 import {addTime,multiplyTime,rational} from '../../core/sequence/time';
 import {validateSequenceDocument} from '../../core/sequence/validate';
-import {buildFinishDisplayMap,type FinishDisplayMap} from './finishDisplayMap';
+import {finishDisplayMapFor,type FinishDisplayMap} from './finishDisplayMap';
 
 /** Disposable monitor graph on the finish timeline's saved-cut axis. Never save/export this graph. */
 export function cutInclusivePreview(document:SequenceDocument):{document:SequenceDocument;map:FinishDisplayMap}{
-  const map=buildFinishDisplayMap(document);
+  const map=finishDisplayMapFor(document);
   // The map excludes unresolved bands. Keep the proven bands playable and
   // return the unresolved list so the monitor can explain what was omitted.
   const result:SequenceDocument={schemaVersion:2,id:'cut-inclusive-preview',name:document.name,revision:document.revision,

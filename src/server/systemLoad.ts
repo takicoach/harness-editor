@@ -9,8 +9,12 @@ import { normalizeJobs } from './normalizeApi';
 import { previewProxyJobs } from './previewProxyApi';
 import { sequenceTranscriptions } from './sequence/transcriptions';
 import { sequenceExports } from './sequence/exports';
+import { activeSequenceStillCount } from './sequence/stillFrame';
+import { activeProjectExportCount } from './optionalProjectExports';
 import { slidesExports } from './slides/exports';
 import { slidesVideoImports } from './slides/videoImport';
+import { voiceNotes } from './voiceNoteSlot';
+import { voiceWorker } from './voiceWorker';
 
 /**
  * 環境（CPU コア数・メモリ）から推奨される重ジョブの最大同時実行数を算出する。
@@ -61,17 +65,24 @@ export function heavyJobGate(force: boolean, deps: HeavyJobGateDeps): HeavyJobGa
   return { allowed: false, running, recommendedMax };
 }
 
-/** 重い処理の各マネージャ（render/transcribe/denoise/normalize/preview-proxy・新形式の文字起こしと書き出し・スライドの書き出しと動画取り込み）。スライドの縮小画像は自動で走る背景処理なので数えない（数えると利用者が押した書き出しが断られる。縮小画像の側が他の重い処理に道を譲る）の activeCount を束ねる。 */
-export function heavyJobCounts(): Array<() => number> {
-  return [
+/** 重い処理の各マネージャ（render/transcribe/denoise/normalize/preview-proxy・新形式の文字起こしと書き出し・受け渡し先の編集ソフトへの書き出し・スライドの書き出しと動画取り込み）。スライドの縮小画像は自動で走る背景処理なので数えない（数えると利用者が押した書き出しが断られる。縮小画像の側が他の重い処理に道を譲る）の activeCount を束ねる。 */
+export function heavyJobCounts(options: { voiceLoading?: boolean } = {}): Array<() => number> {
+  const counts = [
     () => renderJobs.activeCount(),
     () => transcribeJobs.activeCount(),
     () => sequenceTranscriptions.activeCount(),
     () => sequenceExports.activeCount(),
+    activeSequenceStillCount,
+    activeProjectExportCount,
     () => denoiseJobs.activeCount(),
     () => normalizeJobs.activeCount(),
     () => previewProxyJobs.activeCount(),
     () => slidesExports.activeCount(),
     () => slidesVideoImports.activeCount(),
+    () => voiceNotes.activeCount(),
   ];
+  // 音声指示の文字化の準備（モデルの読み込み）。録音の文字化中は上の voiceNotes で数える。
+  // 録音を受け付ける側は、自分が引き継ぐ準備を数えない（数えると上限 1 の Mac で自分の準備に断られる）。
+  if (options.voiceLoading !== false) counts.push(() => (voiceWorker.isLoading() && !voiceNotes.activeCount() ? 1 : 0));
+  return counts;
 }

@@ -35,6 +35,7 @@ npm --prefix desktop run smoke
 ## 今後の配布・拡張
 
 - Developer ID署名・公証と、開発ツールを持たない別Macでの確認
+  - 公証のため Hardened Runtime を有効にする時は、音声入力のマイクに `com.apple.security.device.audio-input` の entitlement が要る（Info.plist の `NSMicrophoneUsageDescription` は build.mjs で設定済み）
 - Intel Mac対応、自動更新、アプリ内の依存セットアップ案内
 - Hyperframes: MP4素材の生成・取り込みから始め、元HTML/パラメーターの保存と再出力へ拡張。初版には同梱していません。
 - Remotionは同梱対象から除外しています。

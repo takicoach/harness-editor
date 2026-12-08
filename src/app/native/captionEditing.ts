@@ -1,5 +1,7 @@
 import { applySequenceCommand, type SequenceCommand } from '../../core/sequence/commands';
 import { clipEnd, sourceTimeAt, type SequenceClip, type SequenceDocument } from '../../core/sequence/model';
+import { captionLedgers } from '../../core/sequence/speedCaptionLedger';
+import { isCaptionCut } from './cutPresentation';
 import { compareTime, timeNumber } from '../../core/sequence/time';
 
 export type TextClip = SequenceClip & { content: Extract<SequenceClip['content'], {kind:'telop'|'title'}> };
@@ -76,6 +78,36 @@ export function mergeCaptionCommand(document:SequenceDocument,id:string):{comman
   if(clipEnd(merged)!==clipEnd(second))throw new Error('元の発話範囲を保って結合できませんでした。');
   return {command,selectedId:first.id};
 }
+export function captionShiftBlocked(document:SequenceDocument,ids:readonly string[],lockedTracks:ReadonlySet<string>):string|null {
+  const selected=new Set(ids),clips=document.clips.filter(clip=>selected.has(clip.id));
+  if(clips.length<2||clips.length!==selected.size||clips.some(clip=>clip.content.kind!=='telop'||clip.content.data.manual===true))
+    return 'タイムラインで字幕だけを2件以上選んでください。';
+  if(clips.some(clip=>lockedTracks.has(clip.trackId)))
+    return 'ロック中の段が含まれます。鍵を外してから移動してください。';
+  if(clips.some(clip=>clip.anchor?.kind==='source'||clip.continuationGroupId||clip.legacyCaptionContinuity||clip.editGroupId||clip.linkGroupId)
+    ||captionLedgers(document).some(ledger=>selected.has(ledger.captionId)||ledger.parts.some(part=>selected.has(part.reservedRenderId))))
+    return '素材やほかのクリップと連動する字幕が含まれます。連動する素材と一緒にタイムラインで移動してください。';
+  if(clips.some(clip=>isCaptionCut(document,clip))
+    ||document.transitions.some(t=>selected.has(t.outClipId)||(t.inClipId&&selected.has(t.inClipId))))
+    return 'カット済みか、転換の付いた字幕が含まれます。対象の字幕を選び直してください。';
+  return null;
+}
+
+export function shiftCaptionCommand(document:SequenceDocument,ids:string[],lockedTracks:ReadonlySet<string>,deltaFrames:number):SequenceCommand {
+  const blocked=captionShiftBlocked(document,ids,lockedTracks);
+  if(blocked)throw new Error(blocked);
+  if(!Number.isSafeInteger(deltaFrames)||deltaFrames===0)throw new Error('0以外のコマ数を整数で入力してください。');
+  const selected=new Set(ids),stationary=document.clips.filter(clip=>!selected.has(clip.id));
+  for(const clip of document.clips){
+    if(!selected.has(clip.id))continue;
+    const start=clip.startFrame+deltaFrames,end=clipEnd(clip)+deltaFrames;
+    if(start<0||end>document.sequenceEndFrame)throw new Error('字幕がシーケンスの範囲内に収まるコマ数を入力してください。');
+    if(stationary.some(other=>other.trackId===clip.trackId&&other.startFrame<end&&clipEnd(other)>start))
+      throw new Error('同じ段の別のクリップと重なります。移動するコマ数を変えてください。');
+  }
+  return {type:'move',clipIds:ids,deltaFrames,linked:false};
+}
+
 export function captionTime(document:SequenceDocument,frame:number):string {
   const seconds=frame/timeNumber(document.fps);
   return `${Math.floor(seconds/60)}:${(seconds%60).toFixed(2).padStart(5,'0')}`;

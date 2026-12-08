@@ -26,7 +26,7 @@ export function framesToSequence(asset: SequenceAsset, streamIndex: number, time
 }
 export interface ThumbnailAiRender {
   page(input: { directory: string; projectId: string; origin: string; document: ThumbnailDocument; pageId: string; longSide: number; signal: AbortSignal }): Promise<{ bytes: Buffer; width: number; height: number }>;
-  frames(input: { directory: string; projectId: string; origin: string; asset: SequenceAsset; streamIndex: number; times: readonly Rational[]; longSide: number; signal: AbortSignal }): Promise<{ images: Buffer[]; width: number; height: number }>;
+  frames(input: { directory: string; projectId: string; origin: string; asset: SequenceAsset; streamIndex: number; times: readonly Rational[]; longSide: number; format?: 'jpeg' | 'png'; signal: AbortSignal }): Promise<{ images: Buffer[]; width: number; height: number }>;
 }
 export function createThumbnailAiRender(deps: { inputs?: ThumbnailRenderInputs; capture?: ThumbnailFramesCapture;
   verify?: (directory: string, asset: SequenceAsset, signal?: AbortSignal) => Promise<string> } = {}): ThumbnailAiRender {
@@ -46,13 +46,13 @@ export function createThumbnailAiRender(deps: { inputs?: ThumbnailRenderInputs; 
       const size = fitLongSide(document.canvas, longSide), [bytes] = await shoot(directory, projectId, origin, sequence, 1, size.width / document.canvas.width, 'png', signal);
       return { bytes: bytes!, ...size };
     },
-    async frames({ directory, projectId, origin, asset, streamIndex, times, longSide, signal }) {
+    async frames({ directory, projectId, origin, asset, streamIndex, times, longSide, format = 'jpeg', signal }) {
       const stream = asset.streams.find(item => item.index === streamIndex && item.kind === 'video');
       if (!stream?.width || !stream.height) throw new ThumbnailAiSourceMissing(asset.id);
       await checked(directory, [asset], signal);
       const turned = stream.rotation === 90 || stream.rotation === 270 || stream.rotation === -90;
       const size = fitLongSide(turned ? { width: stream.height, height: stream.width } : { width: stream.width, height: stream.height }, longSide);
-      return { images: await shoot(directory, projectId, origin, framesToSequence(asset, streamIndex, times, size), times.length, 1, 'jpeg', signal), ...size };
+      return { images: await shoot(directory, projectId, origin, framesToSequence(asset, streamIndex, times, size), times.length, 1, format, signal), ...size };
     },
   };
 }

@@ -3,7 +3,7 @@ import { ScenePlan } from '../../core/sequence/scenePlan';
 import type { SequenceDocument } from '../../core/sequence/model';
 import { rational as r } from '../../core/sequence/time';
 import { pcmKey, type PcmRange, type WindowedPcm } from './audioMixer';
-import { LOOK_AHEAD_SECONDS, NativeAudioTransport, PRIME_SECONDS } from './audioTransport';
+import { MAX_LAG_RESYNCS, LOOK_AHEAD_SECONDS, NativeAudioTransport, PRIME_SECONDS } from './audioTransport';
 
 afterEach(() => vi.useRealTimers());
 
@@ -45,6 +45,7 @@ function context() {
   const starts: number[] = [];
   const value = { currentTime: 10, sampleRate: 48000, destination: {}, resume: vi.fn(async () => {}),
     createBuffer: vi.fn((_channels: number, count: number) => ({ length: count, copyToChannel: vi.fn() })),
+    createGain: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
     createBufferSource: vi.fn(() => ({ buffer: null, onended: null, connect: vi.fn(), disconnect: vi.fn(), stop: vi.fn(), start: (at: number) => starts.push(at) })) };
   return { value, starts, audio: value as unknown as AudioContext };
 }
@@ -122,11 +123,14 @@ it('keeps requesting LOOK_AHEAD_SECONDS ahead of the play position during playba
   transport.dispose();
 });
 
-it('still reports falling behind when every chunk is present', async () => {
+it('resynchronizes when falling behind with every chunk present, and still reports it when it keeps happening', async () => {
+  // 2026-10-17: 予約時刻を過ぎても最初の MAX_LAG_RESYNCS 回は無音で今の位置へ飛んで続ける（main スレッドの一時的な詰まりで止めない）。
   const { ctx, fake, onError, transport } = setup();
   fake.deliver(SAMPLES);
   transport.seek(0); await transport.play();
-  ctx.value.currentTime = 11; vi.advanceTimersByTime(25);
+  ctx.value.currentTime = 11.5; vi.advanceTimersByTime(25);
+  expect(onError).not.toHaveBeenCalled(); expect(transport.isPlaying).toBe(true); expect(transport.lagResyncs).toBe(1);
+  for (let i = 0; i < MAX_LAG_RESYNCS; i++) { ctx.value.currentTime += 1.5; vi.advanceTimersByTime(25); }
   expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('追いつきません') }));
   expect(transport.isPlaying).toBe(false);
   transport.dispose();

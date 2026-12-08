@@ -32,7 +32,7 @@ function setup(){
     if(command.type==='undo'||command.type==='redo')return false;
     state={...state,document:applySequenceCommand(state.document,command)};refresh();return true;
   });
-  const props={projectId:'project',state,busy:false,switching:false,frame:60,playing:false,selected:[] as string[],read:()=>state,prepare:vi.fn(async()=>true),execute,onCollapse:vi.fn(),onDraft:vi.fn(),onSelect:vi.fn(),onStyle:vi.fn()};
+  const props={projectId:'project',state,busy:false,switching:false,frame:60,playing:false,batchShift:true,selected:[] as string[],lockedTracks:undefined as ReadonlySet<string>|undefined,read:()=>state,prepare:vi.fn(async()=>true),execute,onCollapse:vi.fn(),onDraft:vi.fn(),onSelect:vi.fn(),onStyle:vi.fn()};
   const element=()=> <div className="native-right-content"><div className="native-transcript"><select aria-label="発話の使用箇所"><option>原音</option></select></div><NativeCaptionPanel ref={ref} {...props}/></div>;
   const view=render(element());
   function refresh(){props.state=state;view.rerender(element());}
@@ -83,6 +83,30 @@ it('preserves a later keystroke while an earlier acknowledgement is in flight',a
   await act(async()=>{release();expect(await result).toBe(true);});
   expect(h.state.document.clips[0]!.name).toBe('二回目');expect(h.execute).toHaveBeenCalledTimes(2);
 });
+it('shifts selected subtitles in one edit without changing their text or source clock',async()=>{
+  const h=setup();h.props.selected=['one','two'];
+  const clips=h.state.document.clips;
+  h.replace({...h.state,document:{...h.state.document,sequenceEndFrame:300}});
+  fireEvent.change(h.view.getByLabelText('移動するコマ数（マイナスで前へ）'),{target:{value:'15'}});
+  fireEvent.click(h.view.getByRole('button',{name:'字幕をまとめて移動'}));
+  await waitFor(()=>expect(h.state.document.clips.map(c=>c.startFrame)).toEqual([15,135]));
+  expect(h.execute).toHaveBeenCalledTimes(1);
+  expect(h.execute).toHaveBeenCalledWith({type:'move',clipIds:['one','two'],deltaFrames:15,linked:false});
+  expect(h.state.document.clips.map((c,i)=>({...c,startFrame:clips[i]!.startFrame}))).toEqual(clips);
+});
+it('explains why a selected locked subtitle cannot be shifted',()=>{
+  const h=setup();h.props.selected=['one','two'];h.props.lockedTracks=new Set(['t']);h.refresh();
+  expect(h.view.getByRole('button',{name:'字幕をまとめて移動'})).toHaveProperty('disabled',true);
+  expect(h.view.getByText('ロック中の段が含まれます。鍵を外してから移動してください。')).toBeDefined();
+  expect(h.execute).not.toHaveBeenCalled();
+});
+it('rejects a shift before the beginning of the sequence without sending an edit',async()=>{
+  const h=setup();h.props.selected=['one','two'];h.refresh();
+  fireEvent.change(h.view.getByLabelText('移動するコマ数（マイナスで前へ）'),{target:{value:'-1'}});
+  fireEvent.click(h.view.getByRole('button',{name:'字幕をまとめて移動'}));
+  expect((await h.view.findByRole('alert')).textContent).toContain('シーケンスの範囲内');
+  expect(h.execute).not.toHaveBeenCalled();
+});
 it('splits and selects the right fragment, then merges through the actual core',async()=>{
   const h=setup();h.props.selected=['one'];h.refresh();
   fireEvent.click(h.view.getAllByText('再生位置で分割')[0]!);
@@ -92,6 +116,12 @@ it('splits and selects the right fragment, then merges through the actual core',
   h.props.selected=['one'];h.refresh();
   fireEvent.click(h.view.getAllByText('次と結合')[0]!);
   await waitFor(()=>expect(h.state.document.clips).toHaveLength(2));expect(h.state.document.clips[0]!.name).toBe('前半の字幕');
+});
+it('再生中の「再生位置で分割」は、押した時の今の位置（readFrame）で分ける（表示の frame は 1 秒に数回しか変わらない）',async()=>{
+  const h=setup();(h.props as typeof h.props&{readFrame?():number}).readFrame=()=>90;h.props.selected=['one'];h.refresh();
+  fireEvent.click(h.view.getAllByText('再生位置で分割')[0]!);
+  await waitFor(()=>expect(h.props.onSelect).toHaveBeenCalled());
+  expect(h.state.document.clips.map(c=>c.durationFrames)).toEqual([90,30,120]);
 });
 it('keeps the draft visible when its caption disappears and prevents closing it silently',async()=>{
   const h=setup();fireEvent.change(open(h,'one'),{target:{value:'消さない文章'}});
@@ -325,4 +355,72 @@ it('a blur save becoming busy before the row click still closes after saving',as
   fireEvent.change(open(h,'one'),{target:{value:'ぼかし保存'}});fireEvent.blur(h.view.getByLabelText('字幕本文 one'));
   await waitFor(()=>expect(h.execute).toHaveBeenCalled());fireEvent.click(h.view.getByText('ぼかし保存',{selector:'.native-caption-text'}));
   await act(async()=>{release();});await waitFor(()=>expect(h.props.onCollapse).toHaveBeenCalledWith('one'));
+});
+
+it('locks the text box and the row buttons of a caption on a locked track (and says why)',()=>{
+  const h=setup();h.props.lockedTracks=new Set(['t']);const box=open(h,'one') as HTMLTextAreaElement;
+  expect(box.readOnly).toBe(true);expect(h.view.getByText('ロック中の段です（鍵を外すと編集できます）')).toBeTruthy();
+  for(const name of ['次と結合','この発話をカット'])expect((h.view.getByText(name) as HTMLButtonElement).disabled).toBe(true);
+  expect((h.view.getByText('再生位置で分割') as HTMLButtonElement).disabled).toBe(true);
+  h.props.lockedTracks=new Set(['other']);h.refresh();expect((h.view.getByLabelText('字幕本文 one') as HTMLTextAreaElement).readOnly).toBe(false);
+  expect(h.view.queryByText('ロック中の段です（鍵を外すと編集できます）')).toBeNull();
+});
+it('offers no discard route when nothing is locked, even if an apply is rejected',async()=>{
+  const h=setup();h.execute.mockImplementation(async()=>false);
+  fireEvent.change(open(h,'one'),{target:{value:'書き換え'}});
+  await act(async()=>expect(await h.ref.current!.flush()).toBe(false));
+  expect(h.view.queryByText('入力を破棄')).toBeNull();
+});
+it('forgets a rejected apply when the project changes',async()=>{
+  const h=setup();h.props.lockedTracks=new Set(['other']);h.execute.mockImplementation(async()=>false);
+  fireEvent.change(open(h,'one'),{target:{value:'書き換え'}});
+  await act(async()=>expect(await h.ref.current!.flush()).toBe(false));
+  expect(h.view.queryByText('入力を破棄')).not.toBeNull();
+  h.props.projectId='project-b';h.refresh();
+  h.execute.mockImplementation(async()=>true);
+  fireEvent.change(open(h,'two'),{target:{value:'別案件の入力'}});
+  expect(h.view.queryByText('入力を破棄')).toBeNull();
+});
+it('offers to discard a draft that a rejected apply keeps, and a flush succeeds after discarding',async()=>{
+  const h=setup();h.props.lockedTracks=new Set(['other']);h.execute.mockImplementation(async()=>false);
+  fireEvent.change(open(h,'one'),{target:{value:'書き換え'}});
+  await act(async()=>expect(await h.ref.current!.flush()).toBe(false));
+  await act(async()=>expect(await h.ref.current!.flush()).toBe(false));
+  fireEvent.click(h.view.getByText('入力を破棄'));
+  expect((h.view.getByLabelText('字幕本文 one') as HTMLTextAreaElement).value).toBe('前半の字幕');
+  await act(async()=>expect(await h.ref.current!.flush()).toBe(true));
+  expect(h.props.onDraft).toHaveBeenLastCalledWith(false);
+});
+it('「この発話をカット」もロック中の段を残す範囲指定を付けて送る（BGM をロックしていても話を詰められる）',async()=>{
+  const h=setup(),doc=structuredClone(h.state.document);
+  doc.tracks.push({id:'bgm',kind:'audio',name:'音楽',enabled:true});
+  doc.clips.push({id:'music',name:'音楽',trackId:'bgm',startFrame:0,durationFrames:240,clock:{offset:r(0),rate:r(1),duration:r(240)},content:{kind:'audio',assetId:'asset',streamIndex:0,sourceIn:r(0),rate:r(1),role:'music',loop:false,settings:{gainDb:0,muted:false,fadeInFrames:0,fadeOutFrames:0}}});
+  h.replace({...h.state,document:doc});h.props.lockedTracks=new Set(['bgm']);open(h,'one');
+  await act(async()=>{fireEvent.click(h.view.getByText('この発話をカット'));});
+  await waitFor(()=>expect(h.execute).toHaveBeenCalled());
+  expect(h.execute.mock.calls[0]![0]).toMatchObject({type:'ripple-delete',startFrame:0,endFrame:120,preserveTrackIds:['bgm']});
+});
+// 確定したが照合できなかった／保存形式の確認でやめた時は、欄が自分の失敗の文（反映できませんでした…）を出さない
+const LOCK_REJECTED_TEXT='反映できませんでした。ロック中の段が関わる場合は、鍵を外すと反映できます。入力は破棄もできます。';
+for(const end of ['committed','declined'] as const){
+  it(`「この発話をカット」が false で終わっても、${end==='committed'?'確定したが照合できなかった':'確認でやめた'}時は失敗の文を出さない`,async()=>{
+    const h=setup();h.props.lockedTracks=new Set(['other']);(h.props as {runEnd?:()=>'committed'|'declined'|null}).runEnd=()=>end;
+    h.execute.mockImplementation(async()=>false);open(h,'one');
+    await act(async()=>{fireEvent.click(h.view.getByText('この発話をカット'));});
+    await waitFor(()=>expect(h.execute).toHaveBeenCalled());
+    expect(h.view.container.textContent).not.toContain(LOCK_REJECTED_TEXT);expect(h.view.container.textContent).not.toContain('変更を反映できませんでした');
+  });
+  it(`本文の確定が false で終わっても、${end==='committed'?'確定したが照合できなかった':'確認でやめた'}時は失敗の文を出さない`,async()=>{
+    const h=setup();h.props.lockedTracks=new Set(['other']);(h.props as {runEnd?:()=>'committed'|'declined'|null}).runEnd=()=>end;
+    h.execute.mockImplementation(async()=>false);
+    fireEvent.change(open(h,'one'),{target:{value:'書き換え'}});
+    await act(async()=>expect(await h.ref.current!.flush()).toBe(end==='committed'));
+    expect(h.view.container.textContent).not.toContain(LOCK_REJECTED_TEXT);expect(h.view.container.textContent).not.toContain('字幕を反映できませんでした');
+    expect(h.view.queryByText('入力を破棄')).toBeNull();
+  });
+}
+it('false で終わった時の終わり方が無ければ、これまでどおり失敗の文を出す',async()=>{
+  const h=setup();h.props.lockedTracks=new Set(['other']);h.execute.mockImplementation(async()=>false);open(h,'one');
+  await act(async()=>{fireEvent.click(h.view.getByText('この発話をカット'));});
+  await waitFor(()=>expect(h.view.container.textContent).toContain(LOCK_REJECTED_TEXT));
 });

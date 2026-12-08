@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProjectSummary, ProjectSteps } from '../../shared/types';
 import { defaultProjectName, uniqueFolderProjectNames, uniqueProjectNames } from '../createProjectApi';
 import {TaskProgress,type TransferProgress} from '../components/TaskProgress';
@@ -10,13 +10,15 @@ import { useDropdown } from '../useDropdown';
 import { useLiveNow } from '../useLiveNow';
 import { resolveStatusView, formatRelativeTime } from './projectStatusView';
 import { groupProjectsByStatus } from './homeKanban';
+import { HomeTimeline } from './HomeTimeline';
+import { useProjectTimeline } from './useProjectTimeline';
 import { loadHomeView, saveHomeView, type HomeView } from './homeViewPref';
 import { largeUploadNotice } from '../../shared/uploadNotice';
 import { CREATE_MEDIA_ACCEPT, classifyCreateSelection, imageLimitMessage } from '../../shared/createMedia';
 import { orderByName } from '../../shared/importOrder';
 import { MAX_IMPORT_BATCH_ITEMS } from '../../shared/importBatches';
 import { classifyDrop, readDroppedFolder, readDroppedFolders, scanFromInputFiles, type FolderDocument, type FolderScan } from './homeFolderDrop';
-import { desktopFilePath } from '../native/fileReference';
+import { desktopFilePath, type DesktopProjectRoot } from '../native/fileReference';
 import { deleteProjectRequest } from '../trashApi';
 import { moveProjectsToTrash, formatBulkTrashResult } from '../trashBulk';
 import { revealProjectRequest } from '../projectRevealApi';
@@ -29,11 +31,98 @@ import { linkCandidateRequest, convertToLinkRequest } from '../convertLinkApi';
 import { formatSize } from '../../shared/format';
 import type { EditorProjectBoardItem } from '../../shared/editorBoard';
 import { useEditorProjectBoard, type EditorProjectBoardState } from '../useEditorProjectBoard';
+import { EMPTY_SEQUENCE_SIZES, EMPTY_SEQUENCE_RATES, type EmptySequenceChoice } from '../../shared/emptySequenceFormat';
 import { editorProjectBoardView } from './editorProjectBoardView';
+import { NativeMenuButton, type NativeMenuItem } from '../native/NativeMenuButton';
 import './editorProjectBoard.css';
 
 /** Dropped images use the same numeric filename order as Finder. */
 const FILE_NAME_ORDER = new Intl.Collator('ja', { numeric: true });
+
+function useDesktopProjectRoot(loading: boolean, onProjectsChanged: () => void | Promise<void>) {
+  const desktop = window.harnessDesktop;
+  const [root, setRoot] = useState<DesktopProjectRoot | null>(null);
+  const lastRoot = useRef<DesktopProjectRoot | null>(null);
+  const refreshProjects = useRef(onProjectsChanged);
+  refreshProjects.current = onProjectsChanged;
+  const [statusError, setStatusError] = useState('');
+  useEffect(() => {
+    if (!desktop?.projectRoot) return;
+    let active = true;
+    let issued = 0;
+    let recovering: Promise<void> | undefined;
+    const refresh = () => {
+      const mine = ++issued;
+      void desktop.projectRoot?.().then(async value => {
+        if (!active || mine !== issued) return;
+        const previous = lastRoot.current;
+        if (previous && previous.path === value?.path && previous.status !== 'available' && value.status === 'available') {
+          recovering ??= Promise.resolve().then(() => refreshProjects.current()).finally(() => { recovering = undefined; });
+          await recovering;
+        }
+        if (active && mine === issued) {
+          lastRoot.current = value;
+          setRoot(value);
+          setStatusError('');
+        }
+      }).catch(() => { if (active && mine === issued) setStatusError('保存先を確認できませんでした。'); });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.removeEventListener('focus', refresh); };
+  }, [desktop, loading]);
+  return {root, statusError};
+}
+
+function recentPathOptions(paths: readonly string[]) {
+  const fullPaths = new Set(paths);
+  const entries = [...fullPaths].map(path => {
+    const characters = Array.from(path);
+    const label = characters.length > 36
+      ? `${characters.slice(0, 12).join('')}…${characters.slice(-23).join('')}`
+      : path;
+    return {path, characters, label};
+  });
+  const shortened = entries.map(entry => entry.label);
+  const options = entries.map(({path, characters, label}) => ({
+    path,
+    label: shortened.indexOf(label) === shortened.lastIndexOf(label) ? label : `…${characters.slice(-35).join('')}`,
+  }));
+  const labels = options.map(option => option.label);
+  // Reserve full paths as fallbacks, including paths that contain an actual ellipsis.
+  return options.map(({path, label}) => ({
+    path,
+    label: !fullPaths.has(label) && labels.indexOf(label) === labels.lastIndexOf(label) ? label : path,
+  }));
+}
+
+function ProjectRootControls({empty, root, statusError}: {empty: boolean; root: DesktopProjectRoot | null; statusError: string}) {
+  const desktop = window.harnessDesktop;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!desktop?.changeProjectRoot) return null;
+  const recent = recentPathOptions(root?.recent ?? []);
+  const change = async (path?: string) => {
+    setBusy(true);
+    setError('');
+    try { setError(await desktop.changeProjectRoot?.(path) ?? ''); }
+    catch { setError('保存先を変更できませんでした。'); }
+    finally { setBusy(false); }
+  };
+  return <div className="home-project-root">
+    {root && <span title={root.path}>保存先 {root.path}</span>}
+    <button type="button" className="export-cancel" disabled={busy} onClick={() => void change()}>変える</button>
+    {!!recent.length && <select aria-label="最近使った保存先" value="" disabled={busy} onChange={event => void change(event.currentTarget.value)}>
+      <option value="" disabled>最近使った保存先</option>
+      {recent.map(({path, label}) => <option key={path} value={path} title={path} aria-label={path}>{label}</option>)}
+    </select>}
+    {root?.status === 'missing' && <p role="status">保存先が見つかりません。接続を確認するか、「変える」から別のフォルダーを選んでください。</p>}
+    {root?.status === 'unreadable' && <p role="status">保存先を開けません。macOS の設定でアクセスを許可するか、別のフォルダーを選んでください。</p>}
+    {root?.status === 'unresponsive' && <p role="status">保存先が応答しません。ドライブの接続を確認するか、別のフォルダーを選んでください。</p>}
+    {root?.status === 'available' && empty && <p>このフォルダーにプロジェクトはありません。</p>}
+    {(error || statusError) && <p role="alert">{error || statusError}</p>}
+  </div>;
+}
 
 interface HomeDashboardProps {
   /** Native projects retain managed media copies for reproducible preview/export. */
@@ -53,11 +142,22 @@ interface HomeDashboardProps {
   /** 「動画を作成する」。動画（コピー or 外部リンク）と名前を受け取り作成〜エディタで開くまで担う。複数の動画を別々のプロジェクトにする時は開かずに結果を返す。 */
   onCreate: CreateHandler;
   /** プロジェクトの削除・復元後に一覧を再取得する（App の refreshProjects）。 */
-  onProjectsChanged: () => void;
+  onProjectsChanged: () => void | Promise<void>;
   /** 相対時刻の基準（テスト注入用）。 */
   now?: number;
-  /** 動画の一覧の上に足す欄（スライドの案件）。無ければ今までどおり。 */
+  /** 動画の一覧の上に足す欄（スライドの案件）。無ければ今までどおり。空の一覧と一覧のどちらでも同じ鍵で置くので、一覧が 0 件 ↔ 1 件以上に変わっても欄の状態（読み込み報告など）は消えない。 */
   extraSection?: ReactNode;
+  /** 選択モードで選んだ案件が変わった（ホームの AI の対象に使う）。選択モードでない時は空。 */
+  onSelectionChange?: (ids: string[]) => void;
+  /**
+   * 鋼のホーム（新画面。添削 F6〜F8、2026-11-30）: 作るボタンは「＋ 新しく作る」1 つのメニュー、カードは同じ形の短いカード、
+   * 看板の 0 件の列は細く畳む、処理中のタブの説明の常設行は出さない。旧画面（?legacy=1）は渡さず今までどおり。
+   */
+  steel?: boolean;
+  /** 「＋ 新しく作る」のメニューの後ろに足す項目（Track のファイルを読み込む・スライドを作る）。steel の時だけ使う。 */
+  createItems?: readonly NativeMenuItem[];
+  /** 一覧の帯の直下に出す 1 行（初回だけのヒントなど）。 */
+  headNote?: ReactNode;
 }
 
 /** バッジメニューの選択肢。表示ステータス全値（正本 shared/projectStage）+ 自動判定に戻す。 */
@@ -70,17 +170,31 @@ const STAGE_OPTIONS: { stage: ProjectStage; label: string }[] = [
  * プロジェクト未選択時のホーム。カードグリッドで各プロジェクトの
  * サムネ・ステータス・最終編集日時・尺を一覧する。
  */
-export function HomeDashboard({ projects, error, loading = false, notice = null, agentBoard, onPick, onSetStage, onCreate, onProjectsChanged, now, managedMedia = false, extraSection }: HomeDashboardProps) {
+export function HomeDashboard({ projects, error, loading = false, notice = null, agentBoard, onPick, onSetStage, onCreate, onProjectsChanged, now, managedMedia = false, extraSection, onSelectionChange, steel = false, createItems = [], headNote = null }: HomeDashboardProps) {
+  const projectRoot = useDesktopProjectRoot(loading, onProjectsChanged);
+  const shelfUnavailable = projectRoot.root !== null && projectRoot.root.status !== 'available';
   const boardItem = (projectId: string) => agentBoard && Object.prototype.hasOwnProperty.call(agentBoard.items, projectId)
     ? agentBoard.items[projectId]
     : undefined;
   // ホーム画面表示中だけ 45 秒間隔で現在時刻を更新し、相対時刻表示・stale 判定を進行させる
   // （now が明示的に渡された場合はテスト注入として優先し、live 更新は使わない）。
-  const liveNow = useLiveNow();
-  const effectiveNow = now ?? liveNow;
-
-  // 表示モード（パネル/カンバン）。localStorage 永続。
+  // 表示モード（パネル/カンバン/時間軸）。localStorage 永続。
   const [view, setView] = useState<HomeView>(() => loadHomeView());
+  // 時間軸は「今」の線と取得の鮮度を見せるので 5 秒ごとに進める。
+  const liveNow = useLiveNow(view === 'timeline' ? 5_000 : 45_000);
+  const effectiveNow = now ?? liveNow;
+  // 時間軸を表示している間だけ記録を取りに行く（常駐の走査はしない）。
+  const timeline = useProjectTimeline(view === 'timeline');
+  // 案件の中身が変わった知らせ（一覧のライブ更新の statusSeq・最終編集）が来たら、時間軸も 15 秒の定期を待たずに取り直す（ホームの AI が書き換えた時に追従させる）。
+  const changeKey = projects.map((p) => `${p.id}:${p.statusSeq ?? ''}:${p.lastEditedAt ?? ''}`).join('|');
+  const seenChangeKey = useRef(changeKey);
+  const refreshTimeline = timeline.refresh;
+  useEffect(() => {
+    if (changeKey === seenChangeKey.current) return;
+    seenChangeKey.current = changeKey;
+    const timer = window.setTimeout(() => { void refreshTimeline(); }, 400);
+    return () => window.clearTimeout(timer);
+  }, [changeKey, refreshTimeline]);
   const changeView = (v: HomeView): void => {
     setView(v);
     saveHomeView(v);
@@ -127,6 +241,10 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
   // 一覧から消えた ID は選択に数え残さない（削除・外部変更のあと）。
   const liveSelected = pruneSelection(selectedIds, projects);
+  const selectionKey = selectMode ? liveSelected.join('\n') : '';
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+  useEffect(() => { onSelectionChangeRef.current?.(selectionKey ? selectionKey.split('\n') : []); }, [selectionKey]);
   const selectedTargets = liveSelected.map((id) => {
     const p = projects.find((q) => q.id === id);
     return { id, name: p?.name ?? id };
@@ -263,7 +381,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
    * — 受理しない場所で受理できるように見せない（バッチE レビュー指摘③）。
    */
   const dropBlocked = (e: React.DragEvent): boolean =>
-    overExcluded(e) || createSource !== null || pickerOpen || scanning;
+    shelfUnavailable || overExcluded(e) || createSource !== null || pickerOpen || scanning;
 
   /**
    * 選んだ・ドロップしたファイルから作成の素材を決める（設計 M1・M3b・M6b）。
@@ -387,8 +505,23 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
     </>
   );
 
-  const createUi = (
+  // 鋼のホームは作る入口を 1 つのメニューにまとめる（F6）。各項目は旧画面のボタンと同じ処理を呼ぶ。
+  const createMenuItems: NativeMenuItem[] = [
+    { label: '動画から作る', run: () => fileInputRef.current?.click(), testId: 'home-create-video' },
+    { label: 'フォルダから選ぶ', run: () => setPickerOpen(true) },
+    ...(managedMedia ? [
+      { label: '空のプロジェクト', run: () => setCreateSource({ kind: 'empty' }), testId: 'home-create-empty' },
+      { label: '素材フォルダから', run: () => folderInputRef.current?.click(), disabled: scanning, testId: 'home-create-media-folder' },
+    ] : []),
+    // 読み込みとスライドの欄は時間軸の表示では隠れる（home-timeline.css）ので、選んだら一覧へ切り替えてから開く。
+    ...createItems.map((item, index) => ({ ...item, ...(index === 0 ? { separatorBefore: true } : {}), run: () => { if (view === 'timeline') changeView('panel'); item.run?.(); } })),
+  ];
+  const createUi = !shelfUnavailable && (
     <>
+      {steel ? <NativeMenuButton className="home-create-menu" label="＋ 新しく作る" align="start" items={createMenuItems}
+        buttonProps={{ className: 'home-create-btn', 'data-tutorial': 'home-create', 'data-steel-primary': '' }}>
+        <Icon name="plus" size={14} strokeWidth={2.2} />新しく作る<Icon name="chevron-down" size={14} strokeWidth={2.2} />
+      </NativeMenuButton> : <>
       <button type="button" className="home-create-btn" data-tutorial="home-create" onClick={() => fileInputRef.current?.click()}>
         ＋ 動画を作成する
       </button>
@@ -410,6 +543,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
           素材フォルダから作成
         </button>
       )}
+      </>}
       {managedMedia && (
         <input
           ref={folderInputRef}
@@ -477,6 +611,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
   if (error !== null) {
     return (
       <div className="home" data-tutorial="home">
+        <ProjectRootControls empty={false} {...projectRoot} />
         <div className="sme-center">
           <p className="sme-error">プロジェクト一覧を取得できませんでした</p>
           <p className="hint">{error}</p>
@@ -502,6 +637,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
       // 落とした動画が黙って無視されると「ドロップは効かない」と学習してしまう。
       <div className="home" data-tutorial="home" {...homeDropHandlers}>
         {dropOverlay}
+        <ProjectRootControls empty={false} {...projectRoot} />
         <div className="sme-center" data-testid="home-loading">
           <TaskProgress label="プロジェクトを読み込み中…"/>
         </div>
@@ -513,10 +649,11 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
     return (
       <div className="home" data-tutorial="home" {...homeDropHandlers}>
         {dropOverlay}
-        {extraSection}
+        <ProjectRootControls empty {...projectRoot} />
+        <Fragment key="home-extra-section">{!shelfUnavailable && extraSection}</Fragment>
         <div className="sme-center">
-          <p>まだプロジェクトがありません</p>
-          <p className="hint">動画を選んで最初のプロジェクトを作りましょう</p>
+          {!window.harnessDesktop?.projectRoot && <p>まだプロジェクトがありません</p>}
+          {!shelfUnavailable && <p className="hint">動画を選んで最初のプロジェクトを作りましょう</p>}
           {createUi}
           {/* 全件をゴミ箱へ移した直後もここに来る。復元導線を必ず残す。 */}
           <button
@@ -533,14 +670,14 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
   }
 
   return (
-    <div className="home" data-tutorial="home" {...homeDropHandlers}>
+    <div className="home" data-tutorial="home" data-home-view={view} {...homeDropHandlers}>
       {dropOverlay}
       <div className="home-head">
         <h1>プロジェクト</h1>
         <span className="home-count">{projects.length} 件</span>
         {createUi}
         <div className="home-view-switch" data-tutorial="home-view-switch" role="group" aria-label="表示切替">
-          {([['panel', '一覧'], ['kanban', '進行ボード']] as Array<[HomeView, string]>).map(([v, label]) => (
+          {([['panel', '一覧'], ['kanban', '進行ボード'], ['timeline', '時間軸']] as Array<[HomeView, string]>).map(([v, label]) => (
             <button
               key={v}
               type="button"
@@ -572,10 +709,14 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
           ゴミ箱
         </button>
       </div>
+      {headNote}
+      <ProjectRootControls empty={false} {...projectRoot} />
       {notice && <p className="home-board-notice" role="status">{notice}</p>}
-      {extraSection}
-      {agentBoard && <div className="home-agent-guide">
-        <span>処理中のタブを開いたまま、別の動画を編集できます。</span>
+      {/* 時間軸の表示中は上の取り込み・スライドの欄を CSS で隠す（home-timeline.css。消さないので欄の状態は残る）。 */}
+      <Fragment key="home-extra-section">{!shelfUnavailable && extraSection}</Fragment>
+      {/* 鋼のホームは説明の常設行を出さない（初回だけのヒントへ。F6）。AI の作業の状態を読めない時の知らせだけ残す。 */}
+      {agentBoard && (steel ? agentBoard.status === 'error' : view !== 'timeline' || agentBoard.status === 'error') && <div className="home-agent-guide">
+        {!steel && <span>処理中のタブを開いたまま、別の動画を編集できます。</span>}
         {agentBoard.status === 'error' && <span role="status">AI作業の状態を確認できません。次の更新で再確認します。</span>}
       </div>}
       {selectMode && (
@@ -602,7 +743,10 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
           </button>
         </p>
       )}
-      {view === 'panel' ? (
+      {view === 'timeline' ? (
+        <HomeTimeline projects={projects} agentItems={agentBoard?.items} data={timeline.data} fetchedAt={timeline.fetchedAt}
+          error={timeline.error} now={effectiveNow} onPick={onPick} />
+      ) : view === 'panel' ? (
         <div className="home-grid" data-tutorial="home-grid">
           {projects.map((p) => (
             <ProjectCard
@@ -620,6 +764,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
                     agentItem={boardItem(p.id)}
                     agentStatus={agentBoard?.status}
                     onToggleSelect={(id) => setSelectedIds((s) => toggleSelection(s, id))}
+                    compact={steel}
                   />
           ))}
         </div>
@@ -631,6 +776,8 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
               className={
                 'home-col' +
                 (col.projects.length === 0 ? ' empty' : '') +
+                // 鋼のホームは 0 件の列を細く畳み、列名と件数だけ縦に出す（F8。ドロップ先としては使えるまま）。
+                (steel && col.projects.length === 0 ? ' narrow' : '') +
                 (dropCol === col.status ? ' drop-target' : '')
               }
               data-status={col.status}
@@ -652,7 +799,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
                 onSetStage(id, col.status);
               }}
             >
-              <div className="home-col-head">
+              <div className="home-col-head" title={steel && col.projects.length === 0 ? `${col.label}（0 件）。カードをここへ動かせます` : undefined}>
                 <span className="home-col-label">{col.label}</span>
                 <span className="home-col-count">{col.projects.length}</span>
               </div>
@@ -673,6 +820,7 @@ export function HomeDashboard({ projects, error, loading = false, notice = null,
                     agentItem={boardItem(p.id)}
                     agentStatus={agentBoard?.status}
                     onToggleSelect={(id) => setSelectedIds((s) => toggleSelection(s, id))}
+                    compact={steel}
                   />
                 ))}
               </div>
@@ -791,7 +939,7 @@ export type CreateSource =
   | { kind: 'link'; name: string; path: string; sizeBytes: number }
   | { kind: 'upload-images'; files: File[] }
   | { kind: 'link-images'; files: PickedFile[] }
-  | { kind: 'empty' }
+  | { kind: 'empty'; format?:EmptySequenceChoice }
   /** 複数の動画を 1 本ずつ別のプロジェクトに。自然順に並べ替え済み。names は files と同じ順の確定した名前。作り終えたらホームに留まる。 */
   | { kind: 'video-projects'; files: File[]; names: string[] }
   /** フォルダの動画を 1 つのプロジェクトの素材欄へ（メインには並べない）。空の作品に束で取り込む。skipped は取り込まない動画以外の件数。 */
@@ -850,6 +998,7 @@ function CreateProjectModal({ source, onCancel, onCreate, onFinished, managedMed
   const [step, setStep] = useState<{ index: number; count: number } | null>(null);
   const [progress,setProgress]=useState<TransferProgress>({phase:'preparing'});
   const [busy, setBusy] = useState(false);
+  const [size,setSize]=useState(''),[fps,setFps]=useState('30');
   const [error, setError] = useState<string | null>(null);
   // アップロード経路の既定は「できる限りリンク化」。サーバが登録済みフォルダから
   // 同一実体を探し、確証が取れたときだけリンクにする。ここはその自動判定を切って
@@ -870,7 +1019,8 @@ function CreateProjectModal({ source, onCancel, onCreate, onFinished, managedMed
     }
     setBusy(true);
     setError(null);
-    (!managedMedia?onCreate(trimmed,source,preferCopy):many!==null?onCreate(trimmed,source,preferCopy,setProgress,(index,count)=>setStep({index,count})):onCreate(trimmed,source,preferCopy,setProgress)).then((result) => {
+    const request=source.kind==='empty'&&size?{...source,format:{size,rate:fps}}:source;
+    (!managedMedia?onCreate(trimmed,request,preferCopy):many!==null?onCreate(trimmed,request,preferCopy,setProgress,(index,count)=>setStep({index,count})):onCreate(trimmed,request,preferCopy,setProgress)).then((result) => {
       if (result) onFinished(result);
     }).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : 'プロジェクトの作成に失敗しました');
@@ -880,15 +1030,25 @@ function CreateProjectModal({ source, onCancel, onCreate, onFinished, managedMed
 
   return (
     <div className="export-overlay" onClick={busy ? undefined : onCancel}>
-      <div className="export-dialog home-create-dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="export-head">動画を作成する</div>
+      <div className="export-dialog home-create-dialog" onClick={(e) => e.stopPropagation()}
+        {...(source.kind==='empty'?{role:'dialog','aria-modal':true,'aria-label':'新しいシーケンス'}:{})}>
+        <div className="export-head">{source.kind==='empty'?'新しいシーケンス':'動画を作成する'}</div>
                 <div className="home-create-file-note">素材: {fileName}</div>
         {images !== null && (
           <p className="home-create-link-note" role="note" data-testid="home-create-images-note">
             画像 {images.files.length} 枚（合計 {formatSize(imagesTotalBytes(images))}）をコピーして取り込みます。元の画像は変更しません。選んだ順に1枚5秒で並べます。
           </p>
         )}
-        {source.kind === 'empty' && <p className="home-create-link-note" role="note">素材なしで作ります（1920x1080・30fps）。最初に足した動画の fps・解像度に合わせます。</p>}
+        {source.kind==='empty'&&<>
+          <label className="home-create-label">画面サイズ<select value={size} disabled={busy} onChange={event=>setSize(event.target.value)}>
+            <option value="">最初の動画に合わせる</option>
+            {EMPTY_SEQUENCE_SIZES.map(({width,height})=><option key={`${width}x${height}`} value={`${width}x${height}`}>{width} × {height}</option>)}
+          </select></label>
+          <label className="home-create-label">フレームレート<select value={fps} disabled={busy||!size} onChange={event=>setFps(event.target.value)}>
+            {EMPTY_SEQUENCE_RATES.map(rate=><option key={rate.label} value={rate.label}>{rate.label} fps</option>)}
+          </select></label>
+          {!size&&<p className="home-create-link-note" role="note">素材なしで作ります（1920x1080・30fps）。最初に足した動画の fps・解像度に合わせます。</p>}
+        </>}
         {source.kind === 'folder' && <p className="home-create-link-note" role="note">{`フォルダ「${source.folderName}」の動画 ${source.files.length} 本を素材欄に入れます（メインには並べません）。${source.documents.length > 0 ? `台本や書類 ${source.documents.length} 件は「資料」に保管します。` : ''}${source.skipped > 0 ? `そのほかの ${source.skipped} 件は取り込みません。` : ''}`}</p>}
         {source.kind === 'video-projects' && <p className="home-create-link-note" role="note">動画 {source.files.length} 本を、それぞれ別のプロジェクトとして作ります。作り終えたらこの画面に戻ります。名前は作った後に変えられます。</p>}
         {source.kind === 'folders' && <p className="home-create-link-note" role="note">フォルダ {source.folders.length} 個を、それぞれ別のプロジェクトとして作ります。動画は各プロジェクトの素材欄に入ります（メインには並べません）。台本や書類は「資料」に保管します。動画の準備が終わったらこの画面に戻ります。</p>}
@@ -930,7 +1090,7 @@ function CreateProjectModal({ source, onCancel, onCreate, onFinished, managedMed
         )}
         {(source.kind === 'upload' || severalVideos !== null) && !preferCopy && (
           <p className="hint home-create-link-hint">
-            {managedMedia?'元動画の保存場所を確認します。自動で見つからない場合は、保存場所を選んでください。':'同じ動画が登録済みのフォルダ（外付け・デスクトップ・ダウンロード・ムービー）にあれば、コピーせずリンクで取り込みます。'}
+            {managedMedia?'元動画の保存場所を確認します。自動で見つからない場合は、保存場所を選んでください。':'同じ動画が登録済みの場所にあれば、コピーせずリンクで取り込みます。'}
           </p>
         )}
         {error !== null && <p className="sme-error home-create-error">{error}</p>}
@@ -995,9 +1155,14 @@ interface ProjectCardProps {
   onToggleSelect?: (id: string) => void;
   agentItem?: EditorProjectBoardItem;
   agentStatus?: EditorProjectBoardState['status'];
+  /**
+   * 同じ形の短いカード（鋼のホーム・添削 F7）: 表紙・名前 1 行・状態と工程の点・日付と長さと向き・AI の作業の行（無い時も高さを取る）。
+   * 「AI作業／人の確認／編集画面」の枠と保存先のフルパスは出さず、保存先・別タブで開く・変更を確認は状態の札のメニュー（右クリックでも開く）へ。
+   */
+  compact?: boolean;
 }
 
-function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onConvertLink, convertBusy = false, selectMode = false, selected = false, onToggleSelect, agentItem, agentStatus }: ProjectCardProps) {
+function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onConvertLink, convertBusy = false, selectMode = false, selected = false, onToggleSelect, agentItem, agentStatus, compact = false }: ProjectCardProps) {
   const view = resolveStatusView(p, now);
   const agentView = agentItem ? editorProjectBoardView(agentItem) : null;
   const boardItemMissing = agentStatus === 'ready' && agentItem === undefined;
@@ -1016,108 +1181,8 @@ function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onC
 
   const thumbClass =
     'home-card-thumb' + (p.orientation === 'h' ? ' h' : p.orientation === 'sq' ? ' sq' : ' v');
-
-  return (
-    <div
-      className={'home-card' + (selectMode ? ' select-mode' : '') + (selected ? ' selected' : '')}
-      // AI エージェントが案件を名前で開けるようにする（ホームにはカード以外の入口が無い）。
-      data-testid={`project-card-${p.id}`}
-      data-project-id={p.id}
-      role="button"
-      tabIndex={0}
-      draggable={!selectMode}
-      onPointerDown={() => {
-        suppressDragRef.current = false;
-      }}
-      onDragStart={(e) => {
-        // 選択モード中は列間 D&D を止める（チェックしている最中の誤移動を作らない）。
-        // draggable={false} だけでは、React 経由の合成ドラッグや古い描画が残った場合に
-        // すり抜けうるため、ここでも明示的に断つ。
-        if (selectMode) {
-          e.preventDefault();
-          return;
-        }
-        if (suppressDragRef.current) {
-          // 削除アイコンを掴んだドラッグ。カードを動かさない。
-          suppressDragRef.current = false;
-          e.preventDefault();
-          return;
-        }
-        // 進行ボードの列間移動用。パネルビューでも掴めるが drop 先が無いだけで無害。
-        e.dataTransfer.setData('application/x-sme-project', p.id);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      onClick={() => (selectMode ? onToggleSelect?.(p.id) : onPick(p.id))}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          if (selectMode) onToggleSelect?.(p.id);
-          else onPick(p.id);
-        }
-      }}
-      title={p.name}
-    >
-      {selectMode && (
-        <label className="home-card-check" onClick={(e) => e.stopPropagation()}>
-          <input
-            type="checkbox"
-            checked={selected}
-            aria-label={`${p.name} を選択`}
-            onChange={() => onToggleSelect?.(p.id)}
-          />
-        </label>
-      )}
-      {/*
-        カード上の削除導線。バッジメニューの「ゴミ箱へ移動」と同じ onDelete を呼ぶ
-        （確認ダイアログ→moveToTrash の実体は HomeDashboard 側に 1 本だけ）。
-        カード自身が draggable（列間 D&D）なので、アイコンでは draggable={false} に加えて
-        pointerdown で suppressDragRef を立て、カード側の onDragStart でドラッグを断つ
-        （dragstart はアイコンでは発火しないため、アイコン側のハンドラでは止められない）。
-        stopPropagation はカードの onPointerDown（＝抑止解除）へ届かせないために必要。
-        click もカードの onClick（プロジェクトを開く）へ伝播させない。
-      */}
-      {/* 選択モード中は 1 件用の削除アイコンを出さない（一括バーと二重の削除導線にしない）。 */}
-      {!selectMode && (
-      <button
-        type="button"
-        className="home-card-delete"
-        title="ゴミ箱へ移動"
-        aria-label="ゴミ箱へ移動"
-        draggable={false}
-        onPointerDown={(e) => {
-          suppressDragRef.current = true;
-          e.stopPropagation();
-        }}
-        onPointerUp={() => {
-          suppressDragRef.current = false;
-        }}
-        onPointerCancel={() => {
-          suppressDragRef.current = false;
-        }}
-        onClick={(e) => {
-          e.stopPropagation();
-          onDelete(p.id, p.name);
-        }}
-      >
-        <TrashIcon size={14} />
-      </button>
-      )}
-      <div className={thumbClass}>
-        {/* サムネの書き出しを読み込めなければ従来の絵（動画のコマ・画像・音声・空）に戻す。 */}
-        <ProjectCover project={p}>{p.videoAssetId || p.videoFile !== null ? (
-          <VideoThumb src={p.videoAssetId ? `/api/sequence/asset?${new URLSearchParams({ id:p.id, asset:p.videoAssetId })}` : `/api/video?id=${encodeURIComponent(p.id)}&file=${encodeURIComponent(p.videoFile!)}`} />
-        ) : p.imageAssetId ? (
-          <img className="ml-thumb-video-el" src={`/api/sequence/asset?${new URLSearchParams({ id: p.id, asset: p.imageAssetId })}`} alt="" loading="lazy" draggable={false} />
-        ) : p.audioOnly ? (
-          <div className="home-card-thumb-audio" role="img" aria-label={`音声の作品（${p.durationLabel}）`}>
-            <Icon name="music" size={28} />
-            <span>音声 {p.durationLabel}</span>
-          </div>
-        ) : (
-          <div className="home-card-thumb-empty" />
-        )}</ProjectCover>
-      </div>
-      <div className="home-card-body">
+  // 状態の札とそのメニュー（工程の手動設定・保存先を開く・ゴミ箱）。短いカードでは別タブで開く・変更を確認・保存先の表示もここ。
+  const badge = (
         <div className="dd home-card-badge-wrap" ref={dd.rootRef}>
           <button
             type="button"
@@ -1135,6 +1200,7 @@ function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onC
           </button>
           {dd.open && (
             <div className="dd-menu home-badge-menu" onClick={(e) => e.stopPropagation()} role="menu">
+              {compact && p.dir !== undefined && <div className="dd-section home-badge-menu-path" data-testid="home-card-path" title={p.dir}>保存先: {p.dir}</div>}
               {STAGE_OPTIONS.map((opt) => (
                 <button
                   key={opt.label}
@@ -1150,6 +1216,18 @@ function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onC
                 </button>
               ))}
               <hr className="dd-sep" />
+              {compact && (
+                <button type="button" className="dd-item" role="menuitem"
+                  onClick={() => { dd.setOpen(false); window.open(editorProjectHref(p.id), '_blank', 'noopener'); }}>
+                  別タブで開く
+                </button>
+              )}
+              {compact && agentStatus === 'ready' && agentView?.needsHumanReview && (
+                <button type="button" className="dd-item" role="menuitem"
+                  onClick={() => { dd.setOpen(false); window.open(editorProjectReviewHref(p.id), '_blank', 'noopener'); }}>
+                  AI の変更を確認（別タブ）
+                </button>
+              )}
               {p.dir !== undefined && (
                 <button
                   type="button"
@@ -1213,30 +1291,8 @@ function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onC
             </span>
           )}
         </div>
-        <div className="home-card-name">{p.name}</div>
-        {agentStatus && <div className="home-card-agent" data-testid="home-card-agent">
-          <div><span>AI作業</span><strong className={agentView ? `tone-${agentView.operationTone}` : 'tone-idle'}>
-            {agentStatus === 'error' || boardItemMissing ? '確認できません' : agentStatus === 'loading' ? '確認中…' : agentView?.operationLabel ?? 'まだありません'}
-          </strong>{agentStatus === 'ready' && agentView?.operationDetail && <small>{agentView.operationDetail}</small>}</div>
-          <div><span>人の確認</span><strong className={agentView ? `tone-${agentView.humanReviewTone}` : 'tone-idle'}>
-            {agentStatus === 'error' || boardItemMissing ? '確認できません' : agentStatus === 'loading' ? '確認中…' : agentView?.humanReviewLabel ?? '対象なし'}
-          </strong>{agentStatus === 'ready' && agentView?.needsHumanReview &&
-            <a className="home-card-review-link" href={editorProjectReviewHref(p.id)} target="_blank" rel="noopener"
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => {
-                event.stopPropagation();
-                if (event.key === ' ') { event.preventDefault(); event.currentTarget.click(); }
-              }}>変更を確認</a>}</div>
-          <div><span>編集画面</span><strong>{agentStatus === 'ready' && !boardItemMissing ? agentView?.editorLabel ?? '編集画面は未接続'
-            : agentStatus === 'error' ? '確認できません' : '確認中…'}</strong></div>
-          <a className="home-card-open-tab" href={editorProjectHref(p.id)} target="_blank" rel="noopener"
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === ' ') { event.preventDefault(); event.currentTarget.click(); }
-            }}>別タブで開く</a>
-        </div>}
-        {steps !== undefined && (
+  );
+  const stepsRow = steps !== undefined && (
           <div className="home-card-steps" aria-label="工程の進み具合">
             {STEP_ORDER.map((key) => {
               const label = STEP_LABEL[key];
@@ -1260,7 +1316,165 @@ function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onC
               );
             })}
           </div>
-        )}
+  );
+  const meta = (
+        <div className="home-card-meta">
+          {p.lastEditedAt !== undefined && <span>{formatRelativeTime(p.lastEditedAt, now)}</span>}
+          {p.lastEditedAt !== undefined && <span className="sep">·</span>}
+          <span>{p.durationLabel}</span>
+          <span className="sep">·</span>
+          <span>{p.orientation === 'h' ? '横' : p.orientation === 'sq' ? '正方形' : '縦'}</span>
+        </div>
+  );
+  // 短いカードの最後の行: 動画の実体が切れている時はその知らせ、AI の作業がある時はその状態。どちらも無い時も高さを取る（F7）。
+  const linkBroken = p.videoLink !== undefined && p.videoLink.state !== 'ok';
+  const aiActive = agentStatus === 'ready' && agentView !== null && (agentView.operationTone !== 'idle' || agentView.needsHumanReview);
+  const compactLine = linkBroken ? (
+    <div className="home-card-ai home-card-link warn" data-testid="home-card-link" title={p.videoLink!.target}>
+      {p.videoLink!.state === 'broken' ? '動画の実体が未接続' : '動画の実体が別の動画に変わっています'}
+    </div>
+  ) : (
+    <div className="home-card-ai" data-testid="home-card-ai" title={aiActive && agentView?.operationDetail ? agentView.operationDetail : undefined}>
+      {aiActive && agentView ? `AI の作業: ${agentView.operationLabel}${agentView.needsHumanReview ? `・人の確認 ${agentView.humanReviewLabel}` : ''}` : ''}
+    </div>
+  );
+
+  return (
+    <div
+      className={'home-card' + (compact ? ' compact' : '') + (selectMode ? ' select-mode' : '') + (selected ? ' selected' : '')}
+      // AI エージェントが案件を名前で開けるようにする（ホームにはカード以外の入口が無い）。
+      data-testid={`project-card-${p.id}`}
+      data-project-id={p.id}
+      role="button"
+      tabIndex={0}
+      draggable={!selectMode}
+      onPointerDown={() => {
+        suppressDragRef.current = false;
+      }}
+      onDragStart={(e) => {
+        // 選択モード中は列間 D&D を止める（チェックしている最中の誤移動を作らない）。
+        // draggable={false} だけでは、React 経由の合成ドラッグや古い描画が残った場合に
+        // すり抜けうるため、ここでも明示的に断つ。
+        if (selectMode) {
+          e.preventDefault();
+          return;
+        }
+        if (suppressDragRef.current) {
+          // 削除アイコンを掴んだドラッグ。カードを動かさない。
+          suppressDragRef.current = false;
+          e.preventDefault();
+          return;
+        }
+        // 進行ボードの列間移動用。パネルビューでも掴めるが drop 先が無いだけで無害。
+        e.dataTransfer.setData('application/x-sme-project', p.id);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onClick={() => (selectMode ? onToggleSelect?.(p.id) : onPick(p.id))}
+      onContextMenu={compact && !selectMode ? (e) => { e.preventDefault(); dd.setOpen(true); } : undefined}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (selectMode) onToggleSelect?.(p.id);
+          else onPick(p.id);
+        }
+      }}
+      title={p.name}
+    >
+      {selectMode && (
+        <label className="home-card-check" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={selected}
+            aria-label={`${p.name} を選択`}
+            onChange={() => onToggleSelect?.(p.id)}
+          />
+        </label>
+      )}
+      {/*
+        カード上の削除導線。バッジメニューの「ゴミ箱へ移動」と同じ onDelete を呼ぶ
+        （確認ダイアログ→moveToTrash の実体は HomeDashboard 側に 1 本だけ）。
+        カード自身が draggable（列間 D&D）なので、アイコンでは draggable={false} に加えて
+        pointerdown で suppressDragRef を立て、カード側の onDragStart でドラッグを断つ
+        （dragstart はアイコンでは発火しないため、アイコン側のハンドラでは止められない）。
+        stopPropagation はカードの onPointerDown（＝抑止解除）へ届かせないために必要。
+        click もカードの onClick（プロジェクトを開く）へ伝播させない。
+      */}
+      {/* 選択モード中は 1 件用の削除アイコンを出さない（一括バーと二重の削除導線にしない）。 */}
+      {!selectMode && (
+      <button
+        type="button"
+        className="home-card-delete"
+        title="ゴミ箱へ移動"
+        aria-label="ゴミ箱へ移動"
+        draggable={false}
+        onPointerDown={(e) => {
+          suppressDragRef.current = true;
+          e.stopPropagation();
+        }}
+        onPointerUp={() => {
+          suppressDragRef.current = false;
+        }}
+        onPointerCancel={() => {
+          suppressDragRef.current = false;
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete(p.id, p.name);
+        }}
+      >
+        <TrashIcon size={14} />
+      </button>
+      )}
+      <div className={thumbClass}>
+        {/* サムネの書き出しを読み込めなければ従来の絵（動画のコマ・画像・音声・空）に戻す。 */}
+        <ProjectCover project={p}>{p.videoAssetId || p.videoFile !== null ? (
+          <VideoThumb src={p.videoAssetId ? `/api/sequence/asset?${new URLSearchParams({ id:p.id, asset:p.videoAssetId })}` : `/api/video?id=${encodeURIComponent(p.id)}&file=${encodeURIComponent(p.videoFile!)}`}
+            fallback={compact ? <div className="home-card-thumb-empty" /> : undefined} />
+        ) : p.imageAssetId ? (
+          <img className="ml-thumb-video-el" src={`/api/sequence/asset?${new URLSearchParams({ id: p.id, asset: p.imageAssetId })}`} alt="" loading="lazy" draggable={false} />
+        ) : p.audioOnly ? (
+          <div className="home-card-thumb-audio" role="img" aria-label={`音声の作品（${p.durationLabel}）`}>
+            <Icon name="music" size={28} />
+            <span>音声 {p.durationLabel}</span>
+          </div>
+        ) : (
+          <div className="home-card-thumb-empty" />
+        )}</ProjectCover>
+      </div>
+      {compact ? (
+      <div className="home-card-body">
+        <div className="home-card-name">{p.name}</div>
+        <div className="home-card-state">{badge}{stepsRow}</div>
+        {meta}
+        {compactLine}
+      </div>
+      ) : (
+      <div className="home-card-body">
+        {badge}
+        <div className="home-card-name">{p.name}</div>
+        {agentStatus && <div className="home-card-agent" data-testid="home-card-agent">
+          <div><span>AI作業</span><strong className={agentView ? `tone-${agentView.operationTone}` : 'tone-idle'}>
+            {agentStatus === 'error' || boardItemMissing ? '確認できません' : agentStatus === 'loading' ? '確認中…' : agentView?.operationLabel ?? 'まだありません'}
+          </strong>{agentStatus === 'ready' && agentView?.operationDetail && <small>{agentView.operationDetail}</small>}</div>
+          <div><span>人の確認</span><strong className={agentView ? `tone-${agentView.humanReviewTone}` : 'tone-idle'}>
+            {agentStatus === 'error' || boardItemMissing ? '確認できません' : agentStatus === 'loading' ? '確認中…' : agentView?.humanReviewLabel ?? '対象なし'}
+          </strong>{agentStatus === 'ready' && agentView?.needsHumanReview &&
+            <a className="home-card-review-link" href={editorProjectReviewHref(p.id)} target="_blank" rel="noopener"
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === ' ') { event.preventDefault(); event.currentTarget.click(); }
+              }}>変更を確認</a>}</div>
+          <div><span>編集画面</span><strong>{agentStatus === 'ready' && !boardItemMissing ? agentView?.editorLabel ?? '編集画面は未接続'
+            : agentStatus === 'error' ? '確認できません' : '確認中…'}</strong></div>
+          <a className="home-card-open-tab" href={editorProjectHref(p.id)} target="_blank" rel="noopener"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === ' ') { event.preventDefault(); event.currentTarget.click(); }
+            }}>別タブで開く</a>
+        </div>}
+        {stepsRow}
         {p.dir !== undefined && (
           <div className="home-card-path" data-testid="home-card-path" title={p.dir}>
             保存先: {p.dir}
@@ -1277,14 +1491,9 @@ function ProjectCard({ p, now, onPick, onSetStage, onDelete, onRevealFailed, onC
             {p.videoLink.state === 'mismatch' && '（別の動画に変わっています）'}
           </div>
         )}
-        <div className="home-card-meta">
-          {p.lastEditedAt !== undefined && <span>{formatRelativeTime(p.lastEditedAt, now)}</span>}
-          {p.lastEditedAt !== undefined && <span className="sep">·</span>}
-          <span>{p.durationLabel}</span>
-          <span className="sep">·</span>
-          <span>{p.orientation === 'h' ? '横' : p.orientation === 'sq' ? '正方形' : '縦'}</span>
-        </div>
+        {meta}
       </div>
+      )}
     </div>
   );
 }

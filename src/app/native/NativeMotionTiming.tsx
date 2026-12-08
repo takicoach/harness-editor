@@ -7,7 +7,8 @@ import {firstMotionKey,firstMotionKeySeconds,motionRateClock,motionStartClock,mo
 
 type Edit=(build:(current:SequenceClip)=>NativeCommand)=>Promise<boolean>;
 export function NativeMotionTiming({clip,fps,onEdit,onAction}:{clip:SequenceClip;fps:Rational;onEdit:Edit;onAction:Edit}){
- if(!clip.insertOwnSpeed||clip.content.kind!=='video'||!clip.visual?.keyframes.length)return null;
+ if(!clip.insertOwnSpeed||clip.content.kind!=='video'||!clip.visual||
+    (!clip.visual.keyframes.length&&!clip.visual.propertyKeyframes))return null;
  const clock=clip.visual.keyframeClock??clip.clock,first=firstMotionKey(clip);
  let start:string|null=null;try{start=motionTimingValue(firstMotionKeySeconds(clip,fps));}catch(error){if(!(error instanceof SequenceError)||error.code!=='TIME_OVERFLOW')throw error;}
  return <div role="group" aria-label="位置キーのタイミング">

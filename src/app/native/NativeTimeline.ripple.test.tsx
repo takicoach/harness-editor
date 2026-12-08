@@ -1,9 +1,12 @@
 /** @vitest-environment jsdom */
+import { trackLayoutInstalled } from './trackPlacement';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {NativeTimeline,RIPPLE_JOIN_START_NOTICE,RIPPLE_NOTICE,RIPPLE_CLAMP_GHOST} from './NativeTimeline';
 import {applySequenceCommand} from '../../core/sequence/commands';
+import type {NativeCommand} from './api';
+import {F0,F3} from '../../core/sequence/rippleScope.fixture';
 import {fixture} from '../../core/sequence/fixtures';
 import {rational as r} from '../../core/sequence/time';
 
@@ -48,6 +51,7 @@ const down=(node:Element,x:number)=>fireEvent.pointerDown(node,{button:0,buttons
 const move=(x:number)=>fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:x,clientY:60});
 const up=(x:number)=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:x,clientY:60});
 
+const DEPENDENCY_NOTICE='ロック中の字幕のクリップ「字幕」とつながっているクリップ「原音」があるため、この編集はできません。字幕のロックを外してから、もう一度操作してください。';
 it('OFF では ripple を送らず、隣の手前で止まる',async()=>{
   const t=setup({ripple:false});const handle=t.endHandle();
   down(handle,282);move(482);await act(async()=>up(482));
@@ -170,4 +174,81 @@ it('clamp ゴースト文言が reason ごとに正しく出し分けられる',
   expect(ghostTexts['fixed-insert-length']).toBeTruthy();
   // 文言が異なっていることを確認（同じ文言ではないこと）。
   expect(ghostTexts['linked-overhang']).not.toBe(ghostTexts['fixed-insert-length']);
+});
+
+it.skipIf(!trackLayoutInstalled).each([true,false])('範囲ボタンは保護BGMを核へ渡し、成功時だけseek/range解除/ずれ通知（ok=%s）',async(ok)=>{
+  const doc=F0(),before=structuredClone(doc);let after=doc;
+  const onCommand=vi.fn(async(command:NativeCommand)=>{if(ok&&command.type!=='undo'&&command.type!=='redo')after=applySequenceCommand(doc,command);return ok;});
+  const t=setup({document:doc,chrome:'track',locked:new Set(['bgm']),range:{startFrame:30,endFrame:60,trackId:'v'},onCommand});
+  await act(async()=>{fireEvent.click(t.ui.getByRole('button',{name:/✂ カット/}));});
+  expect(onCommand).toHaveBeenCalledWith({type:'ripple-delete',startFrame:30,endFrame:60,preserveTrackIds:['bgm']});
+  expect(after.clips.filter(c=>c.trackId==='bgm')).toEqual(before.clips.filter(c=>c.trackId==='bgm'));
+  expect(doc).toEqual(before);
+  expect(t.props.onSeek).toHaveBeenCalledTimes(ok?1:0);expect(t.props.onRange).toHaveBeenCalledTimes(ok?1:0);
+  expect(t.ui.queryByText(/段どうしの位置がずれる/)!==null).toBe(ok);
+});
+it.skipIf(!trackLayoutInstalled)('trim handle keyはscope付きの核を通り、成功時だけずれ通知を出す',async()=>{
+  const doc=F3(),onCommand=vi.fn(async(command:NativeCommand)=>{if(command.type!=='undo'&&command.type!=='redo')applySequenceCommand(doc,command);return true;});
+  const t=setup({document:doc,chrome:'track',locked:new Set(['bgm']),ripple:true,onCommand});
+  await act(async()=>{fireEvent.keyDown(t.endHandle(),{key:'ArrowLeft'});});
+  expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({type:'trim',ripple:true,preserveTrackIds:['bgm']}));
+  expect(t.ui.getByText(/段どうしの位置がずれる/)).toBeTruthy();
+});
+it.skipIf(!trackLayoutInstalled)('drag途中の鍵変更は同じframeの計画を再計算し、保護したsource依存は通常trimへ落とさない',async()=>{
+  const t=setup({document:F0(),chrome:'track',locked:new Set(['bgm']),ripple:true});
+  const handle=t.endHandle();down(handle,282);move(212);
+  expect(t.ui.container.querySelector('.native-ripple-ghost-close')).not.toBeNull();
+  t.ui.rerender(<NativeTimeline {...t.props} locked={new Set(['t','bgm'])}/>);
+  expect(t.ui.container.querySelector('.native-ripple-ghost-close')).toBeNull();
+  expect(t.ui.getByRole('status').textContent).toBe(DEPENDENCY_NOTICE);
+  await act(async()=>up(212));
+  expect(t.props.onCommand).not.toHaveBeenCalled();
+  expect(t.ui.queryByText(/段どうしの位置がずれる/)).toBeNull();
+  expect(t.ui.getByRole('status').textContent).toBe(DEPENDENCY_NOTICE);
+});
+
+it('trim pointerも保護BGMを残すscopeで確定し、Harnessの鍵はscopeへ渡さない',async()=>{
+  for(const chrome of ['track','harness'] as const){
+    if(chrome==='track'&&!trackLayoutInstalled)continue;
+    const doc=F3(),before=structuredClone(doc);let after=doc;
+    const onCommand=vi.fn(async(command:NativeCommand)=>{if(command.type!=='undo'&&command.type!=='redo')after=applySequenceCommand(doc,command);return true;});
+    const t=setup({document:doc,chrome,locked:new Set(['bgm']),ripple:true,onCommand});
+    down(t.endHandle(),282);move(262);
+    expect(t.ui.container.querySelector('.native-ripple-ghost-close')?.textContent).toContain(chrome==='track'?'ロックしていない段':'全トラック');
+    await act(async()=>up(262));
+    const sent=onCommand.mock.calls[0]![0];
+    expect('preserveTrackIds' in sent).toBe(chrome==='track');
+    expect(after.clips.filter(c=>c.trackId==='bgm')).toEqual(chrome==='track'?before.clips.filter(c=>c.trackId==='bgm'):expect.any(Array));
+    if(chrome==='harness')expect(after.clips.filter(c=>c.trackId==='bgm')).not.toEqual(before.clips.filter(c=>c.trackId==='bgm'));
+    expect(t.ui.queryByText(/段どうしの位置がずれる/)!==null).toBe(chrome==='track');cleanup();
+  }
+});
+it.skipIf(!trackLayoutInstalled)('保護source依存があるhandle key短縮は通常trimへfallbackせず停止する',async()=>{
+  const doc=F0(),provider=doc.clips.find(c=>c.id==='a1')!,video=doc.clips.find(c=>c.id==='v1')!;
+  provider.durationFrames=80;video.durationFrames=80;
+  const t=setup({document:doc,chrome:'track',locked:new Set(['t','bgm']),ripple:true});
+  await act(async()=>{fireEvent.keyDown(t.endHandle(),{key:'ArrowLeft'});});
+  expect(t.props.onCommand).not.toHaveBeenCalled();expect(t.ui.getByRole('status').textContent).toBe(DEPENDENCY_NOTICE);
+});
+
+it.skipIf(!trackLayoutInstalled)('scope付き開始端の結合は着地点の案内と保護段のずれ通知を成功後に両方残す',async()=>{
+  const doc=applySequenceCommand(F3(),{type:'split',clipIds:['v1'],frame:30});
+  const t=setup({document:doc,chrome:'track',locked:new Set(['bgm']),ripple:true});
+  const handle=t.ui.getAllByRole('button',{name:/映像の開始位置を調整/})[2]!;
+  down(handle,282);move(232);await act(async()=>up(232));
+  expect(t.props.onCommand).toHaveBeenCalledWith(expect.objectContaining({type:'trim',ripple:true,preserveTrackIds:['bgm']}));
+  expect(t.ui.getByRole('status').textContent).toContain(RIPPLE_JOIN_START_NOTICE);
+  expect(t.ui.getByRole('status').textContent).toContain('段どうしの位置がずれる');
+});
+
+it.skipIf(!trackLayoutInstalled)('範囲ボタンの成功後に同じ操作が拒否されたら、旧成功通知を残さずseek/range解除を重ねない',async()=>{
+  const onCommand=vi.fn<(_command:NativeCommand)=>Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  const t=setup({document:F0(),chrome:'track',locked:new Set(['bgm']),range:{startFrame:30,endFrame:60,trackId:'v'},onCommand});
+  const cut=()=>t.ui.getByRole('button',{name:/✂ カット/});
+  await act(async()=>{fireEvent.click(cut());});
+  expect(t.ui.getByRole('status').textContent).toContain('段どうしの位置がずれる');
+  await act(async()=>{fireEvent.click(cut());});
+  expect(onCommand).toHaveBeenCalledTimes(2);
+  expect(t.ui.getByRole('status').textContent).not.toContain('段どうしの位置がずれる');
+  expect(t.props.onSeek).toHaveBeenCalledTimes(1);expect(t.props.onRange).toHaveBeenCalledTimes(1);
 });

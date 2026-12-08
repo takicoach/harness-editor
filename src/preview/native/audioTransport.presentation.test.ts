@@ -10,6 +10,7 @@ async function running(rate=1){
  const starts:number[]=[],clock={currentTime:10,sampleRate:48000,destination:{},resume:vi.fn(async()=>{}),
   getOutputTimestamp:vi.fn(()=>({contextTime:10.125,performanceTime:1000})),
   createBuffer:vi.fn((_channels:number,count:number)=>({length:count,copyToChannel:vi.fn()})),
+  createGain:vi.fn(()=>({connect:vi.fn(),disconnect:vi.fn()})),
   createBufferSource:vi.fn(()=>({onended:null,connect:vi.fn(),disconnect:vi.fn(),stop:vi.fn(),start:(time:number)=>starts.push(time)}))};
  const transport=new NativeAudioTransport(clock as unknown as AudioContext,plan(),new Map(),vi.fn(),rate);
  transport.seek(48000);await transport.play();clock.currentTime=10.175;

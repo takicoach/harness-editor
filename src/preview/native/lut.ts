@@ -11,8 +11,18 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 export const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
 /** Strict IRIDAS/Adobe 3D .cube subset. Unsupported shapers are rejected explicitly. */
-export function parseCube(text: string): CubeLut {
+export function parseCube(text: string, maxGridSize = 65): CubeLut {
+  const steps = parseCubeSteps(text, maxGridSize);
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** Let file exporters yield while parsing large tables. */
+export function* parseCubeSteps(text: string, maxGridSize = 65): Generator<void, CubeLut, void> {
   if (text.length > 32 * 1024 * 1024) throw new Error('LUTファイルが大きすぎます（上限32MB）');
+  const gridLimit = Math.min(65, maxGridSize);
   const seen = new Set<string>();
   let title = '', size = 0, domainMin: RGB = [0, 0, 0], domainMax: RGB = [1, 1, 1];
   const values: number[] = [];
@@ -23,7 +33,12 @@ export function parseCube(text: string): CubeLut {
     }
     return tokens.map(Number) as [number, number, number];
   };
-  for (const [index, raw] of text.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
+  let position = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (let index = 0; position <= text.length; index++) {
+    if (index > 0 && index % 4096 === 0) yield;
+    const newline = text.indexOf('\n', position), end = newline === -1 ? text.length : newline;
+    const raw = text.slice(position, text.charCodeAt(end - 1) === 13 ? end - 1 : end);
+    position = end + 1;
     // A # inside a quoted title is part of the title.
     const line = raw.replace(/#(?=(?:[^"]*"[^"]*")*[^"]*$).*$/, '').trim();
     if (!line) continue;
@@ -46,7 +61,7 @@ export function parseCube(text: string): CubeLut {
       }
       case 'LUT_3D_SIZE':
         size = Number(tokens[1]);
-        if (tokens.length !== 2 || !Number.isSafeInteger(size) || size < 2 || size > 65) throw new Error('LUTの格子サイズは2〜65に対応しています');
+        if (tokens.length !== 2 || !Number.isSafeInteger(size) || size < 2 || !(size <= gridLimit)) throw new Error(`LUTの格子サイズは2〜${gridLimit}に対応しています`);
         break;
       case 'DOMAIN_MIN': domainMin = triple(tokens.slice(1), index + 1); break;
       case 'DOMAIN_MAX': domainMax = triple(tokens.slice(1), index + 1); break;

@@ -23,6 +23,13 @@ describe('AI タブ上部の表示', () => {
     expect(aiFocusBarText(null).screen).toBe('画面: AI タブを開いている画面がありません');
     expect(aiFocusBarText(view({ primary: { pageId: 'p', updatedAt: 1, screen: null } })).screen).toBe('画面: ホーム');
   });
+  it('ホームで対象を選んでいる時は「ホーム／対象 名前」。ホームで確かめた後に同じ案件の編集画面へ移ったら stale', () => {
+    const home = { projectId: 'a', projectName: '10月の講義', mode: 'video' as const, target: null, playheadSec: null, selection: [], materials: '', place: 'home' as const };
+    expect(aiFocusBarText(view({ primary: { pageId: 'p', updatedAt: 1, screen: home } })).screen).toBe('画面: ホーム／対象 10月の講義');
+    const readAtHome = { projectId: 'a', projectName: '10月の講義', mode: 'video' as const, at: 0, place: 'home' as const };
+    expect(aiFocusBarText(view({ primary: { pageId: 'p', updatedAt: 1, screen: home }, lastRead: readAtHome })).stale).toBe(false);
+    expect(aiFocusBarText(view({ primary: { pageId: 'p', updatedAt: 1, screen: { ...home, place: undefined } }, lastRead: readAtHome })).stale).toBe(true);
+  });
   it('画面が変わった後は「次の依頼で AI が確かめます」と添える', () => {
     render(<AiFocusBar view={view({ lastRead: { projectId: 'a', projectName: '10月の講義', mode: 'video', at: 0 } })} />);
     expect(screen.getByLabelText('AI が見ている画面').textContent).toContain('次の依頼で AI が確かめます');

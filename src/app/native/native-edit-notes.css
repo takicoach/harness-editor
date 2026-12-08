@@ -1,0 +1,75 @@
+/* src/app/native/native-edit-notes.css — 仕上げの編集指示（帯・指示タブ） */
+.native-edit-notes-lane { background: color-mix(in srgb, var(--warn-fg) 6%, transparent); }
+.native-edit-notes-lane>.native-edit-note-point { top:5px; min-width:22px; max-width:none; height:22px; padding:0 var(--sp-1,4px); border-radius:2px; transform:translateX(-50%); z-index:3;
+  border:1px solid var(--warn-fg); background:var(--warn-fg); color:var(--bg-1); font-size:12px; font-weight:700; line-height:20px; }
+.native-edit-note-point[data-status="requested"] { background:transparent; color:var(--warn-fg); border-width:2px; }
+.native-edit-note-point[data-status="ai-done"] { background:var(--fg-3); border-color:var(--fg-3); }
+.native-edit-note-point[data-status="confirmed"] { background:transparent; border-color:var(--fg-3); color:var(--fg-3); opacity:.55; }
+.native-edit-note-point[data-unplaced="true"] { outline:2px solid var(--danger); outline-offset:1px; }
+/* 選んだ点は輪ではなく一番明るい面＋太字（F14）。 */
+.native-edit-note-point[aria-pressed="true"] { background:var(--fg-0); border-color:var(--fg-0); color:var(--bg-0); font-weight:700; }
+.native-edit-note-line { position:absolute; bottom:0; width:1px; background:var(--warn-fg); opacity:.35; pointer-events:none; z-index:1; }
+.native-edit-note-line[data-status="ai-done"],.native-edit-note-line[data-status="confirmed"] { background:var(--fg-3); }
+.native-edit-notes { display:flex; flex-direction:column; height:100%; box-sizing:border-box; overflow-y:auto; }
+/* 余白は送る箱ではなく中身に持たせる（送る箱に余白があると、固定した欄が余白の分だけ下で止まり隠れきらない） */
+.native-edit-notes>.native-edit-notes-list { margin:0 10px 10px; }
+.native-edit-notes>* { flex-shrink:0; }
+/* 指示タブの外枠: 一覧の送り（.native-edit-notes）と、その下の有料版の案内（0.9.0）を縦に並べる。案内は送りの外で別の高さを取り、
+   上の操作欄（送りの中で固定）と重ならない。低い欄では案内の高さに上限を置き、超えた分は案内の中で送る（キーボードの移動でも届く）。 */
+.native-edit-notes-frame { display:flex; flex-direction:column; height:100%; min-height:0; }
+.native-edit-notes-frame>.native-edit-notes { flex:1 1 auto; height:auto; min-height:0; }
+.native-edit-notes-frame>.native-edit-notes-offer { flex:none; margin:6px 10px 10px; max-height:40%; overflow-y:auto; box-sizing:border-box; }
+/* 一覧は指示タブ自身が送る（上の欄を送りの中で固定するため）。外の箱は送らない */
+.native-mode-finish .native-right-content.native-edit-notes-host { overflow:hidden; padding-bottom:0; }
+/* 上の欄（依頼と「指示を足す」）: 一覧を下へ送ると上へ滑って隠れ、上へ戻す・上端にマウスを寄せる・入力欄を開くと出る（Mac の Dock の自動で隠す） */
+.native-edit-notes-dock { position:sticky; top:0; z-index:2; padding:var(--sp-2,8px); display:flex; flex-direction:column; gap:var(--sp-2,8px);
+  background:var(--bg-1); transition:transform var(--dur-panel) var(--ease-settle), box-shadow var(--dur-state) var(--ease-settle); }
+.native-edit-notes-dock[data-dock="hidden"] { transform:translateY(-100%); }
+.native-edit-notes-dock[data-dock="shown"][data-scrolled="true"] { box-shadow:0 6px 10px -8px rgba(0,0,0,.35); }
+@media (prefers-reduced-motion: reduce) { .native-edit-notes-dock { transition:none; } }
+.native-edit-notes-add { display:flex; gap:var(--sp-2,8px); align-items:center; }
+.native-edit-notes-open { flex:1; }
+.native-edit-notes-blocked,.native-edit-note-flag.is-danger { color:var(--danger); font-size:12px; }
+.native-edit-notes-draft { display:flex; gap:var(--sp-2,8px); align-items:center; padding:var(--sp-2,8px); border:1px solid var(--border-strong); border-radius:2px; }
+.native-edit-notes-draft>input { flex:1; min-width:0; }
+.native-edit-note-time { font-variant-numeric:tabular-nums; color:var(--accent); font-size:12px; }
+.native-edit-notes-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--sp-1,4px); }
+.native-edit-notes-list>li { border:1px solid var(--border); border-radius:2px; padding:var(--sp-1,4px) var(--sp-2,8px); }
+.native-edit-notes-list>li[aria-current="true"] { background:var(--sel-bg,var(--accent-tint)); color:var(--fg-0); font-weight:700; }
+.native-edit-notes-list>li[data-unplaced="true"] { border-color:var(--danger); }
+.native-edit-note-jump { display:flex; gap:var(--sp-2,8px); align-items:center; width:100%; text-align:left; background:none; border:0; padding:0; }
+.native-edit-note-number { min-width:20px; height:20px; border-radius:2px; text-align:center; background:var(--warn-fg); color:var(--bg-1); font-size:12px; font-weight:700; }
+li[data-status="ai-done"] .native-edit-note-number,li[data-status="confirmed"] .native-edit-note-number { background:var(--fg-3); }
+.native-edit-note-state { margin-left:auto; font-size:11px; color:var(--fg-2); }
+.native-edit-note-text,.native-edit-note-summary,.native-edit-note-flag { margin:4px 0 0; font-size:12px; }
+.native-edit-note-summary { color:var(--fg-2); }
+.native-edit-note-actions { display:flex; gap:var(--sp-1,4px); flex-wrap:wrap; margin-top:4px; }
+.native-edit-notes-request { display:flex; flex-direction:column; gap:var(--sp-1,4px); padding-bottom:var(--sp-2,8px); border-bottom:1px solid var(--border); }
+.native-edit-notes-hint,.native-edit-notes-message { margin:0; font-size:12px; color:var(--fg-2); }
+.native-edit-notes-ai-status { margin:0; padding:var(--sp-1,4px) var(--sp-2,8px); font-size:12px; color:var(--accent); }
+/* 書きかけの指示の仮の点: 未対応の点と同じ色の実線の枠を薄く出して「まだ確定していない」と分かるようにする（点線は使わない） */
+.native-edit-notes-lane>.native-edit-note-point[data-edit-note-draft] { background:transparent; color:var(--warn-fg); border:2px solid var(--warn-fg); opacity:.6; }
+/* 左の「指示 ▶／▼」。押すとタイムラインを指示の一覧に切り替える（もう一度押すと戻る） */
+.native-edit-notes-toggle { display:inline-flex; align-items:center; gap:var(--sp-1,4px); min-height:0; height:auto; padding:2px var(--sp-1,4px); border:0; border-radius:var(--radius-sm); background:transparent; color:inherit; font:inherit; font-weight:600; box-shadow:none; cursor:pointer; }
+.native-edit-notes-toggle:hover { background:color-mix(in srgb, var(--warn-fg) 16%, transparent); }
+.native-edit-notes-toggle>span { font-size:11px; color:var(--warn-fg); }
+/* 指示の一覧（タイムラインを切り替えた表示）。指示の位置に縦の線、その右に「番号＋文」の吹き出し。色は帯の点と同じ */
+.native-edit-notes-board { position:relative; border-bottom:1px solid var(--border); background:color-mix(in srgb, var(--warn-fg) 6%, transparent); }
+.native-edit-notes-board>.native-track-label { align-items:start; padding-top:var(--sp-2,8px); z-index:6; }
+.native-edit-notes-board-line { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--warn-fg); opacity:.6; pointer-events:none; z-index:1; }
+.native-edit-notes-board-line[data-status="ai-done"],.native-edit-notes-board-line[data-status="confirmed"] { background:var(--fg-3); opacity:.45; }
+.native-edit-notes-board-line[data-edit-note-draft-line] { background:var(--warn-fg); opacity:.3; }
+.native-edit-note-pill { position:absolute; z-index:3; height:28px; min-height:0; display:flex; align-items:center; gap:var(--sp-2,8px); padding:0 var(--sp-3,12px) 0 var(--sp-1,4px); margin:0;
+  border:1px solid color-mix(in srgb, var(--warn-fg) 55%, var(--border)); border-radius:2px; background:var(--bg-1); color:var(--fg-0); font-family:inherit; font-size:12px; font-weight:500; white-space:nowrap; text-align:left; box-shadow:var(--shadow-chip); cursor:pointer; }
+.native-edit-note-pill:hover:not(:disabled) { border-color:var(--warn-fg); }
+.native-edit-note-pill>.native-edit-note-number { flex:none; line-height:20px; }
+.native-edit-note-pill-text { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.native-edit-note-pill-tag { flex:none; font-size:11px; font-weight:700; color:var(--accent); }
+.native-edit-note-pill[data-status="requested"] { border:2px solid var(--warn-fg); }
+.native-edit-note-pill[data-status="ai-done"] { background:var(--bg-2); color:var(--fg-2); border-color:var(--border); }
+.native-edit-note-pill[data-status="confirmed"] { background:var(--bg-2); color:var(--fg-3); border-color:var(--border); opacity:.6; }
+.native-edit-note-pill[data-status="ai-done"]>.native-edit-note-number,.native-edit-note-pill[data-status="confirmed"]>.native-edit-note-number { background:var(--fg-3); }
+.native-edit-note-pill[data-unplaced="true"] { outline:2px solid var(--danger); outline-offset:1px; }
+.native-edit-note-pill[aria-pressed="true"] { background:var(--fg-0); border-color:var(--fg-0); color:var(--bg-0); font-weight:700; }
+.native-edit-note-pill[data-edit-note-draft] { border:2px solid var(--warn-fg); opacity:.7; background:color-mix(in srgb, var(--bg-1) 80%, transparent); color:var(--fg-1); }
+.native-edit-notes-board-empty { position:absolute; top:12px; margin:0; font-size:12px; color:var(--fg-2); }

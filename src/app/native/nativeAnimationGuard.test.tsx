@@ -44,6 +44,19 @@ describe('非対応のときの 2 択', () => {
     expect(onKeep).toHaveBeenCalledOnce(); expect(onClear).not.toHaveBeenCalled(); expect(onDismiss).toHaveBeenCalledOnce();
   });
 
+  it('確認を閉じる Escape は、先に登録した編集画面のキー処理まで届かない', () => {
+    const workspaceKey = vi.fn(), onKeep = vi.fn();
+    window.addEventListener('keydown', workspaceKey);
+    try {
+      render(<NativeAnimationGuard request={request({ onKeep })} onDismiss={vi.fn()} />);
+      fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+      expect(onKeep).toHaveBeenCalledOnce();
+      expect(workspaceKey).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', workspaceKey);
+    }
+  });
+
   // M-5' / R2 Rec 2: 変換中の Esc は IME のもの。ここで閉じると、変換を取り消しただけで 2 択が消える。
   it('IME の変換中の Escape では閉じない', () => {
     const onKeep = vi.fn(), onDismiss = vi.fn();

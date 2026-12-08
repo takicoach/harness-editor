@@ -1,3 +1,4 @@
+import {mirrorMediaSample} from '../../core/sequence/mediaSourceTime';
 import type {SequenceClip} from '../../core/sequence/model';
 import {isRational,type Rational} from '../../core/sequence/time';
 
@@ -36,6 +37,10 @@ export function sourceWindowCoordinates(clip:SequenceClip,fps:Rational,pcm:{sour
   const lower=integer(ceil(outputAt(start))),upper=integer(ceil(outputAt(end)));
   const offset=mul(sub(div(sub(sourceIn,origin),rate),clipStart),pcmRate),step=div(pcmRate,outputRate);
   const den=offset.d*step.d,base=offset.n*step.d,stride=step.n*offset.d;
-  return {from:Math.max(from,lower),to:Math.min(to,upper),supportCount:integer(ceil(mul(div(sub(end,origin),rate),pcmRate))),
-    position(sample:number){const numerator=base+BigInt(sample)*stride,index=floor({n:numerator,d:den}),remainder=numerator-index*den;return {index:integer(index),fraction:Number(remainder)/Number(den)};}};
+  const mirrored = c.direction === 'reverse';
+  const first = mirrored ? integer(ceil(mul(clipStart,outputRate))) : 0;
+  const last = mirrored ? integer(ceil(mul(div(q(BigInt(clip.startFrame+clip.durationFrames)),frameRate),outputRate))) : 0;
+  return {from:Math.max(from,mirrored?mirrorMediaSample(upper-1,first,last):lower),
+    to:Math.min(to,mirrored?mirrorMediaSample(lower,first,last)+1:upper),supportCount:integer(ceil(mul(div(sub(end,origin),rate),pcmRate))),
+    position(sample:number){const numerator=base+BigInt(mirrored?mirrorMediaSample(sample,first,last):sample)*stride,index=floor({n:numerator,d:den}),remainder=numerator-index*den;return {index:integer(index),fraction:Number(remainder)/Number(den)};}};
 }

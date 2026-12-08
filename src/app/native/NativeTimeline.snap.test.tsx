@@ -145,3 +145,48 @@ it('suspends snapping while Alt is held',async()=>{
   await act(async()=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:742,clientY:60}));
   expect(t.props.onCommand).toHaveBeenCalledWith({type:'move',clipIds:['c'],deltaFrames:310,trackId:undefined});
 });
+
+it.each([false,true])('updates snapping when Alt changes without pointer movement (released=%s)',async release=>{
+  vi.spyOn(snapIndex,'buildSnapIndex').mockReturnValue([{frame:612,kind:'word',label:'吸着先'}]);
+  const t=setup();
+  const line=()=>t.ui.container.querySelector('.native-snapline');
+  fireEvent.pointerDown(t.clip(),{button:0,buttons:1,pointerId:1,clientX:432,clientY:60});
+  fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:742,clientY:60});
+  expect(line()).not.toBeNull();
+  fireEvent.keyDown(window,{key:'Alt',altKey:true});
+  expect(line()).toBeNull();
+  if(release){
+    fireEvent.keyUp(window,{key:'Alt',altKey:false});
+    expect(line()).not.toBeNull();
+  }
+  await act(async()=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:742,clientY:60}));
+  expect(t.props.onCommand).toHaveBeenCalledWith({type:'move',clipIds:['c'],deltaFrames:release?312:310,trackId:undefined});
+});
+
+it.each([false,true])('uses current Alt and snap settings after toggling snap (initial=%s)',async initial=>{
+  vi.spyOn(snapIndex,'buildSnapIndex').mockReturnValue([{frame:612,kind:'word',label:'吸着先'}]);
+  const t=setup({snap:initial});
+  const line=()=>t.ui.container.querySelector('.native-snapline');
+  fireEvent.pointerDown(t.clip(),{button:0,buttons:1,pointerId:1,clientX:432,clientY:60});
+  fireEvent.keyDown(window,{key:'Alt',altKey:true});
+  fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:742,clientY:60,altKey:true});
+  fireEvent.keyUp(window,{key:'Alt'});
+  expect(Boolean(line())).toBe(initial);
+  t.update({snap:!initial});
+  expect(Boolean(line())).toBe(!initial);
+  await act(async()=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:742,clientY:60}));
+  expect(t.props.onCommand).toHaveBeenCalledWith({type:'move',clipIds:['c'],deltaFrames:initial?310:312,trackId:undefined});
+});
+
+it('uses the visible snap target when committing an end trim after snapping is re-enabled',async()=>{
+  vi.spyOn(snapIndex,'buildSnapIndex').mockReturnValue([{frame:412,kind:'word',label:'吸着先'}]);
+  const t=setup({snap:false,ripple:false});
+  const edge=t.ui.getByRole('button',{name:'字幕Aの終了位置を調整'});
+  fireEvent.pointerDown(edge,{button:0,buttons:1,pointerId:1,clientX:532,clientY:60});
+  fireEvent.pointerMove(window,{buttons:1,pointerId:1,clientX:542,clientY:60,altKey:true});
+  fireEvent.keyUp(window,{key:'Alt'});
+  t.update({snap:true});
+  expect(t.ui.container.querySelector('.native-snapline')?.textContent).toBe('吸着先');
+  await act(async()=>fireEvent.pointerUp(window,{button:0,pointerId:1,clientX:542,clientY:60}));
+  expect(t.props.onCommand).toHaveBeenCalledWith({type:'trim',clipId:'c',edge:'end',frame:412});
+});

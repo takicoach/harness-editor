@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
+import { trackLayoutInstalled } from './trackPlacement';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {createRef} from 'react';
-import {act,cleanup,render} from '@testing-library/react';
+import {act,cleanup,fireEvent,render} from '@testing-library/react';
 import {NativeTimeline,type NativeTimelineHandle} from './NativeTimeline';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
@@ -106,4 +107,89 @@ it('re-fits on demand through the imperative handle without touching the documen
   act(()=>resize());onZoomChange.mockClear();
   act(()=>ref.current!.fitZoom());
   expect(onZoomChange).toHaveBeenCalledWith((1736-132)/868);
+});
+it.skipIf(!trackLayoutInstalled)('Track 系は見出し 204 の右に全体を収め、Harness へ替えると床が上がった分だけズームを引き上げる（左端の時刻＝scrollLeft は保つ）',()=>{
+  const onZoomChange=vi.fn(),onMinZoom=vi.fn(),trackFit=(1000-204)/868;
+  const props={projectId:'p',document:doc(),waveform:'standard' as const,frame:0,selected:[],range:null,tool:'select' as const,zoom:trackFit,snap:false,
+    onSelect:vi.fn(),onRange:vi.fn(),onSeek:vi.fn(),onDrop:vi.fn(),onCommand:vi.fn(async()=>true),onZoomChange,onMinZoom};
+  Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,value:1000});
+  try{
+    const ui=render(<NativeTimeline {...props} chrome="track"/>),scroller=ui.getByLabelText('タイムライン');
+    act(()=>resize());
+    expect(onZoomChange).not.toHaveBeenCalled();            // 開いた直後の全体表示がすでに (1000-204)/868
+    expect(onMinZoom).toHaveBeenLastCalledWith(trackFit);
+    scroller.scrollLeft=300;
+    ui.rerender(<NativeTimeline {...props} chrome="harness"/>);
+    expect(onZoomChange).toHaveBeenLastCalledWith(1);       // (1000-132)/868
+    expect(onMinZoom).toHaveBeenLastCalledWith(1);
+    expect(scroller.scrollLeft).toBe(300);
+  }finally{
+    Reflect.deleteProperty(HTMLElement.prototype,'clientWidth');
+  }
+});
+it('ズームが床より上なら、見た目の種類を替えてもズームもスクロール位置も変えない',()=>{
+  const onZoomChange=vi.fn();
+  const props={projectId:'p',document:doc(),waveform:'standard' as const,frame:0,selected:[],range:null,tool:'select' as const,zoom:4,snap:false,
+    onSelect:vi.fn(),onRange:vi.fn(),onSeek:vi.fn(),onDrop:vi.fn(),onCommand:vi.fn(async()=>true),onZoomChange};
+  Object.defineProperty(HTMLElement.prototype,'clientWidth',{configurable:true,value:1000});
+  try{
+    const ui=render(<NativeTimeline {...props} chrome="track"/>),scroller=ui.getByLabelText('タイムライン');
+    act(()=>resize());onZoomChange.mockClear();            // 開いた直後の全体表示の 1 回は対象外
+    scroller.scrollLeft=1200;
+    ui.rerender(<NativeTimeline {...props} chrome="harness"/>);
+    ui.rerender(<NativeTimeline {...props} chrome="track-only"/>);
+    expect(onZoomChange).not.toHaveBeenCalled();
+    expect(scroller.scrollLeft).toBe(1200);
+  }finally{
+    Reflect.deleteProperty(HTMLElement.prototype,'clientWidth');
+  }
+});
+
+function viewDragFixture(tool: 'hand' | 'zoom') {
+  const onZoomChange=vi.fn();
+  const ui=render(<NativeTimeline projectId="p" document={doc()} waveform="standard" frame={0} selected={[]} range={null} tool={tool} zoom={4} snap={false}
+    onSelect={vi.fn()} onRange={vi.fn()} onSeek={vi.fn()} onDrop={vi.fn()} onCommand={vi.fn(async()=>true)} onZoomChange={onZoomChange}/>);
+  const scroller=ui.getByLabelText('タイムライン');
+  Object.defineProperty(scroller,'clientWidth',{configurable:true,value:900});
+  const release=vi.fn();
+  Object.assign(scroller,{setPointerCapture:vi.fn(),hasPointerCapture:()=>true,releasePointerCapture:release});
+  const ruler=scroller.querySelector('.native-ruler')!;
+  const start=()=>fireEvent.pointerDown(ruler,{pointerId:7,button:0,clientX:360,clientY:100});
+  const move=(clientX:number,clientY=100)=>fireEvent.pointerMove(scroller,{pointerId:7,clientX,clientY});
+  return {ruler,scroller,start,move,release,onZoomChange};
+}
+
+it('Esc clears the zoom band, skips pointer-up zoom and bubbles when the drag is over',()=>{
+  const {scroller,start,move,release,onZoomChange}=viewDragFixture('zoom');
+  start();move(420);
+  expect(scroller.querySelector('.native-timeline-zoom-band')).not.toBeNull();
+  expect(fireEvent.keyDown(scroller,{key:'Escape'})).toBe(false);
+  expect(release).toHaveBeenCalledWith(7);
+  expect(scroller.querySelector('.native-timeline-zoom-band')).toBeNull();
+  fireEvent.pointerUp(scroller,{pointerId:7,clientX:420});
+  fireEvent(scroller,new MouseEvent('pointermove',{bubbles:true}));
+  fireEvent(scroller,new MouseEvent('pointerup',{bubbles:true}));
+  expect(onZoomChange).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(scroller,{key:'Escape'})).toBe(true);
+});
+
+it('Esc restores the scroll position captured at the start of a hand drag',()=>{
+  const {scroller,start,move,release}=viewDragFixture('hand');
+  scroller.scrollLeft=250;
+  start();move(280);
+  expect(scroller.scrollLeft).toBe(330);
+  expect(fireEvent.keyDown(scroller,{key:'Escape'})).toBe(false);
+  expect(release).toHaveBeenCalledWith(7);
+  move(400);
+  expect(scroller.scrollLeft).toBe(250);
+});
+
+it('pans an overflowing timeline vertically and restores both axes on Esc',()=>{
+  const {scroller,start,move}=viewDragFixture('hand');
+  scroller.scrollLeft=200;
+  scroller.scrollTop=120;
+  start();move(310,55);
+  expect([scroller.scrollLeft,scroller.scrollTop]).toEqual([250,165]);
+  fireEvent.keyDown(scroller,{key:'Escape'});
+  expect([scroller.scrollLeft,scroller.scrollTop]).toEqual([200,120]);
 });

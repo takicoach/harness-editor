@@ -9,7 +9,11 @@ const STALE_TERMINAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const STATUSES: readonly InstructionStatus[] = ['pending', 'processing', 'done', 'failed'];
 
-/** レコードがどの経路で取得されたかの内部区分。paste は画面のボタンの依頼（AI タブの入力欄に貼る。get_next_instruction では配らない）。 */
+/**
+ * レコードがどの経路で取得されたかの内部区分。paste は画面のボタンの依頼（AI タブの入力欄に貼る）。
+ * dedicated・global は以前の待機役が取った記録の印。新しくは書かないが、
+ * 保存済みの受け箱ファイルを読めるよう型と照合に残す。
+ */
 export type TakenVia = 'dedicated' | 'global' | 'paste';
 
 /** ディスクへ書く 1 レコード（内部 claim 情報を任意で含む）。 */

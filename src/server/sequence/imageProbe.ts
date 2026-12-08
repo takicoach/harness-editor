@@ -24,7 +24,8 @@ export async function readImageHead(path: string): Promise<Buffer> {
   try { return await readImageHeadFromHandle(handle); } finally { await handle.close(); }
 }
 
-function tiffOrientation(tiff: Buffer): number | undefined {
+/** IFD0 の向きのタグ。無い（項目を全部見た）は null、壊れている・範囲外の値は undefined。 */
+function tiffOrientation(tiff: Buffer): number | null | undefined {
   if (tiff.length < 8) return undefined;
   const order = tiff.toString('latin1', 0, 2), little = order === 'II';
   if (!little && order !== 'MM') return undefined;
@@ -42,7 +43,7 @@ function tiffOrientation(tiff: Buffer): number | undefined {
     const value = u16(entry + 8);
     return value >= 1 && value <= 8 ? value : undefined;
   }
-  return undefined;
+  return null;
 }
 
 /**
@@ -51,23 +52,32 @@ function tiffOrientation(tiff: Buffer): number | undefined {
  * FFprobe は -show_streams ではこの向きを返さない（計画作成時の実測: ffmpeg 9.0.1）ので自前で読む。
  */
 export function jpegExifOrientation(bytes: Buffer): number {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1;
-  let offset = 2;
+  return jpegExifOrientationTag(bytes) ?? 1;
+}
+
+/**
+ * jpegExifOrientation と同じ読み方で、向きのタグが無かった（絵の始まりまで見て、Exif の向きのタグが無い）時は null、
+ * 読めなかった（JPEG でない・見出しが壊れている・範囲外の値・絵の始まりの手前で頭が切れている）時は undefined を返す。
+ */
+export function jpegExifOrientationTag(bytes: Buffer): number | null | undefined {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
+  let offset = 2, unreadable = false;
   while (offset + 4 <= bytes.length) {
-    if (bytes[offset] !== 0xff) return 1;
+    if (bytes[offset] !== 0xff) return undefined;
     const marker = bytes[offset + 1]!;
     if (marker === 0xff) { offset++; continue; }
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { offset += 2; continue; }
-    if (marker === 0xda || marker === 0xd9) return 1;
+    if (marker === 0xda || marker === 0xd9) return unreadable ? undefined : null;
     const length = bytes.readUInt16BE(offset + 2), start = offset + 4, end = offset + 2 + length;
-    if (length < 2 || end > bytes.length) return 1;
+    if (length < 2 || end > bytes.length) return undefined;
     if (marker === 0xe1 && end - start >= 14 && bytes.toString('latin1', start, start + 6) === 'Exif\0\0') {
       const found = tiffOrientation(bytes.subarray(start + 6, end));
-      if (found !== undefined) return found;
+      if (typeof found === 'number') return found;
+      if (found === undefined) unreadable = true;
     }
     offset = end;
   }
-  return 1;
+  return undefined;
 }
 
 /** WebP の拡張見出し（VP8X）のアニメーション旗（0x02）。FFmpeg の版によらず見出しだけで判定する。 */
@@ -114,4 +124,56 @@ export function inspectImageStream(stream: { codec_name?: string; width?: number
   const hasDimensions = (decoded || undecodableAv1) && stream.width && stream.height;
   const displaySize = hasDimensions ? imageDisplaySize(stream.width!, stream.height!, orientation) : undefined;
   return { ...(displaySize ? { displaySize } : {}), orientation, frames, animated };
+}
+
+/** GIF sub-block payloads may contain descriptor bytes. Walk the blocks up to the trailer. */
+function singleFrameGif(bytes: Buffer): boolean {
+  if (bytes.length < 13) return false;
+  const paletteBytes = (flags: number) => flags & 0x80 ? 3 * (2 << (flags & 7)) : 0;
+  let offset = 13 + paletteBytes(bytes[10]!), images = 0;
+  while (offset < bytes.length) {
+    const block = bytes[offset++]!;
+    if (block === 0x3b) return images === 1;
+    if (block === 0x2c) {
+      if (++images > 1 || offset + 9 > bytes.length) return false;
+      offset += 9 + paletteBytes(bytes[offset + 8]!) + 1; // descriptor, local palette and LZW code size
+    } else if (block === 0x21) {
+      offset++; // extension label
+    } else return false;
+    let count: number;
+    do {
+      if (offset >= bytes.length) return false;
+      count = bytes[offset++]!;
+      offset += count;
+    } while (count);
+  }
+  return false;
+}
+
+/** Baking a first frame must preserve the whole picture and its colour interpretation. */
+export function unsafeEdgeSource(bytes: Buffer): boolean {
+  if (isAnimatedWebp(bytes) || isAnimatedAvif(bytes)) return true;
+  const signature = bytes.toString('latin1', 0, 6);
+  if (signature === 'GIF87a' || signature === 'GIF89a') return !singleFrameGif(bytes);
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    // ffmpeg decodes to untagged RGBA. Keep profiled WebP as its original file.
+    for (let offset = 12; offset < bytes.length;) {
+      if (offset + 8 > bytes.length) return true;
+      const type = bytes.toString('latin1', offset, offset + 4), size = bytes.readUInt32LE(offset + 4);
+      if (type === 'ICCP' || type === 'ANIM' || type === 'ANMF' ||
+          (type === 'VP8X' && (bytes[offset + 8]! & 0x22))) return true;
+      offset += 8 + size + (size % 2);
+      if (offset > bytes.length) return true;
+    }
+  }
+  if (bytes.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n') {
+    for (let offset = 8; offset + 12 <= bytes.length;) {
+      const type = bytes.toString('latin1', offset + 4, offset + 8);
+      if (type === 'acTL') return true;
+      if (type === 'IDAT') return false;
+      offset += 12 + bytes.readUInt32BE(offset);
+    }
+    return true;
+  }
+  return false;
 }

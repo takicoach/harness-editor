@@ -4,7 +4,8 @@ import type {EditorChangeSet} from '../shared/editorCommands';
 import type {NativeEditorEvidence,NativeEditorReconciliation} from '../shared/nativeEditorEvidence';
 import {sequenceContentBytes} from '../core/sequence/validate';
 import {sequenceEditorRevision} from '../core/sequence/editorCommands';
-import {applyNativeAgentEdit} from '../core/sequence/nativeAgentCommands';
+import {applySequenceCommand} from '../core/sequence/commands';
+import {buildNativeAgentCommand} from '../core/sequence/nativeAgentCommands';
 import {sequenceService,type SequenceService} from './sequence/service';
 import {resolveProjectDir} from './projectRoot';
 import {SequenceError} from '../core/sequence/errors';
@@ -52,14 +53,25 @@ export function createNativeEditorAgentAdapter(root:string,sessions:SequenceServ
       if(request.baseRevision!==snapshot.revision)throw new Error('REVISION_CONFLICT: 編集状態が変わりました');
       if(!request.sequence)throw new Error('INVALID_EDITOR_INPUT: 編集操作を指定してください');
       const {document}=current(snapshot,true);
-      let next;
-      try{next=applyNativeAgentEdit(document,request.sequence);}catch(error){
+      let next, placements: number | undefined;
+      try {
+        const batch = buildNativeAgentCommand(document,request.sequence,{operationId:request.operationId});
+        next = applySequenceCommand(document,batch);
+        if (request.work) {
+          // A linked A/V pair is one placement; an item removed later in the batch never landed.
+          const remaining = new Set(next.clips.map(clip => clip.id));
+          // Split pieces retain the original placement ID even after the first piece is deleted.
+          for(const clip of next.clips)if(clip.continuationGroupId)remaining.add(clip.continuationGroupId);
+          placements = batch.commands.filter(command => command.type === 'insert' &&
+            command.clips.some(clip => remaining.has(clip.id))).length;
+        }
+      } catch(error){
         if(error instanceof SequenceError)throw new Error(`${error.code==='REVISION_CONFLICT'?'REVISION_CONFLICT':'INVALID_EDITOR_INPUT'}: ${error.message}`);
         throw error;
       }
       const beforeHash=digest(sequenceContentBytes(document)),afterHash=digest(sequenceContentBytes(next));
       if(beforeHash===afterHash)throw new Error('NO_CHANGE: 編集前後の内容が同じです');
-      return {documentId:document.id,beforeHash,afterHash};
+      return {documentId:document.id,beforeHash,afterHash,...(placements===undefined?{}:{placements})};
     },
     reconcile(snapshot,evidence){
       const {document}=current(snapshot,true),contentHash=digest(sequenceContentBytes(document));

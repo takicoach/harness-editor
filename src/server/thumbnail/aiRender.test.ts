@@ -53,4 +53,11 @@ describe('createThumbnailAiRender', () => {
       .rejects.toBeInstanceOf(ThumbnailAiSourceMissing);
     expect(capture).not.toHaveBeenCalled();
   });
+  it('frames は format: png なら PNG で撮る（切り抜き用の原寸）', async () => {
+    const capture = vi.fn<ThumbnailFramesCapture>(async () => [Buffer.from('png')]), render = createThumbnailAiRender({ capture, verify: async () => '/x' });
+    const result = await render.frames({ directory: tempDir(), projectId: 'p', origin: 'o', asset: VIDEO_ASSET, streamIndex: 0, times: [{ num: 1, den: 60 }], longSide: 1920, format: 'png', signal: new AbortController().signal });
+    expect([result.width, result.height]).toEqual([1920, 1080]);
+    expect(capture.mock.calls[0]![0].resolution).toEqual({ width: 1920, height: 1080 });
+    expect(capture.mock.calls[0]![2]).toEqual({ format: 'png', scale: 1 });
+  });
 });

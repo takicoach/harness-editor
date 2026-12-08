@@ -1,3 +1,4 @@
+import { Icon } from '../../Icon';
 import { FONTS, resolveFontByValue } from '../../../core/fonts';
 import type { TextAppearance } from '../../../core/sequence/model';
 import type { ThumbnailContent, ThumbnailLayer } from '../../../core/thumbnail/model';
@@ -34,9 +35,9 @@ function SlidesTextBar({ editor, layer }: { editor: ThumbnailEditor; layer: Thum
       onChange={event => setAppearance(withFontId(appearance, event.target.value))}>
       {BUNDLED.map(font => <option key={font.id} value={font.id}>{font.label}</option>)}
     </select>
-    <button type="button" className="btn-ghost native-header-icon" aria-label="文字を小さく" title="文字を小さく" disabled={disabled} onClick={() => setAppearance(resizedFont(appearance, -1))}>−</button>
+    <button type="button" className="btn-ghost native-header-icon" aria-label="文字を小さく" data-tooltip="文字を小さく" disabled={disabled} onClick={() => setAppearance(resizedFont(appearance, -1))}><Icon name="minus" /></button>
     <output className="native-thumbnail-size" aria-label="文字の大きさ">{appearance.fontSize}</output>
-    <button type="button" className="btn-ghost native-header-icon" aria-label="文字を大きく" title="文字を大きく" disabled={disabled} onClick={() => setAppearance(resizedFont(appearance, 1))}>＋</button>
+    <button type="button" className="btn-ghost native-header-icon" aria-label="文字を大きく" data-tooltip="文字を大きく" disabled={disabled} onClick={() => setAppearance(resizedFont(appearance, 1))}><Icon name="plus" /></button>
     <ThumbnailColorInput label="文字の色" value={appearance.color.slice(0, 7)} disabled={disabled}
       onLive={color => editor.setOverrides(new Map([[layer.id, { content: { ...content, appearance: { ...appearance, color } } }]]))} onCommit={color => setAppearance({ ...appearance, color })} />
     <button type="button" className="native-toggle" aria-pressed={hasBullets(content.text)} disabled={disabled} onClick={() => commit({ ...content, text: toggleBullets(content.text) })}>箇条書き</button>

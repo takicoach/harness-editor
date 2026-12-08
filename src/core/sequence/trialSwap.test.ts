@@ -556,5 +556,6 @@ describe('swap-usage-content（使用箇所をまとめて書き換える）',()
     expect(music).toBeGreaterThan(1);expect(image).toBeGreaterThan(1);
     equalToSequential(doc,'music','song2',music,false);
     equalToSequential(doc,'pic','img-b',image,false);
-  },180000);
+  // 100 cuts plus two full sequential-update oracles; the 1s product budget above stays unchanged.
+  },600000);
 });

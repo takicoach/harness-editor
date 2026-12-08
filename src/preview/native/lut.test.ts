@@ -7,6 +7,10 @@ function cube(transform = (r: number, g: number, b: number) => [r, g, b]): strin
   return lines.join('\n');
 }
 describe('3D cube LUT', () => {
+  it('Windows の CRLF でも先頭・タイトル・RGB 行のコメントを外す', () => {
+    const windows = ['# lut', ...cube().split('\n').map((line, index) => index === 2 ? line + ' # first RGB' : line)].join('\r\n') + '\r\n';
+    expect(parseCube(windows)).toEqual(parseCube(cube()));
+  });
   it('parses comments/title and red-fastest order, interpolating between eight samples', () => {
     const lut = parseCube(cube((r, g, b) => [b, r, g]));
     expect(lut.title).toBe('Test #1');

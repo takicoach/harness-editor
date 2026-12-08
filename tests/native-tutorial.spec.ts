@@ -1,3 +1,4 @@
+import { pickAdd } from './native-tool-helpers';
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +17,13 @@ let project: { id: string; dir: string };
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-test.beforeEach(() => {
+test.beforeEach(async ({ page }) => {
+  // チュートリアルは既定（プロモード切）で流す（2026-11-29 段 4）。保存状態のプロモード入を最初の 1 回だけ消す。
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('tutorial-spec-pro-reset')) return;
+    sessionStorage.setItem('tutorial-spec-pro-reset', '1');
+    localStorage.removeItem('sme-edit-style-v1');
+  });
   project = createTempProject('native-tutorial-tmp');
   cpSync(DEMO_CLIP, join(project.dir, 'public/main.mp4'));
   const ffmpeg = resolveFfmpegBin();
@@ -44,7 +51,7 @@ async function openNativeEditor(page: Page, query: Record<string, string> = {}):
 }
 
 async function startFromHelp(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '使い方（ヘルプ）' }).click();
+  await page.getByRole('button',{name:'その他',exact:true}).click();await page.getByRole('menuitem',{name:'使い方（ヘルプ）',exact:true}).click();
   await page.locator('.help-replay-btn').click();
   await expect(page.locator('.tut[data-step="welcome"]')).toBeVisible();
 }
@@ -56,6 +63,13 @@ async function expectSpotlight(page: Page, stepId: string, selector: string): Pr
   await expect(root).toHaveAttribute('data-target', selector);
   await expect(page.locator('.tut-hole')).toBeVisible();
   await page.waitForTimeout(900); // 照準の移動を待つ（進行 tick 最大350ms＋移動アニメーション350ms＋余裕150ms。対象が複数（save の switch+button 等）の直後に間に合わないことがある）
+  // 左パネルを開く手順では、パネルが開き切るまで対象が動き続け、照準は次の進行 tick で追いつく。負荷が高い回は 900ms では
+  // 間に合わず 75px ずれて測っていた（2026-10-15、単独では 3/3 通過）。照準が対象を囲むまで待ってから測る（許容は下と同じ 1px）。
+  await expect.poll(() => page.evaluate((sel) => {
+    const hole = document.querySelector('.tut-hole')?.getBoundingClientRect();
+    const items = Array.from(document.querySelectorAll(sel)).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    return !!hole && items.length > 0 && items.every((r) => hole.left <= r.left + 1 && hole.top <= r.top + 1 && hole.right >= r.right - 1 && hole.bottom >= r.bottom - 1);
+  }, selector), { timeout: 5000, message: `${stepId}: 照準が対象を囲まない` }).toBe(true);
   const geometry = await page.evaluate((sel) => {
     const hole = document.querySelector('.tut-hole')!.getBoundingClientRect();
     const items = Array.from(document.querySelectorAll(sel)).map((el) => {
@@ -65,14 +79,14 @@ async function expectSpotlight(page: Page, stepId: string, selector: string): Pr
       const inView = vr > vl && vb > vt;
       const hit = inView ? document.elementFromPoint((vl + vr) / 2, (vt + vb) / 2) : null;
       return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
-        inView, unobstructed: hit !== null && el.contains(hit) };
+        inView, unobstructed: hit !== null && el.contains(hit), obstruction: hit?.closest('.tut-bubble')?.className ?? hit?.outerHTML.slice(0,160) };
     }).filter((r) => r.width > 0 && r.height > 0);
     return { hole: { left: hole.left, top: hole.top, right: hole.right, bottom: hole.bottom }, items };
   }, selector);
   expect(geometry.items.length, `${stepId}: 見える対象が無い`).toBeGreaterThan(0);
   for (const item of geometry.items) {
     expect(item.inView, `${stepId}: 対象が画面外`).toBe(true);
-    expect(item.unobstructed, `${stepId}: 対象の中心が他の要素に遮られている`).toBe(true);
+    expect(item.unobstructed, `${stepId}: 対象の中心が他の要素に遮られている (${item.obstruction})`).toBe(true);
     expect(geometry.hole.left).toBeLessThanOrEqual(item.left + 1);
     expect(geometry.hole.top).toBeLessThanOrEqual(item.top + 1);
     expect(geometry.hole.right).toBeGreaterThanOrEqual(item.right - 1);
@@ -95,7 +109,7 @@ test('設定が無効（SME_TUTORIAL=0）なら、ホームでも編集画面で
 test('ホーム: 「？」から始め、ホームの手順は対象と重なり、作成ダイアログ中は案内帯だけが操作部分を覆わずに出る', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('[data-tutorial="home-grid"]')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole('button', { name: '使い方（ヘルプ）' })).toHaveAttribute('data-tutorial', 'help');
+  await expect(page.getByRole('button', { name: 'その他', exact: true })).toHaveAttribute('data-tutorial', 'help'); // ？ は上の帯の「…」の中（添削 F2）
   await startFromHelp(page);
   await next(page);
   await expectSpotlight(page, 'home-intro', '[data-tutorial="home-grid"]');
@@ -135,7 +149,8 @@ test('編集: 確認モード・左右パネルを畳んだ状態から始めて
   // 「確認」モードでは左右パネル（畳むボタンごと）とヘッダー右側（「？」「設定」を含む）が display:none になる
   // （native-restoration.css）。そのため畳むのは「編集」モードで先に行い、確認モードからの開始は
   // 実際にその状態で起こりうる初回の自動開始で作る（画面の状態は sessionStorage に残り、再読み込み後も続く）。
-  await page.getByRole('button', { name: '右パネルを畳む' }).click();
+  // 右欄は右端の縦タブ（O7）で畳む: 選んでいるタブをもう一度押す。
+  await page.getByRole('tablist', { name: '右パネル' }).getByRole('tab', { selected: true }).click();
   await page.getByRole('button', { name: '左パネルを畳む' }).click();
   await page.getByRole('button', { name: '確認', exact: true }).click();
   const workspace = page.locator('main.native-workspace');
@@ -156,7 +171,8 @@ test('編集: 確認モード・左右パネルを畳んだ状態から始めて
   await expect(workspace).toHaveClass(/native-mode-review/);
   await next(page);
   await expectSpotlight(page, 'modes', '[data-tutorial="modes"]');
-  await expect(page.getByRole('button', { name: '編集', exact: true })).toHaveAttribute('aria-current', 'page');
+  // 案内は仕上げタブで進む（2026-11-29 段 4。編集タブはプロモードの時だけ）。
+  await expect(page.getByRole('button', { name: '仕上げ', exact: true })).toHaveAttribute('aria-current', 'page');
   for (const [id, selector] of [
     ['materials', '[data-tutorial="materials"]'],
     ['ai-panel', '[data-tutorial="ai-panel"]'],
@@ -169,12 +185,13 @@ test('編集: 確認モード・左右パネルを畳んだ状態から始めて
   }
   await next(page);
   await expectSpotlight(page, 'telop-try', '[data-tutorial="add-telop"]');
+  await expect(page.locator('.tut-text')).toContainText('プレビューの左');
   await expect(page.locator('.tut .tut-next')).toHaveCount(0);
   await expect(page.locator('[data-tutorial="add-telop"]')).toBeEnabled();
 
   const counts = page.locator('.native-timeline-footer > span:last-child');
   const before = await counts.textContent();
-  await page.locator('[data-tutorial="add-telop"]').click();
+  await pickAdd(page,'テロップ');
   await expect(page.locator('.tut[data-step="telop-done"]')).toBeVisible();
   await expect(page.locator('.tut-confetti')).toBeVisible();
   await expect(counts).not.toHaveText(before ?? '');
@@ -208,7 +225,7 @@ async function toTelopDoneWithAutoSave(page: Page): Promise<string | null> {
   });
   await openNativeEditor(page, { autoSaveDelayMsForTest: '1000' });
   expect(configHits, '/api/config の差し替えが効いていない').toBeGreaterThan(0);
-  await expect(page.locator('.native-auto-save input[type="checkbox"]')).toBeChecked(); // 前提: 自動保存 ON
+  await expect(page.getByRole('switch', { name: '自動保存' })).toBeChecked(); // 前提: 自動保存 ON
   await startFromHelp(page);
   for (const [id, selector] of [
     ['modes', '[data-tutorial="modes"]'],
@@ -224,7 +241,7 @@ async function toTelopDoneWithAutoSave(page: Page): Promise<string | null> {
   }
   const counts = page.locator('.native-timeline-footer > span:last-child');
   const before = await counts.textContent();
-  await page.locator('[data-tutorial="add-telop"]').click();
+  await pickAdd(page,'テロップ');
   await expect(page.locator('.tut[data-step="telop-done"]')).toBeVisible();
   await expect(counts).not.toHaveText(before ?? ''); // 前提: 本当に追加された
   await page.waitForTimeout(1800); // 自動保存（1000ms）が走り終わるのを待つ（基準値取得の最大350msとの余裕を広げる）
@@ -254,7 +271,7 @@ test('自動保存 ON（本番の既定）: 「取り除く」で未保存にな
   await expect(page.locator('.native-save-state.native-save-saved')).toBeVisible();
 });
 
-test('確認モードでも「？」だけは見えて押せ、他の上部右側ボタンは従来どおり隠れる', async ({ page }) => {
+test('確認モードでも「…」（？・設定・テーマ）だけは見えて押せ、他の上部右側ボタンは従来どおり隠れる', async ({ page }) => {
   await openNativeEditor(page);
   await page.getByRole('button', { name: '確認', exact: true }).click();
   const workspace = page.locator('main.native-workspace');
@@ -272,13 +289,14 @@ test('確認モードでも「？」だけは見えて押せ、他の上部右�
   expect(geometry.inView, '「？」が画面外').toBe(true);
   expect(geometry.unobstructed, '「？」の中心が他の要素に遮られている').toBe(true);
 
-  for (const name of ['元に戻す', 'やり直す', 'AIの作業', '通知・エラー履歴', '設定']) {
+  for (const name of ['元に戻す', 'やり直す', 'AIの作業', '通知・エラー履歴', 'AI に頼む']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
   }
-  await expect(page.locator('button[data-tutorial="save"]')).toBeHidden();
+  await expect(page.getByRole('switch', { name: '自動保存' })).toBeHidden();
   await expect(page.locator('[data-tutorial="export"]')).toBeHidden();
 
   await help.click();
+  await page.getByRole('menuitem', { name: '使い方（ヘルプ）', exact: true }).click();
   await expect(page.locator('.help-overlay')).toBeVisible();
   await expect(page.locator('.help-replay-btn')).toBeVisible();
   await expect(page.getByText('もう一度最初から見る')).toBeVisible();
@@ -299,8 +317,27 @@ test('設定などのダイアログ表示中は案内を隠し、閉じると�
   await startFromHelp(page);
   await next(page);
   await expectSpotlight(page, 'modes', '[data-tutorial="modes"]');
-  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button',{name:'その他',exact:true}).click();await page.getByRole('menuitem',{name:'設定',exact:true}).click();
   await expect(page.locator('.tut')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expectSpotlight(page, 'modes', '[data-tutorial="modes"]');
+});
+
+test('プロモード（トラック配置）が入っていても、案内は仕上げタブでプレビュー左の「＋ テロップ」を照らす（2026-11-29 段 4）', async ({ page }) => {
+  await page.addInitScript(() => { localStorage.setItem('sme-edit-style-v1', '{"v":1,"style":"track","pro":true}'); });
+  await openNativeEditor(page);
+  await startFromHelp(page);
+  for (const id of ['modes', 'materials', 'ai-panel', 'ai-work', 'timeline', 'add-button']) {
+    await next(page);
+    await expect(page.locator('.tut')).toHaveAttribute('data-step', id);
+  }
+  await expect(page.getByRole('button', { name: '仕上げ', exact: true })).toHaveAttribute('aria-current', 'page');
+  const marker = '[data-tutorial="add-telop"]';
+  await expect(page.locator(`.native-timeline-toolbar ${marker}`)).toHaveCount(0);
+  await expectSpotlight(page, 'add-button', marker);
+  await expect(page.locator('.tut-text')).toContainText('プレビューの左');
+  await next(page);
+  await expectSpotlight(page, 'telop-try', marker);
+  await page.locator(marker).first().click();
+  await expect(page.locator('.tut')).toHaveAttribute('data-step', 'telop-done');
 });

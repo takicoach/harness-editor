@@ -17,9 +17,24 @@ export function canvasExportUnavailable(settings: NativeExportSettings, machine:
   if (settings.engine !== 'canvas') return null;
   // Only Apple silicon carries Chrome 157 (HTML in Canvas); the other machines keep 148.
   if (machine.platform !== 'darwin' || machine.arch !== 'arm64') return '速い書き出しは Apple シリコンの Mac でだけ使えます';
+  if (settings.container || settings.bitrateMbps) return 'MOV・ビットレート指定は今までの方式で書き出します';
   // The canvas is the drawing page at its own size; scaling it is not built (every real export so far was full/high).
   if (settings.resolution !== 'full') return '速い書き出しは解像度「そのまま」の時だけ使えます';
   return null;
+}
+
+/** The engine an export will use, as the frozen settings say it: 'canvas', or no engine key (the screenshot path).
+ * Asked for by name ('canvas' / 'screenshot'): as asked ('canvas' is checked by canvasExportUnavailable, which refuses).
+ * Not asked (the default): canvas where it can run (Apple silicon, full resolution, a size H.264 holds), else the screenshot path. */
+export function resolveExportEngine(settings: NativeExportSettings, document?: { resolution: { width: number; height: number }; fps: { num: number; den: number } }, machine?: { platform: NodeJS.Platform; arch: string }): NativeExportSettings {
+  const { engine, ...rest } = settings;
+  if (engine === 'canvas') return settings;
+  if (engine === undefined && canvasExportUnavailable({ ...rest, engine: 'canvas' }, machine) === null) {
+    let fits = true;
+    if (document) { try { avcCodec(document.resolution, document.fps); } catch { fits = false; } }
+    if (fits) return { ...rest, engine: 'canvas' };
+  }
+  return rest;
 }
 
 /** H.264 Table A-1: level_idc, MaxMBPS (macroblocks per second), MaxFS (macroblocks per frame). 3.1 is the floor. */

@@ -1,3 +1,4 @@
+import { hasMappedMedia } from './mediaSourceTime';
 import {SequenceError} from './errors';
 import {clipEnd,isMediaContent,sourceTimeAt,type SequenceClip,type SequenceDocument,type InsertOwnSpeedMetadata,type EffectClock,type SpeedClockBasis} from './model';
 import {compareTime,multiplyTime,divideTime,addTime,subtractTime,isRational,type Rational} from './time';
@@ -5,6 +6,7 @@ import {nativeSpeedRate} from './speedCommandValidation';
 import {registerInsertOwnSpeed,projectInsertOwnSpeed} from './speedProjection';
 import {speedProjectionForDocument,refreshCaptionBaselines} from './speedCaptionLedger';
 import type {SequenceCommand} from './commands';
+import {ordinaryCompletionFloor} from './rippleCompletion';
 
 export type InsertOwnCommand =
  | {type:'rebase-native-insert-own-keyframe-clock';clipId:string;clock:EffectClock|null}
@@ -48,6 +50,7 @@ function singleRegistrationIssue(doc:SequenceDocument,c:SequenceClip):string|nul
 }
 /** Inspector always edits linked media; report the same complete target set before dispatch. */
 export function insertOwnRegistrationIssue(doc:SequenceDocument,c:SequenceClip):string|null {
+  if(hasMappedMedia(c))return '逆再生・途中の速度変更を使うクリップは速度基準に登録できません';
  try {
   for(const peer of targets(doc,c.id,true)){
    const issue=singleRegistrationIssue(doc,peer);if(issue)return `${peer.name} (${peer.id}): ${issue}`;
@@ -96,7 +99,7 @@ export function applyInsertOwnCommand(before:SequenceDocument,command:InsertOwnC
  if(command.type==='set-native-insert-own-speed'&&chosen.every(c=>same(c.insertOwnSpeed!.rate,command.rate)))return before;
  if(command.type==='rebase-native-insert-own-source'&&chosen.every(c=>isMediaContent(c.content)&&same(c.content.sourceIn,command.sourceIn)))return before;
  const next=structuredClone(before);
- next.insertOwnSpeed??={version:1,fpsBasis:structuredClone(before.fps),endFloor:before.sequenceEndFrame};
+ next.insertOwnSpeed??={version:1,fpsBasis:structuredClone(before.fps),endFloor:before.rippleCompletion?ordinaryCompletionFloor(before.rippleCompletion):before.sequenceEndFrame};
  if(!command.linked){const link=chosen[0]!.linkGroupId;if(link)for(const c of next.clips)if(c.linkGroupId===link)delete c.linkGroupId;}
  for(const c of next.clips){if(!ids.has(c.id))continue;
   if(command.type==='register-native-insert-own-speed'){c.insertOwnSpeed=capture(next,c);continue;}
@@ -135,7 +138,7 @@ export function rebindInsertOwnFragment(doc:SequenceDocument,original:SequenceCl
 /** Reconcile only the completion floor owned by ordinary editing, not media/source history. */
 export function rebindInsertOwnCompletion(before:SequenceDocument,next:SequenceDocument,command:SequenceCommand):SequenceDocument {
  const type=command.type;
- if(!before.insertOwnSpeed||before===next||type==='batch'||type.includes('insert-own'))return next;
+ if(before.rippleCompletion||!before.insertOwnSpeed||before===next||type==='batch'||type.includes('insert-own'))return next;
  const owned=next.clips.filter(c=>c.insertOwnSpeed);
  const b=next.insertOwnSpeed!;
  if(['set-native-global-speed','set-native-main-speed','reset-native-main-speed'].includes(type)){

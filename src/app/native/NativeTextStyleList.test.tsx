@@ -236,6 +236,11 @@ it('shows only a prepare button and never prepares by itself when the project ha
   await new Promise(resolve=>setTimeout(resolve,50));
   expect(t.props.onPrepare).not.toHaveBeenCalled();
 });
+it('explains the unprepared state without naming a number of styles',()=>{
+  const t=setup({preparation:'needs-builtin',assets:[]});
+  expect(t.view.container.textContent).toContain('アプリに入っているテロップスタイルを、まとめてこの案件に入れられます。');
+  expect(t.view.container.textContent).not.toMatch(/[0-9０-９]+\s*種/);
+});
 it('calls onPrepare once when the prepare button is clicked',()=>{
   const t=setup({preparation:'needs-builtin',assets:[]});
   fireEvent.click(t.view.getByRole('button',{name:'テロップスタイルを用意する'}));

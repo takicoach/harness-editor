@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { AiPresence } from '../shared/aiFocus';
+import { AI_FOCUS_SENT_EVENT } from './useAiFocus';
 
 /** 在席の取り直しの間隔。 */
 export const AI_PRESENCE_POLL_MS = 3000;
-/** 「AI が使えるか」（端末が起動していて MCP の接続が生きている）と主画面の台帳。取れない間は前の値のまま。 */
+/** 「AI が使えるか」（端末が起動していて、開いた直後の harness-editor の試し打ちが通っているか、AI がエディタを呼んでいる）と主画面の台帳。取れない間は前の値のまま。 */
 export function useAiPresence(active: boolean): AiPresence | null {
   const [presence, setPresence] = useState<AiPresence | null>(null);
   useEffect(() => {
@@ -17,7 +18,10 @@ export function useAiPresence(active: boolean): AiPresence | null {
     };
     void check();
     const timer = window.setInterval(() => void check(), AI_PRESENCE_POLL_MS);
-    return () => { alive = false; window.clearInterval(timer); };
+    // 画面（案件・モード）が替わったら、取り直しの間隔を待たずに読み直す。
+    const changed = () => void check();
+    window.addEventListener(AI_FOCUS_SENT_EVENT, changed);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener(AI_FOCUS_SENT_EVENT, changed); };
   }, [active]);
   return presence;
 }

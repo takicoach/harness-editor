@@ -45,6 +45,8 @@ export const editorOperationSchema = z.object({
     script: scriptReconciliationSchema.optional(), sequence:nativeEditorReconciliationSchema.optional() }).strict().optional(),
 }).strict().superRefine((operation, ctx) => {
   const issue = (message: string, path: (string | number)[]) => ctx.addIssue({ code: 'custom', message, path });
+  if(!!operation.request.work !== (operation.nativeEvidence?.placements !== undefined))
+    issue('配置作業には検証済みの配置件数が必要です',['nativeEvidence','placements']);
   if(!!operation.nativeEvidence!==!!operation.request.sequence)issue('タイムライン編集には実行前後の保存照合が必要です',['nativeEvidence']);
   if(operation.nativeEvidence&&operation.nativeEvidence.documentId!==operation.request.sequence?.documentId)issue('保存照合の編集文書が一致しません',['nativeEvidence','documentId']);
   if(operation.reconciliation&&!!operation.reconciliation.sequence!==!!operation.request.sequence)issue('タイムライン編集の再開確認には保存内容の照合が必要です',['reconciliation','sequence']);
@@ -115,17 +117,17 @@ export function publicEditorOperation(operation: EditorOperation): PublicEditorO
   const errorDetail = baseDetail && operation.phase === 'unknown'
     ? { ...baseDetail, retryable: false,
       recovery: operation.reconciliation
-        ? { action: 'inspect_run' as const, message: 'この結果不明は人が保存状態を確認済みです。editor_runsと現在の編集状態を確認してください。' }
+        ? { action: 'inspect_run' as const, message: 'この結果不明は人が保存状態を確認済みです。harness-editor video runs と現在の編集状態を確認してください。' }
         : { action: 'reconcile_result' as const,
-          message: 'editor_runsと編集画面の保存内容を確認し、人が結果を確定してから再開してください。' } }
+          message: 'harness-editor video runs と編集画面の保存内容を確認し、人が結果を確定してから再開してください。' } }
     : baseDetail && operation.phase === 'failed'
       ? { ...baseDetail, retryable: false,
         ...(baseDetail.recovery.action === 'reconcile_result' || baseDetail.retryable
           ? { recovery: { action: 'inspect_run' as const,
-            message: 'この実行は失敗で確定済みです。editor_runsと現在の状態を取得し、未反映なら変更案を再検証して新しいoperationIdで依頼し、反映済みなら保存状態を確認してください。' } } : {}) }
+            message: 'この実行は失敗で確定済みです。harness-editor video runs と現在の状態を取得し、未反映なら変更案を再検証して新しいoperationIdで依頼し、反映済みなら保存状態を確認してください。' } } : {}) }
       : baseDetail ? { ...baseDetail, retryable: false,
         recovery: { action: 'inspect_run' as const,
-          message: 'この実行は停止済みです。editor_runsと現在の編集状態を確認してください。' } } : null;
+          message: 'この実行は停止済みです。harness-editor video runs と現在の編集状態を確認してください。' } } : null;
   return { ...rest, sessionId: claim?.sessionId ?? null,
     ...(errorDetail ? { errorDetail } : {}) };
 }

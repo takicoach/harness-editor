@@ -73,7 +73,7 @@ describe('snap index: the same targets as before (設計 §2-5・§3)',()=>{
     const owner=new Map<string,number>();
     for(const seed of [1,2,3,4,5,6,11,12,13]){const next=random(seed);let previous=next();
       for(let i=0;i<20000;i++){const value=next(),pair=`${previous},${value}`;expect(owner.get(pair)??seed).toBe(seed);owner.set(pair,seed);previous=value;}}
-  });
+  },15000); // 180,000 assertions over nine random streams; not a product speed budget.
   it('matches the full scan on the existing test documents',()=>{
     const spoken=fixture();spoken.transcripts.push({assetId:'source',streamIndex:1,words:[{id:'w1',text:'ナイス',start:r(1),end:r(2)},{id:'w2',text:'ショット',start:r(2),end:r(3)},{id:'w3',text:'ですね',start:r(4),end:r(5)}]});
     same(spoken);same(spoken,120,['audio']);same(applySequenceCommand(spoken,{type:'split',clipIds:['video'],frame:150}));
@@ -81,7 +81,7 @@ describe('snap index: the same targets as before (設計 §2-5・§3)',()=>{
   });
   it.each([[1,r(30)],[2,r(30000,1001)],[3,r(24000,1001)],[4,r(60)]])('matches the full scan on generated document %i',(seed,fps)=>{
     const doc=synthetic(seed,fps);same(doc);same(doc,1234,['speech-3','video-7']);expect(words(doc)).toBeGreaterThan(300);
-  });
+  },20000); // 80 uses × 3,000 words, with the deliberately exhaustive reference scan.
   it.each([[11],[12],[13]])('matches on a multi-source main with cuts in the archive, splits and reused uses at other speeds (seed %i)',(seed)=>{
     const doc=multiSource(seed);
     expect(new Set(doc.clips.flatMap(c=>c.content.kind==='audio'?[c.content.assetId]:[])).size).toBe(3);
@@ -94,7 +94,7 @@ describe('snap index: the same targets as before (設計 §2-5・§3)',()=>{
     for(const [start,end] of [[100,140],[2000,2600],[9000,9050]] as const)doc=applySequenceCommand(doc,{type:'ripple-delete',startFrame:start,endFrame:end});
     doc=applySequenceCommand(doc,{type:'split',clipIds:doc.clips.filter(c=>c.startFrame<5000&&5000<c.startFrame+c.durationFrames).map(c=>c.id),frame:5000});
     doc.transcripts=transcripts;expect(doc.cutArchive!.entries.length).toBe(3);expect(words(doc)).toBeGreaterThan(300);same(doc);same(doc,5000,['music']);
-  });
+  },20000); // The same exhaustive oracle plus ripple-delete/split document generation.
   it('keeps the old rounding exactly at half frames',()=>{
     const doc=fixture();doc.clips=doc.clips.filter(c=>c.id!=='telop');
     doc.transcripts.push({assetId:'source',streamIndex:1,words:[{id:'h1',text:'半',start:r(1,60),end:r(3,60)},{id:'h2',text:'端',start:r(5,60),end:r(6007,60000)}]});

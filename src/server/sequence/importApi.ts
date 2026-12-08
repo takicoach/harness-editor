@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {HttpError,sendJson} from '../http';
 import {readJsonBody} from '../readBody';
-import {assertBrowsablePath,browseRoots} from '../browsePaths';
+import {resolveBrowsablePath} from '../browsePaths';
 import {assertContentLengthWithin,resolveMaxUploadBytes,streamBodyToTempFile} from '../streamUpload';
 import {MAX_IMPORT_BATCH_ITEMS,type ImportBatchOrigin} from '../../shared/importBatches';
 import {object,id} from './editRequest';
@@ -21,7 +21,7 @@ import {parseDestinationRequest,shownError} from './mediaCopy/api';
 
 const ROUTES=['/main/append','/imports','/imports/upload','/imports/reference','/imports/abandon','/imports/decide','/imports/confirm','/imports/cancel'];
 const CHOICES=['copy','keep-once','keep-always'] as const;
-const path=(value:unknown):string=>{if(typeof value!=='string'||!value||value.length>4096)throw new HttpError(400,'素材の場所が不正です');return assertBrowsablePath(value,browseRoots());};
+const path=async (value:unknown):Promise<string>=>{if(typeof value!=='string'||!value||value.length>4096)throw new HttpError(400,'素材の場所が不正です');return resolveBrowsablePath(value);};
 /** メインの末尾への追加と取り込みの束の窓口（設計 §2）。パスは必ず実パスへ解決してから許可された場所かを確かめる。 */
 export async function handleImportApi(req:IncomingMessage,res:ServerResponse,url:URL,route:string,directory:string,projectId:string,sessions:SequenceService,signal:AbortSignal):Promise<boolean>{
   if(!ROUTES.includes(route))return false;
@@ -49,16 +49,19 @@ export async function handleImportApi(req:IncomingMessage,res:ServerResponse,url
     if(!body.items.length||body.items.length>MAX_IMPORT_BATCH_ITEMS)throw new HttpError(400,`動画は1〜${MAX_IMPORT_BATCH_ITEMS}本で指定してください`);
     const mode=body.mode==='copy'?'copy' as const:body.mode==='link'?'link' as const:null;
     if(!mode)throw new HttpError(400,'取り込み方が不正です');
-    const items=body.items.map(raw=>{const item=object(raw);
-      const source:ImportItemSource=item.path===undefined?{kind:'client'}:{kind:'path',path:path(item.path)};
-      return {key:typeof item.key==='string'?item.key:'',name:typeof item.name==='string'?item.name:'',source};});
+    const items=[];
+    for(const raw of body.items){
+      const item=object(raw);
+      const source:ImportItemSource=item.path===undefined?{kind:'client'}:{kind:'path',path:await path(item.path)};
+      items.push({key:typeof item.key==='string'?item.key:'',name:typeof item.name==='string'?item.name:'',source});
+    }
     const origin:ImportBatchOrigin=body.origin==='home'?{kind:'home'}:{kind:'ui'};
     const placement=body.placement===undefined||body.placement==='append-main'?'append-main' as const:body.placement==='materials'?'materials' as const:null;
     if(!placement)throw new HttpError(400,'取り込みの配置先が不正です');
     sendJson(res,200,importBatches.create(directory,{requestId:id(body.requestId),projectId,origin,mode,items,placement}));return true;
   }
   if(route==='/imports/reference'){
-    sendJson(res,200,importBatches.deliverPath(directory,id(body.batchId),id(body.itemId),path(body.path),expectedReferenceFingerprint(body.expectedFingerprint)));return true;
+    sendJson(res,200,importBatches.deliverPath(directory,id(body.batchId),id(body.itemId),await path(body.path),expectedReferenceFingerprint(body.expectedFingerprint)));return true;
   }
   if(route==='/imports/abandon'){
     // 画面が送れなかった（送るのをやめた）素材を失敗にする。理由の文はサーバが決める。
@@ -72,7 +75,7 @@ export async function handleImportApi(req:IncomingMessage,res:ServerResponse,url
     try{
       let destination:ChosenDestination|undefined;
       if(choice==='copy'){
-        const request=parseDestinationRequest(body.destination),root=copyJobsRoot(directory);
+        const request=await parseDestinationRequest(body.destination),root=copyJobsRoot(directory);
         destination=await resolveCopyDestination(copyIo(),{project:{name:saved.document.name,id:saved.document.id,root},...importBatches.copyInput(directory,batchId)},request);
       }else if(body.destination!==undefined)throw new HttpError(400,'コピー先はコピーする時だけ指定してください');
       sendJson(res,200,await importBatches.decide(directory,batchId,{choice,projectId,...(destination?{destination}:{})}));return true;

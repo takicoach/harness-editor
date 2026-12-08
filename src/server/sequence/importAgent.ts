@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {basename} from 'node:path';
 import {HttpError} from '../http';
-import {assertBrowsablePath,browseRoots,type BrowseRoot} from '../browsePaths';
+import {resolveBrowsablePath,browseRoots,type BrowseRoot} from '../browsePaths';
 import {resolveProjectDir} from '../projectRoot';
 import {createMediaKind} from '../../shared/createMedia';
 import {MAIN_SPEED_REFUSAL} from '../../core/sequence/mainAppend';
@@ -13,7 +13,7 @@ import {importBatches,type ImportBatches} from './importBatches';
 export interface EditorImportInput {projectId:string;operationId:string;paths:string[];placement:'append-main';mode?:'link'|'copy'}
 export interface EditorImportAdapter {
   find(projectId:string,operationId:string):ImportBatchView|undefined;
-  start(input:EditorImportInput):ImportBatchView;
+  start(input:EditorImportInput, checkEditor?:()=>void):Promise<ImportBatchView>;
   runs(projectId:string,batchId?:string):ImportBatchView[];
   cancel(projectId:string,batchId:string):ImportBatchView;
 }
@@ -67,7 +67,7 @@ export function createEditorImportAdapter(root:string,batches:ImportBatches=impo
       let found:ImportBatchView|undefined;try{found=batches.findByRequest(directory(projectId),agentRequestId(operationId));}catch(error){return agentError(error);}
       return found?.origin.kind==='agent'?forAgent(found):undefined;
     },
-    start(input){
+    async start(input, checkEditor){
       if(!Array.isArray(input.paths)||!input.paths.length||input.paths.length>MAX_IMPORT_BATCH_ITEMS)throw new Error(`IMPORT_INVALID: 動画は1〜${MAX_IMPORT_BATCH_ITEMS}本で指定してください`);
       const {dir,document}=project(input.projectId),key=requestKey(input);
       // 同じ操作 ID の再送は、パスの確認より先に既存の束で答える（中身が違えば衝突）。
@@ -75,11 +75,14 @@ export function createEditorImportAdapter(root:string,batches:ImportBatches=impo
       if(existing){if(existing.origin.kind!=='agent')throw new Error('OPERATION_CONFLICT: 同じ操作IDの内容が変わっています');return forAgent(existing);}
       // 速度登録済みの案件は受け付けない（確定でも断られるため。設計 §1 の文言）。
       if(document.speed)throw new Error(`IMPORT_SPEED_REGISTERED: ${MAIN_SPEED_REFUSAL}`);
-      const allowed=roots(),items=input.paths.map((path,index)=>{
-        let real:string;try{real=assertBrowsablePath(path,allowed);}catch{throw new Error('IMPORT_PATH_NOT_ALLOWED: 許可されていない場所の素材は取り込めません');}
+      const allowed=roots(),items=[];
+      for(const [index,path] of input.paths.entries()){
+        let real:string;try{real=await resolveBrowsablePath(path,allowed);}catch{throw new Error('IMPORT_PATH_NOT_ALLOWED: 許可されていない場所の素材は取り込めません');}
         if(createMediaKind(basename(real))!=='video')throw new Error('IMPORT_INVALID: 動画以外は取り込めません');
-        return {key:String(index),name:basename(real),source:{kind:'path' as const,path:real}};
-      });
+        items.push({key:String(index),name:basename(real),source:{kind:'path' as const,path:real}});
+      }
+      checkEditor?.();
+      if(project(input.projectId).document.speed)throw new Error(`IMPORT_SPEED_REGISTERED: ${MAIN_SPEED_REFUSAL}`);
       try{return forAgent(batches.create(dir,{requestId:agentRequestId(input.operationId),projectId:input.projectId,origin:{kind:'agent',operationId:input.operationId},mode:input.mode??'link',items,requestKey:key}));}
       catch(error){return agentError(error);}
     },

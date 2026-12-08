@@ -33,5 +33,6 @@ it('refuses a malformed retain instead of guessing a value',async()=>{
 });
 it('never gives the preview page the export retention, even if the query carries it',async()=>{
   await load('id=p&preview=1&retain=8');
-  expect(constructed).toHaveLength(1);expect(constructed[0]).toHaveLength(3);
+  expect(constructed).toHaveLength(1);expect(constructed[0]![3]).toEqual({});
+  expect(constructed[0]![4]).toEqual({previewLutRecovery:true});
 });

@@ -3,6 +3,9 @@ import type { ElementAnim } from './types';
 /** 既定の出入りアニメ（フェード 8fr）。画像の従来挙動。 */
 export const DEFAULT_FADE: ElementAnim = { kind: 'fade', frames: 8 };
 
+/** 出入りアニメが無い側（見せ方が「そのまま」の画像は、書かれていない側をこれで描く。プレビューと追加の編集配置への焼きが共有する）。 */
+export const NO_ANIM: ElementAnim = { kind: 'none', frames: 0 };
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }

@@ -12,7 +12,7 @@ export const UNSUPPORTED_ANIMATION_REASON = 'このスタイルの部品はこ�
  * 監査が「再生」ボタンを見つけられず timeout する）。ここは表示専用の写しとして持つ —
  * 版を上げたら両方を更新する（`identity.test.ts` 側は正本を検証する）。
  */
-export const CURRENT_BUILTIN_TELOP_PACK_VERSION = '1.1.0';
+export const CURRENT_BUILTIN_TELOP_PACK_VERSION = '1.2.0';
 
 /** 旧版のパックを使っている案件で、動きを選んでも効かないことを伝える 1 行（工程末尾まで待たせない）。 */
 export const STALE_PACK_ANIMATION_NOTICE =

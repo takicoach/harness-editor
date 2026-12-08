@@ -8,7 +8,7 @@ import {copyTimeRange} from './estimate';
 
 /**
  * project.root は開いている案件のフォルダー（そのフォルダーとその中を「場所を指定」で選べないようにする）。
- * customPath（場所を指定）は、呼び出し側（Task 12・13 の customPath() ＝ assertBrowsablePath）で許可された場所の中の実パスに限ってから渡す前提（ここでは許可範囲を見ない）。
+ * customPath（場所を指定）は、呼び出し側で許可された場所の中の実パスに限ってから渡す前提（ここでは許可範囲を見ない）。
  */
 export interface DestinationInput {project:{name:string;id:string;root:string};sources:Array<{path:string;sizeBytes:number}>;sourceBytesPerSecond?:number;customPath?:string}
 /** 開始に使うコピー先: base（既にある場所）と、その下に1段ずつ作る segments（場所を指定した時は空）。 */

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { applyThumbnailCommand } from '../../core/thumbnail/commands';
 import { IMAGE_ASSET, textLayer, thumbnailFixture, VIDEO_ASSET } from '../../core/thumbnail/fixtures';
 import { thumbnailMainPageId, type ThumbnailDocument } from '../../core/thumbnail/model';
-import type { ThumbnailAiRequest } from '../../shared/thumbnailAi';
+import type { SequenceAsset } from '../../core/sequence/model';
+import type { ThumbnailAiCutoutRef, ThumbnailAiRequest } from '../../shared/thumbnailAi';
 import { buildThumbnailAiCommand, checkThumbnailAiTarget, NEW_PAGE, thumbnailPageFingerprint, ThumbnailAiScopeError } from './aiCommand';
 
 function threePages(): ThumbnailDocument {
@@ -129,5 +130,60 @@ describe('checkThumbnailAiTarget', () => {
   it('入れ替えなしの新しい案で、依頼の後に案が 3 つになったら PAGE_LIMIT', () => {
     const document = thumbnailFixture(), request = requestFor(document, 'new', null);
     expect(scopeCode(() => checkThumbnailAiTarget(threePages(), request))).toBe('PAGE_LIMIT');
+  });
+});
+
+const CUT_ASSET: SequenceAsset = { id: 'img-cut-1', kind: 'image', name: '切り抜き.png', file: `.harness/assets/${'c'.repeat(64)}.png`, fingerprint: 'c'.repeat(64), streams: [] };
+const CUT_REF: ThumbnailAiCutoutRef = { cutoutId: 'c1', asset: CUT_ASSET, file: `/p/.harness/assets/${'c'.repeat(64)}.png`, compareFile: '/p/.harness/cache/thumbnail-ai/inst-1-cutout-c1.jpg',
+  source: { assetId: VIDEO_ASSET.id, streamIndex: 0, fingerprint: VIDEO_ASSET.fingerprint, sourceTime: { num: 1, den: 60 } }, width: 1920, height: 1080,
+  bounds: { x: 700, y: 120, width: 420, height: 900 }, people: 1 };
+
+describe('buildThumbnailAiCommand: 切り抜き（計画 2）', () => {
+  const document = thumbnailFixture();
+  it('{ kind: "image", cutoutId } は記録した切り抜きの素材になり、素材の登録はサーバが付ける（role は element）', () => {
+    const request = { ...requestFor(document, 'new', null), cutouts: [CUT_REF], nextCutout: 2 };
+    const built = buildThumbnailAiCommand({ document, request, videos: [VIDEO_ASSET], newPageId: 'page-new', ops: [
+      { type: 'add-layer', pageId: NEW_PAGE, layer: { id: 'bg', content: { kind: 'video-frame', frameId: 'f1' } } },
+      { type: 'add-layer', pageId: NEW_PAGE, layer: { id: 'person', content: { kind: 'image', cutoutId: 'c1', role: 'photo' } } }] });
+    const commands = built.command.type === 'batch' ? built.command.commands : [];
+    expect(commands.filter(command => command.type === 'register-assets')).toEqual([{ type: 'register-assets', assets: [CUT_ASSET] }]);
+    const next = applyThumbnailCommand(document, built.command);
+    expect(next.pages.find(page => page.id === 'page-new')!.layers.map(layer => layer.content.kind)).toEqual(['video-frame', 'image']);
+    expect(next.pages.find(page => page.id === 'page-new')!.layers[1]!.content).toEqual({ kind: 'image', assetId: CUT_ASSET.id, role: 'element' });
+  });
+  it('記録に無い切り抜き ID は INVALID_INPUT。切り抜きの素材 ID を cutoutId なしで置くのは OUT_OF_REQUEST（素材の出どころはサーバが決める）', () => {
+    const request = { ...requestFor(document, 'new', null), cutouts: [CUT_REF] };
+    expect(scopeCode(() => buildThumbnailAiCommand({ document, request, videos: [VIDEO_ASSET], newPageId: 'n', ops: [
+      { type: 'add-layer', pageId: NEW_PAGE, layer: { id: 'x', content: { kind: 'image', cutoutId: 'c9' } } }] }))).toBe('INVALID_INPUT');
+    expect(scopeCode(() => buildThumbnailAiCommand({ document, request, videos: [VIDEO_ASSET], newPageId: 'n', ops: [
+      { type: 'add-layer', pageId: NEW_PAGE, layer: { id: 'x', content: { kind: 'image', assetId: CUT_ASSET.id, role: 'element' } } }] }))).toBe('OUT_OF_REQUEST');
+  });
+  it('直す: コマを切り抜きに替える形（delete-layers と add-layer）が通り、対象の案だけが変わる', () => {
+    const request = { ...requestFor(document, 'edit', 'page-a'), cutouts: [CUT_REF] };
+    const built = buildThumbnailAiCommand({ document, request, videos: [VIDEO_ASSET], newPageId: 'unused', ops: [
+      { type: 'delete-layers', pageId: 'page-a', layerIds: ['frame'] },
+      { type: 'add-layer', pageId: 'page-a', layer: { id: 'person', content: { kind: 'image', cutoutId: 'c1' } } }] });
+    const next = applyThumbnailCommand(document, built.command);
+    expect(next.pages[0]!.layers.map(layer => layer.id)).toEqual(['photo', 'shade', 'title', 'box', 'person']);
+    expect(next.pages).toHaveLength(1);
+  });
+});
+
+describe('buildThumbnailAiCommand: update-layer の visual は今の値に重ねる', () => {
+  it('直す: 送った項目だけが変わり、位置の片方だけでも残りは今の値', () => {
+    const document = thumbnailFixture(), title = document.pages[0]!.layers.find(layer => layer.id === 'title')!, request = requestFor(document, 'edit', 'page-a');
+    const built = buildThumbnailAiCommand({ document, request, videos: [VIDEO_ASSET], newPageId: 'unused', ops: [
+      { type: 'update-layer', pageId: 'page-a', layerId: 'title', patch: { visual: { scale: 1.5 } } },
+      { type: 'update-layer', pageId: 'page-a', layerId: 'title', patch: { visual: { position: { x: -0.4 } } } }] });
+    const next = applyThumbnailCommand(document, built.command).pages[0]!.layers.find(layer => layer.id === 'title')!;
+    expect(next.visual).toEqual({ ...title.visual, scale: 1.5, position: { x: -0.4, y: title.visual.position.y } });
+  });
+  it('新しい案: 同じ ops で足したレイヤーにも重なる', () => {
+    const document = thumbnailFixture(), request = requestFor(document, 'new', null);
+    const built = buildThumbnailAiCommand({ document, request, videos: [VIDEO_ASSET], newPageId: 'page-new', ops: [
+      { type: 'add-layer', pageId: NEW_PAGE, layer: { id: 't1', visual: { position: { x: 0.3, y: 0.2 } }, content: { kind: 'text', text: '飛ぶ' } } },
+      { type: 'update-layer', pageId: NEW_PAGE, layerId: 't1', patch: { visual: { scale: 2 } } }] });
+    const layer = applyThumbnailCommand(document, built.command).pages.find(page => page.id === 'page-new')!.layers[0]!;
+    expect(layer.visual).toEqual({ position: { x: 0.3, y: 0.2 }, scale: 2, rotation: 0, opacity: 1 });
   });
 });

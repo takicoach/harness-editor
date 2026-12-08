@@ -43,7 +43,9 @@ it('タイムラインのプレイヤーを止めてから試聴を開始する'
   fireEvent.click(view.getByRole('tab',{name:'素材'}));
   // B: 素材一覧は 4 タブ。BGM だけの案件なので既定の「動画」から「BGM」へ切り替えてから試聴する。
   fireEvent.click(view.getByRole('tab',{name:'BGM 1'}));
-  fireEvent.click(await view.findByRole('button',{name:'BGM素材を試聴'}));
+  // O11: 試聴は行の「…」のメニュー。
+  fireEvent.click(await view.findByRole('button',{name:'BGM素材のその他の操作'}));
+  fireEvent.click(view.getByRole('menuitem',{name:'試聴'}));
   expect(state.pause).toHaveBeenCalled();
   expect(state.toggle).toHaveBeenCalledWith('a1',expect.stringContaining('a1'),'bgm');
 });

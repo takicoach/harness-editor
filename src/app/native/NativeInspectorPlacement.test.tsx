@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import {createRef} from 'react';
 import {afterEach,expect,it} from 'vitest';
-import {act,cleanup,fireEvent,render} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,within} from '@testing-library/react';
 import {NativeInspector,type NativeInspectorHandle} from './NativeInspector';
 import {NativeVisualSettings} from './NativeVisualSettings';
 import {NativePositionField} from './NativePositionField';
@@ -9,8 +9,191 @@ import {DEFAULT_MAIN_LAYOUT} from '../../core/mainLayout';
 import type {ClipContent,SequenceDocument} from '../../core/sequence/model';
 import type {NativeCommand} from './api';
 import {rational as r} from '../../core/sequence/time';
+import {fixture} from '../../core/sequence/fixtures';
+import {applySequenceCommand} from '../../core/sequence/commands';
+import {TrackNumberFields} from './NativeInspectorFields';
 
 afterEach(cleanup);
+
+it('shows canvas pixel coordinates above the curve and commits normalized positions through the existing edit queue',async()=>{
+  let doc=fixture();
+  doc.resolution={width:1920,height:1080};
+  const ref=createRef<NativeInspectorHandle>();
+  const element=(trackEdit:boolean,selected=['video'])=><TrackNumberFields.Provider value={trackEdit}>
+    <NativeInspector ref={ref} trackEdit={trackEdit} projectId="fixture" document={doc} readDocument={()=>doc}
+      frame={10} onSeek={()=>{}} selected={selected} disabled={false} groupOpen={{'video:place':true,'video:look':false}}
+      bypassLut={false} onBypass={()=>{}} onCommand={async command=>{
+        if(command.type!=='update-clip')throw new Error('Expected a clip update');
+        doc=applySequenceCommand(doc,command);
+        return true;
+      }}
+      onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/>
+  </TrackNumberFields.Provider>;
+  const view=render(element(true));
+  const x=view.getByRole('spinbutton',{name:'横位置（px）'});
+  const y=view.getByRole('spinbutton',{name:'縦位置（px）'});
+  expect(x).toHaveProperty('value','960');
+  expect(y).toHaveProperty('value','540');
+  expect(x.closest('[data-setting="layout"]')?.querySelector('h3')?.textContent).toBe('配置');
+  const curve=await view.findByRole('img',{name:'明るさのカーブ'});
+  expect(x.compareDocumentPosition(curve)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  for(const [input,value] of [[x,'1200'],[y,'270']] as const){
+    await act(async()=>{fireEvent.change(input,{target:{value}});fireEvent.blur(input);await ref.current!.flush();});
+    view.rerender(element(true));
+  }
+  expect(doc.clips.find(clip=>clip.id==='video')?.visual?.layout.position).toEqual({x:.25,y:-.5});
+  expect(view.getByRole('spinbutton',{name:'横位置（px）'})).toHaveProperty('value','1200');
+  await act(async()=>{view.rerender(element(false));});
+  expect(view.getByRole('spinbutton',{name:'横位置（%）'})).toHaveProperty('value','25');
+  expect(view.queryByRole('img',{name:'明るさのカーブ'})).toBeNull();
+  await act(async()=>{view.rerender(element(true,['video','telop']));});
+  expect(view.queryByRole('spinbutton',{name:'横位置（px）'})).toBeNull();
+  expect(view.queryByRole('img',{name:'明るさのカーブ'})).toBeNull();
+});
+
+it('keeps frame-fill image panning in percentages and ordinary image placement in pixels',async()=>{
+  let doc=fixture();
+  doc.assets.push({id:'photo',kind:'image',name:'photo.png',file:'public/photo.png',fingerprint:'photo',streams:[]});
+  doc.clips=[{...doc.clips[0]!,id:'still',linkGroupId:undefined,content:{kind:'image',assetId:'photo'},
+    visual:{frameFill:true,layout:{...DEFAULT_MAIN_LAYOUT,position:{x:.25,y:0}},opacity:1,keyframes:[]}}];
+  const ref=createRef<NativeInspectorHandle>();
+  const element=()=><TrackNumberFields.Provider value={true}>
+    <NativeInspector ref={ref} trackEdit projectId="fixture" document={doc} readDocument={()=>doc} frame={10} onSeek={()=>{}}
+      selected={['still']} disabled={false} bypassLut={false} onBypass={()=>{}} onCommand={async command=>{
+        if(command.type!=='update-clip')throw new Error('Expected a clip update');
+        doc=applySequenceCommand(doc,command);
+        return true;
+      }} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/>
+  </TrackNumberFields.Provider>;
+  const view=render(element());
+  const x=view.getByRole('spinbutton',{name:'横位置（%）'});
+  expect(x).toHaveProperty('value','25');
+  expect(view.getByRole('spinbutton',{name:'縦位置（%）'})).toHaveProperty('value','0');
+  expect(view.queryByRole('spinbutton',{name:/位置（px）/})).toBeNull();
+  await act(async()=>{fireEvent.change(x,{target:{value:'-50'}});fireEvent.blur(x);await ref.current!.flush();});
+  const visual=doc.clips[0]!.visual!;
+  expect(visual.layout.position).toEqual({x:-.5,y:0});
+  expect(visual.frameFill).toBe(true);
+  doc={...doc,clips:[{...doc.clips[0]!,visual:{...visual,frameFill:undefined}}]};
+  await act(async()=>{view.rerender(element());});
+  expect(view.getByRole('spinbutton',{name:'横位置（px）'})).toHaveProperty('value','480');
+});
+
+it('names track scale controls after the visible 拡大 caption and keeps the Harness name',async()=>{
+  const doc=fixture();
+  const element=(trackEdit:boolean)=><TrackNumberFields.Provider value={trackEdit}>
+    <NativeInspector trackEdit={trackEdit} projectId="fixture" document={doc} readDocument={()=>doc} frame={10} onSeek={()=>{}}
+      selected={['video']} disabled={false} groupOpen={{'video:place':true}} bypassLut={false} onBypass={()=>{}}
+      onCommand={async()=>true} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/>
+  </TrackNumberFields.Provider>;
+  const view=render(element(true));
+  expect(view.getByRole('spinbutton',{name:'拡大（%）'})).toHaveProperty('value','100');
+  expect(view.getByRole('slider',{name:'拡大（%）を調整'})).toHaveProperty('value','100');
+  await act(async()=>{view.rerender(element(false));});
+  expect(view.getByRole('spinbutton',{name:'スケール（%）'})).toHaveProperty('value','100');
+  expect(view.getByRole('slider',{name:'スケール（%）を調整'})).toHaveProperty('value','100');
+});
+
+it('warns when a previously selected matte track later receives an unsupported overlapping clip',()=>{
+  const doc=fixture(),clip=doc.clips.find(item=>item.id==='video')!;
+  clip.visual={layout:structuredClone(DEFAULT_MAIN_LAYOUT),opacity:1,keyframes:[],trackMatte:{trackId:'v2',mode:'alpha'}};
+  const element=()=><TrackNumberFields.Provider value={true}><NativeInspector projectId="fixture"
+    document={doc} readDocument={()=>doc} frame={10} onSeek={()=>{}} selected={['video']} disabled={false}
+    groupOpen={{'video:place':true,'video:style':true}} bypassLut={false} onBypass={()=>{}}
+    onCommand={async()=>true} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/></TrackNumberFields.Provider>;
+  doc.clips=doc.clips.filter(item=>item.trackId!=='v2');
+  const view=render(element());
+  expect(view.queryByText(/このトラックにはマットに使えない物/)).toBeNull();
+  const original=fixture().clips.find(item=>item.content.kind==='telop')!;
+  doc.clips=[...doc.clips,{...original,id:'later-telop',trackId:'v2',startFrame:0}];
+  view.rerender(element());
+  expect(view.getByText(/このトラックにはマットに使えない物/)).toBeTruthy();
+  expect((view.getByLabelText('トラックマット') as HTMLSelectElement).value).toBe('v2');
+});
+
+it('uses separate clock controls, records edited values, and confirms before removing points',async()=>{
+  let doc=fixture(),frame=10;
+  const ref=createRef<NativeInspectorHandle>();
+  const element=()=><TrackNumberFields.Provider value={true}><NativeInspector ref={ref} projectId="fixture"
+    document={doc} readDocument={()=>doc} frame={frame} onSeek={()=>{}} selected={['video']} disabled={false} groupOpen={{'video:place':true}}
+    bypassLut={false} onBypass={()=>{}} onCommand={async command=>{
+      if(command.type!=='update-clip')throw new Error('Expected a clip update');
+      doc=applySequenceCommand(doc,command);
+      return true;
+    }} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/></TrackNumberFields.Provider>;
+  const view=render(element());
+  const clock=()=>view.getByRole('button',{name:'不透明度の時計印'});
+  const visual=()=>doc.clips.find(clip=>clip.id==='video')!.visual;
+  const click=async(element:HTMLElement)=>{await act(async()=>{fireEvent.click(element);await ref.current!.flush();});};
+  expect(clock().getAttribute('aria-pressed')).toBe('false');
+  await click(clock());
+  expect(visual()?.propertyKeyframes?.opacity).toEqual([{frame:r(10),value:{opacity:1}}]);
+  frame=30;
+  view.rerender(element());
+  const input=view.getByLabelText('不透明度（%）');
+  await act(async()=>{fireEvent.change(input,{target:{value:'40'}});fireEvent.blur(input);await ref.current!.flush();});
+  view.rerender(element());
+  expect(visual()?.propertyKeyframes?.opacity).toHaveLength(2);
+  frame=20;
+  view.rerender(element());
+  expect(view.getByLabelText('不透明度（%）')).toHaveProperty('value','70');
+  await click(clock());
+  await click(within(view.getByRole('alertdialog',{name:'不透明度のキーフレームを削除'})).getByRole('button',{name:'キャンセル'}));
+  expect(visual()?.propertyKeyframes?.opacity).toHaveLength(2);
+  await click(clock());
+  await click(within(view.getByRole('alertdialog',{name:'不透明度のキーフレームを削除'})).getByRole('button',{name:'点を削除'}));
+  view.rerender(element());
+  expect(visual()?.propertyKeyframes).toBeUndefined();
+  expect(visual()?.opacity).toBeCloseTo(.7);
+  expect(clock().getAttribute('aria-pressed')).toBe('false');
+});
+
+it('再生中の時計印・キーフレームのある値の変更は、押した時の今の位置（readFrame）に点を書く（表示の frame は 1 秒に数回しか変わらない）',async()=>{
+  let doc=fixture(),live=30;
+  const ref=createRef<NativeInspectorHandle>();
+  const element=()=><TrackNumberFields.Provider value={true}><NativeInspector ref={ref} projectId="fixture"
+    document={doc} readDocument={()=>doc} frame={10} readFrame={()=>live} onSeek={()=>{}} selected={['video']} disabled={false} groupOpen={{'video:place':true}}
+    bypassLut={false} onBypass={()=>{}} onCommand={async command=>{
+      if(command.type!=='update-clip')throw new Error('Expected a clip update');
+      doc=applySequenceCommand(doc,command);
+      return true;
+    }} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/></TrackNumberFields.Provider>;
+  const view=render(element());
+  const visual=()=>doc.clips.find(clip=>clip.id==='video')!.visual;
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'不透明度の時計印'}));await ref.current!.flush();});
+  expect(visual()?.propertyKeyframes?.opacity).toEqual([{frame:r(30),value:{opacity:1}}]);
+  view.rerender(element());
+  live=50;
+  const input=view.getByLabelText('不透明度（%）');
+  await act(async()=>{fireEvent.change(input,{target:{value:'40'}});fireEvent.blur(input);await ref.current!.flush();});
+  expect(visual()?.propertyKeyframes?.opacity?.map(key=>key.frame)).toEqual([r(30),r(50)]);
+});
+
+it('selects an upper matte track by its stable ID, changes the basis and can remove it',async()=>{
+  let doc=fixture();
+  doc.clips=doc.clips.filter(clip=>clip.trackId!=='v2');
+  const getVisual=()=>doc.clips.find(clip=>clip.id==='video')!.visual;
+  const element=()=><TrackNumberFields.Provider value={true}><NativeInspector projectId="fixture"
+    document={doc} readDocument={()=>doc} frame={10} onSeek={()=>{}} selected={['video']} disabled={false} groupOpen={{'video:place':true}}
+    bypassLut={false} onBypass={()=>{}} onCommand={async command=>{
+      if(command.type!=='update-clip')throw new Error('Expected a clip update');
+      doc=applySequenceCommand(doc,command);
+      return true;
+    }} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/></TrackNumberFields.Provider>;
+  const view=render(element());
+  const choose=async(label:string,value:string)=>{
+    await act(async()=>{fireEvent.change(view.getByRole('combobox',{name:label}),{target:{value}});});
+    view.rerender(element());
+  };
+  expect(view.getAllByRole('option').some(option=>option.getAttribute('value')==='a1')).toBe(false);
+  await choose('トラックマット','v2');
+  expect(getVisual()?.trackMatte).toEqual({trackId:'v2',mode:'alpha'});
+  await choose('切り抜きの基準','luma');
+  expect(getVisual()?.trackMatte).toEqual({trackId:'v2',mode:'luma'});
+  await choose('トラックマット','');
+  expect(getVisual()?.trackMatte).toBeUndefined();
+});
+
 it.each(['telop','title','shape'] as const)('edits %s outer placement through the input queue without overwriting content or keys',async kind=>{
   const content:ClipContent=kind==='telop'?{kind,textMode:'free',data:{text:'文字',position:{x:0,y:-.5},scale:.6}}
     :kind==='title'?{kind,data:{text:'タイトル'},style:{top:10,left:20,fontSize:32}}
@@ -23,8 +206,9 @@ it.each(['telop','title','shape'] as const)('edits %s outer placement through th
   let release!:()=>void;const first=new Promise<void>(done=>{release=done;}),commands:NativeCommand[]=[];
   const dispatch=async(command:NativeCommand)=>{
     commands.push(command);if(commands.length===1)await first;
-    if(command.type!=='update-clip')throw new Error('Unexpected command');
-    doc={...doc,revision:doc.revision+1,clips:doc.clips.map(clip=>clip.id===command.clipId?{...clip,...command.patch}:clip)};
+    if(command.type!=='update-clip'||!command.patch.visual)throw new Error('Unexpected command');
+    const visual=command.patch.visual;
+    doc={...doc,revision:doc.revision+1,clips:doc.clips.map(clip=>clip.id===command.clipId?{...clip,visual}:clip)};
     return true;
   };
   const ref=createRef<NativeInspectorHandle>();

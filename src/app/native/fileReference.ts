@@ -3,8 +3,20 @@ import type {TransferProgress} from '../components/TaskProgress';
 import {NativeApiError} from './api';
 
 export type FileReference={path:string;expectedFingerprint:string};
+export type DesktopProjectRoot = {path: string; recent: string[]; status: 'available' | 'missing' | 'unreadable' | 'unresponsive'};
+export type UnavailableMediaRoot = {key: string; path: string; label: string; reason: string};
 declare global {
-  interface Window { harnessDesktop?: {getPathForFile(file:File):string}; }
+  interface Window { harnessDesktop?: {
+    getPathForFile(file:File):string;
+    editorPainted?():void;
+    setWindowTheme?(theme:'light'|'dark',preference?:'system'|'light'|'dark'):void;
+    setWindowGlass?(glass:boolean):void;
+    projectRoot?(): Promise<DesktopProjectRoot | null>;
+    changeProjectRoot?(path?: string): Promise<string | undefined>;
+    chooseMediaRoot?(): Promise<{path?: string; error?: string} | undefined>;
+    unavailableMediaRoots?(): Promise<UnavailableMediaRoot[]>;
+    removeMediaRoot?(key: string): Promise<string | undefined>;
+  }; }
 }
 export function desktopFilePath(file:File):string {
   if(typeof window==='undefined')return '';

@@ -32,10 +32,18 @@ export interface LegacyMigrationInput {
   assets: SequenceAsset[];
   bindings: LegacyAssetBindings;
   sourceFingerprint: string;
+  /** 読めないため移行から外した画像（旧形式の public/images 以下）。元のファイルと旧データは書き換えない。 */
+  skippedImages?: readonly { id: number; file: string }[];
 }
 export interface LegacyMigrationResult {
   document: SequenceDocument;
   notices: string[];
+  /** 読めないため外した画像。画面はこれだけを利用者へ知らせる（ほかの notices は従来どおり記録だけ）。 */
+  skippedImages?: { id: number; file: string }[];
+}
+/** 読めない画像を外した時の知らせ。サーバーの notices と画面の通知で同じ文を使う。 */
+export function skippedImageNotice(file: string): string {
+  return `画像「images/${file}」は読み取れないため、外して移行しました。元の画像と旧形式のデータは消さずに残しています`;
 }
 const overlapKind = (kind: SceneTransitionKind, direction = 'left'): TransitionKind => {
   if (kind === 'crossfade') return 'crossfade';
@@ -46,6 +54,10 @@ const overlapKind = (kind: SceneTransitionKind, direction = 'left'): TransitionK
 /** Converts the current visible edit once, retaining source files and renderer assets. */
 export function migrateLegacySequence(input: LegacyMigrationInput): LegacyMigrationResult {
   const project = input.project, timeline = buildLegacyMainTimeline(project), model = timeline.model, notices: string[] = [];
+  // 読めなかった画像は、その画像の表示だけを作らずに移行を続ける。元のファイルは触らない。
+  const skippedImageIds = new Set((input.skippedImages ?? []).map(image => image.id));
+  for (const image of input.skippedImages ?? []) notices.push(skippedImageNotice(image.file));
+  const images = model.images.filter(image => !skippedImageIds.has(image.id));
   const fps = rationalFromDecimal(project.videoConfig.fps);
   const byId = new Map(input.assets.map(a => [a.id, a]));
   const asset = (id: string | undefined, kind: SequenceAsset['kind']): SequenceAsset => {
@@ -64,10 +76,10 @@ export function migrateLegacySequence(input: LegacyMigrationInput): LegacyMigrat
     ...(project.scriptDocument ? {scriptDocument:structuredClone(project.scriptDocument)} : {}),
     ...(main ? {legacy: { sourceFingerprint: input.sourceFingerprint, primaryAssetId: main.id, originalEndFrame: model.durationInFrames }} : {}),
   };
-  if (model.telops.length || model.images.length) {
+  if (model.telops.length || images.length) {
     document.rendering = { telopBottomOffset: model.telopBottomOffset, telopFontSize: project.videoConfig.telopFontSize ?? null };
     if (model.telops.length) document.rendering.telopComponentAssetId = asset(input.bindings.telopComponent, 'component').id;
-    if (model.images.length) document.rendering.imageComponentAssetId = asset(input.bindings.imageComponent, 'component').id;
+    if (images.length) document.rendering.imageComponentAssetId = asset(input.bindings.imageComponent, 'component').id;
   }
   const clock = (duration: number, offset = 0) => ({ offset: rationalFromDecimal(offset), rate: rational(1), duration: rational(Math.max(1, duration)) });
   const visual = (layout: MainLayout = DEFAULT_MAIN_LAYOUT, opacity = 1): NonNullable<SequenceClip['visual']> => ({ layout: structuredClone(layout), opacity, keyframes: [] });
@@ -147,7 +159,7 @@ export function migrateLegacySequence(input: LegacyMigrationInput): LegacyMigrat
     return compareTime(start, end) < 0 ? [{ id: `word-${index}`, text: word.text, start, end }] : [];
   }) });
 
-  appendGroup(model.images.map(image => {
+  appendGroup(images.map(image => {
     const source = asset(input.bindings.images[image.id], 'image');
     return { id: `legacy-image-${image.id}`, name: source.name, trackId: '', startFrame: image.playbackStart, durationFrames: image.playbackEnd - image.playbackStart,
       clock: clock(image.playbackEnd - image.playbackStart), content: { kind: 'image' as const, assetId: source.id, style: image.type, legacyId: image.id },
@@ -243,5 +255,5 @@ export function migrateLegacySequence(input: LegacyMigrationInput): LegacyMigrat
     }), prefix, label, 'audio');
   }
   validateSequenceDocument(document);
-  return { document, notices: [...new Set(notices)] };
+  return { document, notices: [...new Set(notices)], ...(input.skippedImages?.length ? { skippedImages: [...input.skippedImages] } : {}) };
 }

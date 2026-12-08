@@ -1,4 +1,3 @@
-import { TARGET_CONFIRM_RECOVERY } from './aiFocus';
 export type EditorAgentRecoveryAction = 'retry_same_request' | 'fix_request' | 'read_current_state'
   | 'wait_then_revalidate' | 'open_editor' | 'inspect_run' | 'reconcile_result'
   | 'use_current_session' | 'contact_operator' | 'confirm_with_user';
@@ -33,12 +32,12 @@ interface ErrorRule {
 
 const RETRY_LOCK = '少し待ってから、同じ要求をそのまま再送してください。';
 const FIX_INPUT = '入力を修正し、現在の状態で再検証してください。';
-const READ_STATE = 'editor_readで現在の版と内容を取得し、変更案を作り直して再検証してください。';
+const READ_STATE = 'harness-editor video read で現在の版と内容を取得し、変更案を作り直して再検証してください。';
 const WAIT_STATE = '人の操作または進行中の処理が終わるのを待ち、現在の状態を取得して再検証してください。';
 const OPEN_EDITOR = '対象案件を編集画面で開き、接続完了後に現在の状態を取得してください。';
-const INSPECT_RUN = 'editor_runsで対象の実行結果を確認し、現在の状態に合わせて次の操作を選んでください。';
-const RECONCILE = 'editor_runsと編集画面の保存内容を確認し、人が結果を確定してから再開してください。';
-const CURRENT_SESSION = 'editor_projectsで現在の接続を取得し、そのsessionIdで状態を読み直してください。';
+const INSPECT_RUN = 'harness-editor video runs で対象の実行結果を確認し、現在の状態に合わせて次の操作を選んでください。';
+const RECONCILE = 'harness-editor video runs と編集画面の保存内容を確認し、人が結果を確定してから再開してください。';
+const CURRENT_SESSION = 'harness-editor projects で現在の接続を取得し、そのsessionIdで状態を読み直してください。';
 const OPERATOR = '同じ要求を自動再送せず、エディタの状態とローカルサーバーのログを確認してください。';
 
 /** Only codes emitted by the typed editor boundary may retain their public message. */
@@ -47,7 +46,7 @@ const RULES: Readonly<Record<string, ErrorRule>> = {
   INVALID_PAGE: { action: 'fix_request', message: FIX_INPUT, status: 400 },
   INVALID_RULE_REFERENCE: { action: 'fix_request', message: FIX_INPUT, status: 400 },
   INVALID_DELIVERY_GUARD: { action: 'fix_request', message: FIX_INPUT, status: 400 },
-  EDITOR_ROUTE_NOT_FOUND: { action: 'fix_request', message: '利用可能なeditor APIまたはMCP操作を確認してください。', status: 404 },
+  EDITOR_ROUTE_NOT_FOUND: { action: 'fix_request', message: '利用可能なeditor APIまたはharness-editorの命令（一覧は harness-editor agent-context）を確認してください。', status: 404 },
   EDITOR_METHOD_NOT_ALLOWED: { action: 'fix_request', message: 'この操作が受け付けるHTTP methodを確認してください。', status: 405 },
   LOCAL_REQUEST_REQUIRED: { action: 'contact_operator', message: '同じ端末のローカル接続から実行してください。', status: 403 },
   STORE_BUSY: { action: 'retry_same_request', message: RETRY_LOCK, retryable: true, status: 503 },
@@ -56,32 +55,37 @@ const RULES: Readonly<Record<string, ErrorRule>> = {
   EDITOR_OFFLINE: { action: 'open_editor', message: OPEN_EDITOR, status: 404 },
   EDITOR_NOT_READY: { action: 'open_editor', message: OPEN_EDITOR },
   EDITOR_UNAVAILABLE: { action: 'open_editor', message: OPEN_EDITOR },
-  NATIVE_EDITOR_REQUIRED: { action:'open_editor',message:'独自編集の案件を開き、editor_readで現在の編集画面を選んでください。' },
+  NATIVE_EDITOR_REQUIRED: { action:'open_editor',message:'独自編集の案件を開き、harness-editor video read で現在の編集画面を選んでください。' },
+  // 対象の案件の示し方（--project・--sessionId・本文の projectId。設計 3.2）。
+  TARGET_REQUIRED: { action: 'fix_request', message: '--project <案件の ID>（harness-editor context --request <番号> の request.projectId）を付けてください。', status: 400 },
+  TARGET_MISMATCH: { action: 'fix_request', message: '--project・--sessionId・編集案の projectId を、依頼の案件にそろえてください（--sessionId は省いてよい）。', status: 400 },
+  // 画面を開いていない案件へ、サーバーが入れられない時（利用者に案件を開いてもらう）。
+  FORMAT_CHANGE_NEEDS_EDITOR: { action: 'open_editor', message: '保存で文書の形式が変わるため、利用者の確認が要ります。理由を伝えて、利用者に案件を編集画面で開いてもらってください。' },
+  SCRIPT_EDIT_NEEDS_EDITOR: { action: 'open_editor', message: '台本の採用は編集画面で確かめてから入れます。利用者に案件を編集画面で開いてもらってください。' },
   NO_CHANGE: { action:'fix_request',message:'現在の編集内容を確認し、実際に変更する操作を指定してください。',status:400 },
-  PROJECT_NOT_FOUND: { action: 'fix_request', message: 'editor_projectsで案件IDを確認してください。', status: 404 },
-  RULE_NOT_FOUND: { action: 'fix_request', message: 'editor_preferencesで現在利用できるルールを確認してください。', status: 404 },
-  RUN_NOT_FOUND: { action: 'inspect_run', message: 'editor_runsで現在参照できるrunIdを確認してください。', status: 404 },
+  PROJECT_NOT_FOUND: { action: 'fix_request', message: 'harness-editor projects で案件IDを確認してください。', status: 404 },
+  EDIT_NOTES_UNAVAILABLE: { action: 'contact_operator', message: '編集指示を使える版か確認してください。', status: 404 },
+  RULE_NOT_FOUND: { action: 'fix_request', message: 'harness-editor preferences で現在利用できるルールを確認してください。', status: 404 },
+  RUN_NOT_FOUND: { action: 'inspect_run', message: 'harness-editor video runs で現在参照できるrunIdを確認してください。', status: 404 },
   SESSION_INVALID: { action: 'use_current_session', message: CURRENT_SESSION },
   STALE_HEARTBEAT: { action: 'use_current_session', message: CURRENT_SESSION },
   SESSION_OWNERSHIP_CONFLICT: { action: 'use_current_session', message: CURRENT_SESSION },
   HEARTBEAT_CONFLICT: { action: 'use_current_session', message: CURRENT_SESSION },
   CLAIM_MISMATCH: { action: 'use_current_session', message: CURRENT_SESSION },
-  MCP_SESSION_EXPIRED: { action: 'use_current_session', message: 'MCP接続を初期化し直してから、現在の状態を取得してください。', status: 404 },
-  MCP_SESSION_REQUIRED: { action: 'use_current_session', message: 'MCP接続をinitializeしてから操作を実行してください。', status: 400 },
   HUMAN_BUSY: { action: 'wait_then_revalidate', message: WAIT_STATE },
   UNSAVED_CHANGES: { action: 'wait_then_revalidate', message: WAIT_STATE },
   SAVE_IN_PROGRESS: { action: 'wait_then_revalidate', message: WAIT_STATE },
   PROJECT_BUSY: { action: 'wait_then_revalidate', message: `${INSPECT_RUN} ${WAIT_STATE}` },
   REVISION_CONFLICT: { action: 'read_current_state', message: READ_STATE },
-  SOURCE_REFERENCE_REQUIRED: { action:'read_current_state',message:'editor_readのreferenceを変更案へそのまま含め、素材と使用箇所を指定してください。' },
+  SOURCE_REFERENCE_REQUIRED: { action:'read_current_state',message:'harness-editor video read のreferenceを変更案へそのまま含め、素材と使用箇所を指定してください。' },
   SOURCE_REFERENCE_CONFLICT: { action:'read_current_state',message:READ_STATE },
   SOURCE_OCCURRENCE_UNAVAILABLE: { action:'read_current_state',message:'対象の原音が有効か編集画面で確認し、現在の状態を取得してください。' },
-  AMBIGUOUS_SOURCE_OCCURRENCE: { action:'read_current_state',message:'対象の素材・使用箇所をeditor_readで確認し、referenceを明示してください。' },
+  AMBIGUOUS_SOURCE_OCCURRENCE: { action:'read_current_state',message:'対象の素材・使用箇所を harness-editor video read で確認し、referenceを明示してください。' },
   NATIVE_SCRIPT_REVIEW_REQUIRED: { action:'inspect_run',message:'独自編集画面の台本採用は現在未対応です。既存の採用記録を別の編集操作へ読み替えないでください。' },
   CONTENT_CONFLICT: { action: 'read_current_state', message: READ_STATE },
   RANGE_CONFLICT: { action: 'read_current_state', message: READ_STATE },
   TARGET_NOT_FOUND: { action: 'read_current_state', message: READ_STATE },
-  PROJECT_MISMATCH: { action: 'read_current_state', message: '対象案件を開き、editor_readで現在の状態を取得してください。' },
+  PROJECT_MISMATCH: { action: 'read_current_state', message: '対象案件を開き、harness-editor video read で現在の状態を取得してください。' },
   SAVED_STATE_MISMATCH: { action: 'read_current_state', message: READ_STATE },
   OPERATION_CONFLICT: { action: 'inspect_run', message: `${INSPECT_RUN} 別の内容には新しいoperationIdを使用してください。` },
   RECONCILIATION_REQUIRED: { action: 'reconcile_result', message: RECONCILE },
@@ -107,12 +111,11 @@ const RULES: Readonly<Record<string, ErrorRule>> = {
   CANCELLED_BEFORE_START: { action: 'inspect_run', message: INSPECT_RUN },
   CANCELLED_BEFORE_APPLY: { action: 'inspect_run', message: INSPECT_RUN },
   CANCELLED_AFTER_APPLY: { action: 'inspect_run', message: `${INSPECT_RUN} 適用済みの内容は必要に応じて人がUndoしてください。` },
-  IMPORT_PATH_NOT_ALLOWED: { action: 'fix_request', message: '許可された場所（外付け・デスクトップ・ダウンロード・ムービー）にある動画を指定してください。', status: 403 },
+  IMPORT_PATH_NOT_ALLOWED: { action: 'fix_request', message: '素材を選ぶ画面に表示されている場所か、そこで追加した場所にある動画を指定してください。', status: 403 },
   IMPORT_INVALID: { action: 'fix_request', message: FIX_INPUT, status: 400 },
-  IMPORT_NOT_FOUND: { action: 'inspect_run', message: 'editor_import_runsで現在の取り込みを確認してください。', status: 404 },
-  IMPORT_FINISHED: { action: 'inspect_run', message: 'editor_import_runsで束の段を確認してください。配置済みの取り込みは人がUndoで戻します。' },
+  IMPORT_NOT_FOUND: { action: 'inspect_run', message: 'harness-editor video import-runs で現在の取り込みを確認してください。', status: 404 },
+  IMPORT_FINISHED: { action: 'inspect_run', message: 'harness-editor video import-runs で束の段を確認してください。配置済みの取り込みは人がUndoで戻します。' },
   IMPORT_SPEED_REGISTERED: { action: 'fix_request', message: '速度を設定した案件のメインには取り込めません。理由を人に伝え、同じ要求を再送しないでください。', status: 409 },
-  TARGET_NOT_REQUESTED: { action: 'confirm_with_user', message: TARGET_CONFIRM_RECOVERY, status: 409 },
 };
 
 const INTERNAL_ERROR = 'AI編集の処理に失敗しました';
@@ -136,7 +139,7 @@ export function editorAgentIdentifiers(input: EditorAgentIdentifiers): EditorAge
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
-/** Pick public IDs from HTTP/MCP input without ever copying credentials or delivery tokens. */
+/** Pick public IDs from HTTP/command input without ever copying credentials or delivery tokens. */
 export function editorAgentRequestIdentifiers(input: unknown): EditorAgentIdentifiers {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
   const record = input as Record<string, unknown>;

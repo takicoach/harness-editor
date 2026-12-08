@@ -9,6 +9,7 @@ import {
   isVersionAtLeast, parseVersion, checkToolVersion, clearToolCache, CANDIDATE_TIMEOUT_MS,
 } from './aiToolBin';
 import { AI_TOOLS } from './aiTools';
+import { legacyManagedBin, managedBin, managedVersionDir, writeCurrent } from './managedTools';
 
 // findTool/checkToolVersion のキャッシュ効果テスト用（Minor 1）: 注入時は
 // キャッシュを迂回する仕様になったため、既定経路（注入無し）でキャッシュが効くことを
@@ -69,19 +70,9 @@ describe('findTool', () => {
       const bin = join(binDir, process.platform === 'win32' ? 'claude.cmd' : 'claude');
       writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 });
       const loc = await findTool(AI_TOOLS.claude, { editorDir: dir, which: async () => null, knownDirs: [], loginShell: async () => null });
-      expect(loc?.source).toBe('managed');
+      // 旧の共用の置き場（今の利用者の Claude Code）。入れ直さなくても見つかり続ける。
+      expect(loc?.source).toBe('managed-legacy');
       expect(loc?.file).toBe(bin);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
-
-  it('installPackage が null のツール（codex）は管理ディレクトリを探さない', async () => {
-    const dir = makeEditorDir();
-    try {
-      const binDir = join(managedRuntimeDir(dir), 'node_modules', '.bin');
-      mkdirSync(binDir, { recursive: true });
-      const bin = join(binDir, process.platform === 'win32' ? 'codex.cmd' : 'codex');
-      writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 });
-      expect(await findTool(AI_TOOLS.codex, { editorDir: dir, which: async () => null, knownDirs: [], loginShell: async () => null })).toBeNull();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -166,6 +157,19 @@ describe('resolveToolForPty の差し替えゲート', () => {
       expect(
         await resolveToolForPty(AI_TOOLS.codex, dir, { SME_CLAUDE_BIN: fake, VITEST: '1' }, { which: async () => null, knownDirs: [], loginShell: async () => null }),
       ).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('antigravity は SME_AGY_BIN を見る（ほかの差し替え口では差し替わらない）。ゲート外では本物を探しに行く', async () => {
+    const dir = makeEditorDir();
+    try {
+      const fake = join(dir, 'fake-agy.mjs');
+      writeFileSync(fake, '');
+      expect((await resolveToolForPty(AI_TOOLS.antigravity, dir, { SME_AGY_BIN: fake, VITEST: '1' }))?.source).toBe('test-override');
+      const none = { which: async () => null, knownDirs: [], loginShell: async () => null, bypassCache: true };
+      expect(await resolveToolForPty(AI_TOOLS.antigravity, dir, { SME_CODEX_BIN: fake, VITEST: '1' }, none)).toBeNull();
+      // tests/fixtures の外の偽物は、VITEST でなければ使わない（本物の起動経路へ差し替えを漏らさない）。
+      expect(await resolveToolForPty(AI_TOOLS.antigravity, dir, { SME_AGY_BIN: fake }, none)).toBeNull();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -269,7 +273,7 @@ describe('checkToolVersion', () => {
 
   it('minVersion が null のツールは常に ok（--version を実行しない）', async () => {
     let called = false;
-    expect(await checkToolVersion(AI_TOOLS.claude, loc, { exec: async () => { called = true; return ''; } }))
+    expect(await checkToolVersion({ ...AI_TOOLS.claude, minVersion: null }, loc, { exec: async () => { called = true; return ''; } }))
       .toEqual({ ok: true });
     expect(called).toBe(false);
   });
@@ -690,5 +694,105 @@ describe('findTool の in-flight（T24 Minor: finally のガード）', () => {
     vi.stubEnv('HARNESS_MANAGED_AI_DIR', '/Users/x/Library/Application Support/Harness Editor/ai-tools');
     try { expect(managedRuntimeDir('/Applications/Harness Editor.app/Contents/Resources/runtime')).toBe('/Users/x/Library/Application Support/Harness Editor/ai-tools'); }
     finally { vi.unstubAllEnvs(); }
+  });
+});
+
+/**
+ * 計画 B1 Task 2: 候補ごとに版を確かめ、最低の版より古い候補を飛ばす。
+ * 版の実行は exec の差し替えで返す（実物の claude・codex を起動しない）。
+ */
+describe('findTool の版の確かめ（古い候補を飛ばす）', () => {
+  let dir: string;
+  beforeEach(() => { dir = makeEditorDir(); vi.stubEnv('HARNESS_MANAGED_AI_DIR', ''); });
+  afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+
+  function exe(path: string): string {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, '#!/bin/sh\n'); chmodSync(path, 0o755);
+    return path;
+  }
+  /** 管理フォルダの今の版を作る（current.json と実行ファイル）。 */
+  function managed(tool: 'claude' | 'codex', version: string): string {
+    const bin = exe(managedBin(managedVersionDir(dir, tool, version), tool));
+    writeCurrent(dir, tool, version);
+    return bin;
+  }
+  /** 実行ファイルごとの --version の出力。載っていない物は失敗（版を読めない）。 */
+  function versions(map: Record<string, string>) {
+    return vi.fn(async (file: string, args: string[]) => {
+      expect(args).toEqual(['--version']);
+      const out = map[file];
+      if (out === undefined) throw new Error('no version');
+      return out;
+    });
+  }
+  const opts = (extra: Record<string, unknown>) => ({ editorDir: dir, knownDirs: [] as string[], loginShell: async () => null, ...extra });
+
+  it('PATH の物が古く管理フォルダの物が新しい時は、管理フォルダを採る', async () => {
+    const onPath = exe(join(dir, 'path', 'claude')), bin = managed('claude', '2.1.230');
+    const loc = await findTool(AI_TOOLS.claude, opts({ which: async () => onPath, exec: versions({ [onPath]: '2.1.100 (Claude Code)', [bin]: '2.1.230 (Claude Code)' }) }));
+    expect(loc).toMatchObject({ source: 'managed', file: bin });
+  });
+
+  it('PATH の物が最低の版以上なら、管理フォルダが新しくても PATH を採る', async () => {
+    const onPath = exe(join(dir, 'path', 'claude')), bin = managed('claude', '2.1.240');
+    const loc = await findTool(AI_TOOLS.claude, opts({ which: async () => onPath, exec: versions({ [onPath]: '2.1.220 (Claude Code)', [bin]: '2.1.240 (Claude Code)' }) }));
+    expect(loc).toMatchObject({ source: 'path', file: onPath });
+  });
+
+  it('全部が古い時は、最初に見つかった候補を返す（呼び出し側が「古い」と出す）', async () => {
+    const onPath = exe(join(dir, 'path', 'codex')), bin = managed('codex', '0.140.0');
+    const loc = await findTool(AI_TOOLS.codex, opts({ which: async () => onPath, exec: versions({ [onPath]: 'codex-cli 0.100.0', [bin]: 'codex-cli 0.140.0' }) }));
+    expect(loc).toMatchObject({ source: 'path', file: onPath });
+  });
+
+  it('版を読めない PATH の物は採る（今の「確認できない」の扱いを変えない）', async () => {
+    const onPath = exe(join(dir, 'path', 'claude')), bin = managed('claude', '2.1.230');
+    const loc = await findTool(AI_TOOLS.claude, opts({ which: async () => onPath, exec: versions({ [bin]: '2.1.230 (Claude Code)' }) }));
+    expect(loc).toMatchObject({ source: 'path', file: onPath });
+  });
+
+  it('Codex でも管理フォルダを見る', async () => {
+    const bin = managed('codex', '0.150.0');
+    const loc = await findTool(AI_TOOLS.codex, opts({ which: async () => null, exec: versions({ [bin]: 'codex-cli 0.150.0' }) }));
+    expect(loc).toMatchObject({ source: 'managed', file: bin, path: bin });
+  });
+
+  it('旧の共用の置き場の Claude Code を見つける（新しい形の今の版が無い時）', async () => {
+    const legacy = exe(legacyManagedBin(dir, 'claude'));
+    const loc = await findTool(AI_TOOLS.claude, opts({ which: async () => null, exec: versions({ [legacy]: '2.1.220 (Claude Code)' }) }));
+    expect(loc).toMatchObject({ source: 'managed-legacy', file: legacy });
+  });
+
+  it('管理フォルダの今の版を、旧の共用の置き場より先に見る', async () => {
+    const legacy = exe(legacyManagedBin(dir, 'claude')), bin = managed('claude', '2.1.230');
+    const loc = await findTool(AI_TOOLS.claude, opts({ which: async () => null, exec: versions({ [legacy]: '2.1.220 (Claude Code)', [bin]: '2.1.230 (Claude Code)' }) }));
+    expect(loc).toMatchObject({ source: 'managed', file: bin });
+  });
+
+  it('current.json が指す版のフォルダが無い時は飛ばす', async () => {
+    writeCurrent(dir, 'claude', '2.1.230');
+    const legacy = exe(legacyManagedBin(dir, 'claude'));
+    const loc = await findTool(AI_TOOLS.claude, opts({ which: async () => null, exec: versions({ [legacy]: '2.1.220 (Claude Code)' }) }));
+    expect(loc).toMatchObject({ source: 'managed-legacy', file: legacy });
+    rmSync(legacy);
+    clearToolCache();
+    expect(await findTool(AI_TOOLS.claude, opts({ which: async () => null, exec: versions({}) }))).toBeNull();
+  });
+
+  it('古い PATH の後は、ログインシェルの物も確かめる（同じ実行ファイルは 2 回確かめない）', async () => {
+    const onPath = exe(join(dir, 'path', 'claude')), viaShell = exe(join(dir, 'shell', 'claude'));
+    const exec = versions({ [onPath]: '2.1.100 (Claude Code)', [viaShell]: '2.1.230 (Claude Code)' });
+    const loc = await findTool(AI_TOOLS.claude, { editorDir: dir, knownDirs: [join(dir, 'path')], which: async () => onPath, loginShell: async () => viaShell, exec });
+    expect(loc).toMatchObject({ source: 'login-shell', file: viaShell });
+    expect(exec.mock.calls.map(c => c[0])).toEqual([onPath, viaShell]);
+  });
+
+  it('最低の版が無い道具は版を確かめない（最初の候補を採る）', async () => {
+    const onPath = exe(join(dir, 'path', 'codex'));
+    const exec = versions({});
+    const loc = await findTool({ ...AI_TOOLS.codex, minVersion: null }, opts({ which: async () => onPath, exec }));
+    expect(loc).toMatchObject({ source: 'path' });
+    expect(exec).not.toHaveBeenCalled();
   });
 });

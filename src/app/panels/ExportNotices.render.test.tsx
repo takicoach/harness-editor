@@ -7,7 +7,7 @@
  * H-3 以前は Toolbar が書き出し帯の中に絶対配置で持っていた（Toolbar.render.test.ts の
  * 「Toolbar — fastCutFallbackNotice」）。置き場をツールバー直下のバナー枠へ移したので、
  * 同じ検証をここへ移設し、**同時表示・当たり判定・ツールチップ**の 3 点を足した
- * （幾何（重なり）の検査は jsdom にレイアウトが無いため e2e: tests/render-button.spec.ts）。
+ * （幾何（重なり）の検査は jsdom にレイアウトが無いため e2e で見ていた: 旧 tests/render-button.spec.ts。2026-10-15 に退役）。
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { createElement } from 'react';

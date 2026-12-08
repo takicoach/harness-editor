@@ -1,3 +1,5 @@
+import { formatTimecode } from '../../shared/timecode';
+
 /**
  * ドラッグ中に掴んだ位置の上へ出す小さな札。時刻と移動量を出す。
  * legacy の `src/app/timeline/DragTooltip.tsx` を native の座標系（px 直指定）へ移植したもの。
@@ -12,9 +14,9 @@ export function dragTooltipText(frame:number,originFrame:number,fps:number):{clo
   return {clock,delta:`${sign}${absFrames}f（${deltaFrames===0||fps<=0?'':sign}${absSeconds.toFixed(2)}秒）`};
 }
 
-export function NativeDragTooltip({frame,originFrame,fps,left,top}:{frame:number;originFrame:number;fps:number;left:number;top:number}) {
+export function NativeDragTooltip({frame,originFrame,fps,left,top,dropFrame}:{frame:number;originFrame:number;fps:number;left:number;top:number;dropFrame?:boolean}) {
   const {clock,delta}=dragTooltipText(frame,originFrame,fps);
   return <div className="native-drag-tooltip" aria-hidden="true" style={{left,top}}>
-    <span>{clock}</span><span className="native-drag-tooltip-delta">{delta}</span>
+    <span>{dropFrame ? formatTimecode(frame,fps,true) : clock}</span><span className="native-drag-tooltip-delta">{delta}</span>
   </div>;
 }

@@ -15,7 +15,7 @@ export function ThumbnailExportControl({ projectId, session, exporter, pageId }:
     {running ? <>
       <TaskProgress label={progress} compact />
       <button type="button" className="btn-ghost" onClick={exporter.cancel}>取り消す</button>
-    </> : <button type="button" className="btn-primary" disabled={!session.state || !pageId || session.phase !== 'ready'} onClick={() => void exporter.start('png', pageId)}>PNG で書き出し</button>}
+    </> : <button type="button" className="btn-primary" data-steel-primary disabled={!session.state || !pageId || session.phase !== 'ready'} onClick={() => void exporter.start('png', pageId)}>PNG で書き出し</button>}
     {status?.phase === 'complete' && status.fileName && <a className="native-thumbnail-export-link" href={thumbnailExportFileUrl(projectId, status.executionId)}
       download={status.fileName.split('/').pop()}>{status.fileName.split('/').pop()}</a>}
     {offer && status?.bytes !== undefined && <div className="native-notice native-thumbnail-export-offer" role="alert">

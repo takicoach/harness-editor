@@ -93,3 +93,38 @@ it('sends one heartbeat at a time across a remounted effect, so a newer number n
   expect(maxInFlight).toBe(1);
   expect(sent).toEqual([...sent].sort((a,b)=>a-b));
 });
+
+it('cancels the heartbeat at pagehide and reconnects when the same page is restored',async()=>{
+  const sendBeacon=vi.fn(()=>true);
+  vi.stubGlobal('navigator',{sendBeacon});
+  let interrupted:RequestInit|undefined;
+  let rejectHeartbeat!:(reason:Error)=>void;
+  const fetch=vi.fn()
+    .mockResolvedValueOnce(response({deliveries:[]}))
+    .mockImplementationOnce((_url:string,init:RequestInit)=>{
+      interrupted=init;
+      return new Promise((_resolve,reject)=>{rejectHeartbeat=reject;});
+    })
+    .mockResolvedValue(response({deliveries:[]}));
+  vi.stubGlobal('fetch',fetch);
+  const {result}=renderHook(()=>useEditorAgentConnection(bridge(),'project-a',vi.fn()));
+  await act(async()=>{});
+  expect(result.current.connection).toBe('connected');
+  await act(async()=>{await vi.advanceTimersByTimeAsync(2000);});
+  expect(interrupted?.signal?.aborted).toBe(false);
+
+  await act(async()=>{
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    rejectHeartbeat(new TypeError('Failed to fetch'));
+  });
+  expect(interrupted?.signal?.aborted).toBe(true);
+  expect(sendBeacon).toHaveBeenCalledWith('/api/editor/disconnect',expect.any(Blob));
+  expect(console.warn).not.toHaveBeenCalled();
+  expect(result.current.transportError).toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(2000);});
+  expect(fetch).toHaveBeenCalledTimes(2);
+
+  await act(async()=>{window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(result.current.readySnapshot).toEqual({projectId:'project-a',revision:'r1'});
+});

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { avcCodec, CANVAS_KEY_FRAME_INTERVAL, CANVAS_QUANTIZER, canvasEncoderArguments, canvasEncoderConfig, canvasExportUnavailable } from './exportCanvasSupport';
+import { avcCodec, CANVAS_KEY_FRAME_INTERVAL, CANVAS_QUANTIZER, canvasEncoderArguments, canvasEncoderConfig, canvasExportUnavailable, resolveExportEngine } from './exportCanvasSupport';
 
 const mac = { platform: 'darwin' as const, arch: 'arm64' };
 it('allows the canvas engine only on Apple silicon at the full resolution, with the reason in Japanese otherwise', () => {
@@ -49,4 +49,15 @@ it('muxes the H.264 stream without re-encoding, stamps frame n at n × den/num a
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-color_range', 'tv',
     '-c:a', 'aac', '-b:a', '192k', '-movie_timescale', '48000', '-movflags', '+faststart', '-y', '/tmp/out.mp4']);
   expect(canvasEncoderArguments({ fps: { num: 25, den: 1 }, audioFile: 'a', output: 'o' })).toContain('h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1,setts=ts=N*1/25/TB:duration=1/25/TB');
+});
+
+const hd = { resolution: { width: 1920, height: 1080 }, fps: { num: 30, den: 1 } };
+it('chooses the engine: by default canvas where it can run, else the screenshot path; a named engine is kept (screenshot as no key)', () => {
+  const full = { resolution: 'full' as const, quality: 'high' as const };
+  expect(resolveExportEngine(full, hd, mac)).toEqual({ ...full, engine: 'canvas' });
+  expect(resolveExportEngine({ ...full, resolution: '1080p' }, hd, mac)).toEqual({ resolution: '1080p', quality: 'high' });
+  expect(resolveExportEngine(full, hd, { platform: 'darwin', arch: 'x64' })).toEqual(full);
+  expect(resolveExportEngine(full, { resolution: { width: 16384, height: 16384 }, fps: { num: 30, den: 1 } }, mac)).toEqual(full);
+  expect(resolveExportEngine({ ...full, engine: 'screenshot' }, hd, mac)).toEqual(full);
+  expect(resolveExportEngine({ ...full, engine: 'canvas' }, hd, { platform: 'win32', arch: 'x64' })).toEqual({ ...full, engine: 'canvas' });
 });

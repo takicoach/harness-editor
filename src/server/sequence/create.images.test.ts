@@ -27,7 +27,7 @@ describe('複数の画像を1回で確定する（設計 M3・M3b）', () => {
       image('1-縦.png', samples.portraitPng), image('2-赤.png', samples.red), image('3-縦の再掲.png', samples.portraitPng)] });
     const doc = new SequenceStore(join(root, id)).load()!.document;
     expect(doc).toMatchObject({ fps: { num: 30, den: 1 }, resolution: { width: 1080, height: 1920 }, sequenceEndFrame: 450 });
-    expect(doc.assets).toHaveLength(2);
+    expect(doc.assets.filter((asset) => asset.kind !== 'component')).toHaveLength(2);
     expect(doc.clips.map((clip) => [clip.name, clip.startFrame, clip.durationFrames])).toEqual([['1-縦.png', 0, 150], ['2-赤.png', 150, 150], ['3-縦の再掲.png', 300, 150]]);
     expect(doc.clips[0]!.content).toEqual(doc.clips[2]!.content);
     // 画像はいつもコピー（設計 M3e）。管理フォルダに素材2件とその台帳だけ。

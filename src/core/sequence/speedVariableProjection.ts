@@ -1,21 +1,22 @@
 import {SequenceError} from './errors';
-import {type SequenceDocument,type SequenceClip} from './model';
 import {phasePoint,phaseInverse} from './speedTopologyProjection';
 import {roundSpeedTime} from './speedTimeMap';
 import {addTime,subtractTime,divideTime,compareTime,rational,type Rational} from './time';
-import type {DocumentSpeedProjection} from './speedCaptionLedger';
+import type {DocumentSpeedProjection,SpeedBasisProvider,SpeedBasisState} from './speedBasisProjection';
+import {projectionSequenceEnd} from './speedProjection';
+import type {SpeedGeometryOptions} from './speedTimeMap';
 const zero=rational(0);
 function fail(message:string,ids:string[]=[]):never{throw new SequenceError('INVALID_RANGE',message,ids);}
 const safe=(v:number)=>{if(!Number.isSafeInteger(v)||v<0)return fail('速度変更後の表示時刻を保存できません');return v;};
 /** Saved evaluation lineage and projection-rate partitions are separate concerns.
  * No rounded current clip position/source/clock is used to construct this map. */
-export function variableSpeedProjection(doc:SequenceDocument):DocumentSpeedProjection {
+export function variableSpeedProjection(doc:SpeedBasisState,options:SpeedGeometryOptions={}):DocumentSpeedProjection {
  const speed=doc.speed!;
  const mains=doc.clips.filter(c=>c.speed?.kind==='main').sort((a,b)=>(a.speed?.kind==='main'?a.speed.order:0)-(b.speed?.kind==='main'?b.speed.order:0));
  if(!mains.length||speed.sequenceEndBasis.kind!=='main-offset')return fail('速度変更する主映像がありません');
  const mode=mains.some(c=>c.speed?.kind==='main'&&compareTime(c.speed.override??speed.globalRate,speed.globalRate)!==0)?'cumulative' as const:'absolute' as const;
- type Piece={clip:SequenceClip;offset:Rational;span:Rational;rate:Rational};
- type Group={root:SequenceClip;pieces:Piece[];extent:Rational;phase:Rational;virtual:number;gapStart:number;gapEnd:number;overlap:number;point:(x:Rational)=>number};
+ type Piece={clip:SpeedBasisProvider;offset:Rational;span:Rational;rate:Rational};
+ type Group={root:SpeedBasisProvider;pieces:Piece[];extent:Rational;phase:Rational;virtual:number;gapStart:number;gapEnd:number;overlap:number;point:(x:Rational)=>number};
  const groups:Group[]=[],byId=new Map<string,{group:Group;piece:Piece}>();let phase=zero;
  for(const c of mains){const s=c.speed!;if(s.kind!=='main')return fail('主映像の基準がありません',[c.id]);const owner=s.evaluationOwnerId??c.id;let g=groups.at(-1);
   if(!g||g.root.id!==owner){if(owner!==c.id)return fail('元時計の先頭ownerがありません',[c.id,owner]);if(s.runHead)phase=s.runHead.phase;if(s.structuralPlacement)phase=s.structuralPlacement.phase;
@@ -40,7 +41,7 @@ export function variableSpeedProjection(doc:SequenceDocument):DocumentSpeedProje
  let cursor=speed.originFrame;
  for(const [i,g] of groups.entries()){const s=g.root.speed!;if(s.kind!=='main')return fail('主基準が不正です');const gap=s.structuralPlacement?.gapFrames??s.runHead?.gapFrames??0;g.gapStart=cursor;
   if(s.overlapBefore){const prev=groups[i-1];if(!prev||mode!=='absolute'||gap||prev.pieces.some(p=>compareTime(p.rate,g.pieces[0]!.rate)!==0)||g.pieces.some(p=>compareTime(p.rate,g.pieces[0]!.rate)!==0))return fail('異なる速度を含む重なり転換には専用再結合が必要です',[prev?.root.id??'',g.root.id]);
-   g.overlap=Math.min(roundSpeedTime(divideTime(s.overlapBefore,g.pieces[0]!.rate)),Math.floor(Math.min(prev.point(prev.extent),g.point(g.extent))/2));if(g.overlap<=0)return fail('速度変更で転換が0フレームになります',[g.root.id]);
+   g.overlap=Math.min(roundSpeedTime(divideTime(s.overlapBefore,g.pieces[0]!.rate)),Math.floor(Math.min(prev.point(prev.extent),g.point(g.extent))/2));if(g.overlap<0||g.overlap===0&&!options.historicalPoints)return fail('速度変更で転換が0フレームになります',[g.root.id]);
   }
   g.gapEnd=safe(cursor+gap);g.virtual=g.gapEnd-g.overlap-(s.structuralPlacement?g.point(s.structuralPlacement.anchorStart):0);
   cursor=safe(g.virtual+g.point(s.structuralPlacement?.anchorEnd??g.extent));
@@ -48,7 +49,7 @@ export function variableSpeedProjection(doc:SequenceDocument):DocumentSpeedProje
  const get=(id:string)=>byId.get(id)??fail('速度の所有者がありません',[id]);
  const rootPoint=(id:string,x:Rational)=>{const {group:g}=get(id);return safe(g.virtual+g.point(x));};
  const entries=mains.map(c=>{const {group:g,piece:p}=get(c.id);return {ownerId:c.id,startFrame:rootPoint(c.id,p.offset),endFrame:rootPoint(c.id,addTime(p.offset,p.span)),gapStartFrame:c.id===g.root.id?g.gapStart:rootPoint(c.id,p.offset),gapEndFrame:c.id===g.root.id?g.gapEnd:rootPoint(c.id,p.offset),overlapBeforeFrames:c.id===g.root.id?g.overlap:0};});
- const mainEndFrame=entries.at(-1)!.endFrame,sequenceEndFrame=safe(mainEndFrame+speed.sequenceEndBasis.offsetFrames);
+ const mainEndFrame=entries.at(-1)!.endFrame,sequenceEndFrame=projectionSequenceEnd(mainEndFrame,speed.sequenceEndBasis.offsetFrames,options);
  const rootInverse=(id:string,frame:number)=>{const {group:g,piece:p}=get(id);if(!Number.isSafeInteger(frame))return fail('時刻は整数で指定してください',[id]);return phaseInverse(g.phase,frame-g.virtual-g.point(p.offset)+phasePoint(g.phase,p.offset,p.rate,mode),p.rate,mode);};
  return {family:'native-exact-v1',mode,entries,originFrame:speed.originFrame,mainEndFrame,sequenceEndFrame,phase:id=>get(id).group.phase,rootSpan:id=>get(id).group.extent,rootStart:id=>get(id).group.virtual,offset:id=>get(id).piece.offset,rate:id=>get(id).piece.rate,rootPoint,rootInverse,
   evaluationDelta(id){const {group:g,piece:p}=get(id);return phasePoint(g.phase,p.offset,p.rate,mode);},

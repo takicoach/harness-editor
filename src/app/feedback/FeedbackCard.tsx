@@ -1,3 +1,4 @@
+import { Icon } from '../Icon';
 import { useEffect, useId, useRef, useState } from 'react';
 import { FEEDBACK_TITLE, buildDraft, githubIssueUrl, mailtoUrl, prepareFeedbackText, type FeedbackEnvironment, type FeedbackScreen } from '../../shared/feedbackDraft';
 import { FEEDBACK_EMAIL, FEEDBACK_GITHUB_REPO } from '../../shared/feedbackTarget';
@@ -42,7 +43,7 @@ export function FeedbackCard({draft, onClose, email=FEEDBACK_EMAIL, githubRepo=F
   return <aside className="feedback-card" role="region" aria-labelledby={id}>
     <header>
       <h2 id={id}>ご意見・不具合を送る</h2>
-      <button type="button" className="btn btn-ghost" aria-label="ご意見ボックスを閉じる" onClick={onClose}>×</button>
+      <button type="button" className="btn btn-ghost" aria-label="ご意見ボックスを閉じる" data-tooltip="閉じる" onClick={onClose}><Icon name="x" /></button>
     </header>
     <label>何が起きましたか（任意）<input ref={firstField} value={comment} onChange={event=>changeComment(event.target.value)}/></label>
     <label>送られる内容<textarea rows={7} value={edited} onChange={event=>setEdited(event.target.value)}/></label>

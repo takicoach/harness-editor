@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { realpath as realpathAsync } from 'node:fs/promises';
+import { realpath as realpathAsync, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { HttpError } from './http';
 import { UnresponsiveFileError, unresponsiveReadMessage, watchedFs } from './sequence/fsWatch';
@@ -11,7 +11,7 @@ export function getProjectRoot(): string {
 
 /** path がちょうど root か root 配下に収まるかを文字列で判定する。 */
 export function isContained(path: string, root: string): boolean {
-  return path === root || path.startsWith(root + sep);
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 /**
@@ -45,6 +45,22 @@ export function resolveProjectDir(root: string, id: string): string {
 
 /** 外付けの回転待ちより長く、利用者が固まったと感じる前に案内を返せる長さ（browsePaths.ts の確認と同じ）。 */
 const PROJECT_DIR_UNRESPONSIVE_MS = 5000;
+
+export function unavailableProjectRoot() {
+  return new HttpError(409, 'プロジェクトの保存先を開けません。接続とアクセス許可を確認するか、「変える」から別のフォルダーを選んでください。', {
+    reason: 'PROJECT_ROOT_UNAVAILABLE',
+  });
+}
+
+export async function assertProjectRootAvailable(root: string): Promise<void> {
+  try {
+    const info = await watchedFs('stat', root, () => stat(root), {limitMs:PROJECT_DIR_UNRESPONSIVE_MS});
+    if (!info.isDirectory()) throw unavailableProjectRoot();
+  } catch (error) {
+    if (error instanceof UnresponsiveFileError) throw new HttpError(503, unresponsiveReadMessage(root));
+    throw unavailableProjectRoot();
+  }
+}
 
 /**
  * resolveProjectDir と同じ判定を、サーバーを止めずに行う。応答しないドライブでは limitMs で待つのをやめて 503 で断る

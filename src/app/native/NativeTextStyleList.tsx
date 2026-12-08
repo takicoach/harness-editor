@@ -115,7 +115,7 @@ export const NativeTextStyleList=forwardRef<TelopTemplateUpdateHandle,TextStyleL
   const prepare=async()=>{setPreparing(true);try{return await props.onPrepare();}finally{setPreparing(false);}};
   // 用意は利用者が押した時だけ。字幕を選ぶとこの一覧が出るので、自動で用意すると選択が編集になる（Undo と版が動き、AI の対象確認や監査の前提が崩れる）。
   if(props.preparation==='needs-builtin')return <div className="native-style-inline" role="region" aria-label="文字のスタイル">
-    <p className="native-subtle">この案件にテロップスタイルをまだ用意していません。標準の3種を用意できます。</p>
+    <p className="native-subtle">この案件にテロップスタイルをまだ用意していません。アプリに入っているテロップスタイルを、まとめてこの案件に入れられます。</p>
     <button type="button" className="native-text-button" disabled={props.disabled||preparing} onClick={()=>void prepare()}>テロップスタイルを用意する</button>
   </div>;
   // Codex P2: 取り込み字幕（preparation:'needs-project'）は currentAssetId がそのコンポーネント ID を

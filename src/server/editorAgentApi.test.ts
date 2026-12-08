@@ -33,6 +33,15 @@ async function connect() {
     dirty: false, saving: false, humanBusy: false, elements: [{ id: '1', text: 'before', sourceFrameRange: { start: 0, end: 30 } }] } });
 }
 describe('編集エージェントHTTP境界', () => {
+  it('通知のIDが空白だけなら400、前後の空白は除いて照合する', async () => {
+    expect((await connect()).status).toBe(200);
+    const claim=vi.spyOn(service,'claimWorkNotice');
+    const body={...identity,projectId:'a',workId:'placements'};
+    expect((await post('work-notice',{...body,noticeId:' \t '})).status).toBe(400);
+    expect(claim).not.toHaveBeenCalled();
+    expect((await post('work-notice',{...body,noticeId:'  window-notice  '})).status).toBe(200);
+    expect(claim).toHaveBeenCalledWith('a','placements','window-notice');
+  });
   it('不正なpaginationは400にし、改変や競合と区別する', async () => {
     expect((await connect()).status).toBe(200);
     for (const query of ['limit=0', 'limit=101', 'offset=-1', 'limit=not-a-number']) {

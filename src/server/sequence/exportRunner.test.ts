@@ -47,3 +47,14 @@ it('stops an encoder that is waiting for input promptly', async () => {
   encoder.kill(); await encoder.stop();
   expect(performance.now() - began).toBeLessThan(2000);
 });
+
+// The overlay export (trackRunner.ts) shares the surface and encoder. Its parameters join the drawing page
+// URL and its encoder failures carry its own label. The MP4 export passes neither and keeps the URL and the message.
+it('adds the overlay parameters to the drawing page URL and names the overlay encoder failure', async () => {
+  const { exportRenderPageUrl } = await import('./exportRunner');
+  expect(exportRenderPageUrl('http://h', { projectId: 'p', jobId: 'j', params: { base: 'export/interchange', layers: 'graphics', subtitles: '0' } }))
+    .toBe('http://h/native-render.html?id=p&job=j&base=export%2Finterchange&layers=graphics&subtitles=0');
+  expect(exportRenderPageUrl('http://h', { projectId: 'p', jobId: 'j' }, 8)).toBe('http://h/native-render.html?id=p&job=j&retain=8');
+  const overlay = startFrameEncoder(process.execPath, ['-e', "process.stderr.write('no prores\\n');process.exit(1)"], new AbortController().signal, '透過動画の符号化に失敗しました');
+  await expect(overlay.closed).rejects.toThrow(/^透過動画の符号化に失敗しました: no prores/);
+});

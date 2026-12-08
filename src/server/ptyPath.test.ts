@@ -8,6 +8,10 @@ describe('buildPtyPath', () => {
     expect(buildPtyPath('/usr/bin:/bin', '/Users/x/.local/bin/claude', '/opt/homebrew/bin/node', posix))
       .toBe('/Users/x/.local/bin:/opt/homebrew/bin:/usr/bin:/bin');
   });
+  it('追加のフォルダは一番前に置く（harness-editor コマンドの置き場）', () => {
+    expect(buildPtyPath('/usr/bin:/bin', '/Users/x/.local/bin/claude', '/opt/homebrew/bin/node', posix, ['/app/src/cli/bin']))
+      .toBe('/app/src/cli/bin:/Users/x/.local/bin:/opt/homebrew/bin:/usr/bin:/bin');
+  });
   it('既に PATH にある同じディレクトリは重複させず、先頭へ引き上げる', () => {
     expect(buildPtyPath('/usr/bin:/opt/homebrew/bin', '/opt/homebrew/bin/codex', '/opt/homebrew/bin/node', posix))
       .toBe('/opt/homebrew/bin:/usr/bin');

@@ -1,3 +1,4 @@
+import {editorProjectKey,placementReference} from './placementWork';
 import { z } from 'zod';
 import { validateScriptEditArtifact } from '../core/scriptEditArtifact';
 import { scriptEditModificationSchema, validateScriptEditModification } from '../core/scriptEditModification';
@@ -10,8 +11,8 @@ export const editorTextReferenceSchema = z.discriminatedUnion('kind', [
   z.object({ kind:z.literal('timeline'), startFrame:z.number().int().nonnegative().safe(), endFrame:z.number().int().positive().safe() }).strict(),
 ]);
 export const editorChangeSetSchema = z.object({
-  schemaVersion: z.literal(1), projectId: id, operationId: id, baseRevision: id,
-  sequence:nativeEditorEditSchema.optional(),
+  schemaVersion: z.literal(1), projectId: editorProjectKey, operationId: id, baseRevision: id,
+  sequence:nativeEditorEditSchema.optional(), work:placementReference.optional(),
   script: z.object({ judgmentId: id, artifact: z.unknown().transform((value, ctx) => {
     try { return validateScriptEditArtifact(value); }
     catch { ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_SCRIPT_EDIT: 台本案が不正です' }); return z.NEVER; }
@@ -23,6 +24,8 @@ export const editorChangeSetSchema = z.object({
     reference: editorTextReferenceSchema.optional(),
   }).strict()).max(100),
 }).strict().superRefine((input, ctx) => {
+  if(input.work && !input.sequence)
+    ctx.addIssue({code:'custom',message:'配置作業にはタイムラインの編集を指定してください'});
   if(input.sequence&&(input.script||input.changes.length!==0))ctx.addIssue({code:z.ZodIssueCode.custom,
     message:'INVALID_EDITOR_INPUT: タイムライン編集は字幕本文・台本案と別の操作として実行してください'});
   if (input.script) {
@@ -65,7 +68,7 @@ export function validateEditorTextTargets(context: EditorChangeContext, elements
   for (const change of request.changes) {
     const target = elements.find((element) => element.id === change.elementId);
     if (!target) throw new Error(`TARGET_NOT_FOUND: 字幕がありません: ${change.elementId}`);
-    if (target.referenceRequired && !change.reference) throw new Error('SOURCE_REFERENCE_REQUIRED: editor_readのreferenceを指定してください');
+    if (target.referenceRequired && !change.reference) throw new Error('SOURCE_REFERENCE_REQUIRED: harness-editor video read のreferenceを指定してください');
     if (change.reference && (!target.reference || JSON.stringify(change.reference) !== JSON.stringify(editorTextReferenceSchema.parse(target.reference))))
       throw new Error('SOURCE_REFERENCE_CONFLICT: 字幕の素材または使用箇所が変わっています');
     if (target.text !== change.before) throw new Error(`CONTENT_CONFLICT: 字幕が変更されています: ${change.elementId}`);

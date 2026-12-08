@@ -1,13 +1,14 @@
 /**
  * HelpModal — チュートリアル図鑑。横2ペイン（検索・カテゴリ・一覧 / 選択項目の詳細）で
- * 14項目を辞書的に閲覧できるモーダル。狭幅では1カラム・アコーディオン展開に畳む
+ * 項目を辞書的に閲覧できるモーダル。狭幅では1カラム・アコーディオン展開に畳む
  * （CSS の media query で切替・DOM は両方持って出し分ける）。
  */
+import { Icon } from '../Icon';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { HandoffFieldTable } from '../components/HandoffFieldTable';
 import { useFocusTrap } from '../useFocusTrap';
 import {
   HELP_CATEGORIES,
-  HELP_TOPICS,
   filterHelpTopics,
   indexOfTopic,
   nextTopicId,
@@ -16,6 +17,7 @@ import {
   type HelpCategory,
   type HelpTopic,
 } from './helpTopics';
+import { AVAILABLE_HELP_TOPICS as HELP_TOPICS } from './availableHelpTopics';
 import { loadSeenFeatures, markFeatureSeen, showNewBadge, type FeatureScope } from '../featureSeen';
 
 // 既読キーの名前空間。チュートリアル（tutorialSteps）と id が重なるため必ず分ける。
@@ -39,6 +41,10 @@ export interface HelpModalProps {
    * `hideTutorialRestart` の間はボタン自体を出さないため呼ばれない。 */
   onRestartTutorial: () => void;
   onFeedback?: () => void;
+  /** 作業画面の案内から開いたときだけ、最初に表示する図鑑の項目。 */
+  initialTopicId?: string;
+  trackLayout?: boolean;
+  returnFocusTo?: HTMLElement;
   /**
    * スポットライト型チュートリアルのない画面では再開ボタンを隠す。
    * 現在、製品コードの利用箇所は無い（2026-09-25 以降、新画面でも再開ボタンを出す）。prop とテストは残している。
@@ -48,11 +54,11 @@ export interface HelpModalProps {
 
 type CategoryFilter = HelpCategory | 'all';
 
-export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorialRestart = false }: HelpModalProps) {
+export function HelpModal({ onClose, onRestartTutorial, onFeedback, initialTopicId, returnFocusTo, hideTutorialRestart = false, trackLayout = false }: HelpModalProps) {
   const detailPaneRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryFilter>('all');
-  const [rawSelectedId, setSelectedId] = useState<string | null>(HELP_TOPICS[0]?.id ?? null);
+  const [rawSelectedId, setSelectedId] = useState<string | null>(initialTopicId ?? HELP_TOPICS[0]?.id ?? null);
   // 新機能バッジの既読集合。開いた時点の localStorage を初期値にし、以後は
   // 「ユーザーが項目を選んだら既読」でこの state を更新する（バッジがその場で消える）。
   const [seenFeatures, setSeenFeatures] = useState<ReadonlySet<string>>(() =>
@@ -70,7 +76,11 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
     setSeenFeatures((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
   }
 
-  const filtered = useMemo(() => filterHelpTopics(HELP_TOPICS, query, category), [query, category]);
+  const topics = useMemo(() => trackLayout ? HELP_TOPICS.map(topic => {
+    if (topic.trackDescription) return {...topic,description:topic.trackDescription};
+    return topic;
+  }) : HELP_TOPICS, [trackLayout]);
+  const filtered = useMemo(() => filterHelpTopics(topics, query, category), [topics, query, category]);
 
   // 検索・カテゴリ変更で選択中項目が絞り込み結果外になったら先頭へ寄せる。
   // state を effect で書き戻すと1フレーム分「選択なし」が見えるため、描画時にその場で解決する
@@ -122,17 +132,25 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
   }
 
   function renderDetail(topic: HelpTopic) {
+    const imageUrl = helpImageFor(topic.id);
     return (
       <>
-        <a key={topic.id} className="help-image-link" href={helpImageFor(topic.id)} target="_blank" rel="noreferrer"
+        {imageUrl && <a key={topic.id} className="help-image-link" href={imageUrl} target="_blank" rel="noreferrer"
           aria-label={`${topic.title}の画像を大きく表示`} title="クリックして画像を大きく表示">
-          <img className="help-img" src={helpImageFor(topic.id)} alt={topic.title} />
-        </a>
+          <img className="help-img" src={imageUrl} alt={topic.title} />
+        </a>}
         <div className="help-cap-row">
           <span className="help-cap">{topic.title}</span>
           <span className="help-detail-chip">{topic.category}</span>
         </div>
         <p className="help-desc">{topic.description}</p>
+        {topic.sections?.map(section => <section key={section.title} className="help-instruction">
+          <h3>{section.title}</h3>
+          {section.lines.map(line => <p className="help-desc" key={line}>{line}</p>)}
+        </section>)}
+        {topic.handoffTables?.length ? <div className="help-handoff-tables">
+          {topic.handoffTables.map(table => <HandoffFieldTable key={table.title} table={table} />)}
+        </div> : null}
         <div className="help-nav">
           <button
             type="button"
@@ -140,7 +158,7 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
             disabled={prevId === null}
             onClick={() => prevId !== null && selectTopic(prevId)}
           >
-            ← 前へ
+            <Icon name="chevron-left" />前へ
           </button>
           <span className="help-nav-count">
             {index + 1} / {filtered.length}
@@ -151,7 +169,7 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
             disabled={nextId === null}
             onClick={() => nextId !== null && selectTopic(nextId)}
           >
-            次へ →
+            次へ<Icon name="chevron-right" />
           </button>
         </div>
       </>
@@ -160,7 +178,15 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
 
   // aria-modal を名乗る以上、Tab はこの中だけを巡回させる（サイクル 3 残 Minor）。
   const helpDialogRef = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   useFocusTrap(helpDialogRef);
+  useEffect(() => {
+    if (!initialTopicId) return;
+    const opener = returnFocusTo ?? document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
+    helpDialogRef.current?.querySelector('.help-item.active')?.scrollIntoView?.({ block: 'nearest' });
+    return () => { if (opener instanceof HTMLElement) opener.focus({ preventScroll: true }); };
+  }, [initialTopicId, returnFocusTo]);
   return (
     <div className="help-overlay" onClick={onClose}>
       <div
@@ -180,8 +206,8 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
               ▶ もう一度最初から見る
             </button>
           )}
-          <button type="button" className="help-close" aria-label="閉じる" onClick={onClose}>
-            ✕
+          <button type="button" ref={closeButton} className="help-close" aria-label="閉じる" data-tooltip="閉じる" onClick={onClose}>
+            <Icon name="x" />
           </button>
         </div>
         <div className="help-body">
@@ -193,7 +219,7 @@ export function HelpModal({ onClose, onRestartTutorial, onFeedback, hideTutorial
                 className="help-search-input"
                 aria-label="項目を検索"
                 placeholder="検索…"
-                autoFocus
+                autoFocus={!initialTopicId}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />

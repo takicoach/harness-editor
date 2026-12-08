@@ -26,7 +26,9 @@ export async function preflightSequenceExport(project:string,document:SequenceDo
   const message=code==='ENOENT'||code==='ENODEV'?'素材が見つかりません。外付けドライブの接続や保存場所を確認してください。'
    :code?'素材を読み取れません。接続とアクセス権を確認してください。'
    :cause instanceof Error?cause.message:'素材を確認できませんでした。';
-  result.issues.push({assetId:asset.id,name:asset.name,message});
+  result.issues.push({assetId:asset.id,name:asset.name,message:asset.kind==='lut'
+   ?`LUT を読み込めません。元の .cube ファイルを戻すか、LUT 素材を案件から取り除いてください。 ${message}`
+   :message});
  };
  try{
   const limit={unresponsiveMs:exportPreflightTesting.unresponsiveMs};

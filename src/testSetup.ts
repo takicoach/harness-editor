@@ -69,3 +69,11 @@ if (g['window'] && !g['localStorage']) {
  * 明示的に値が渡されている場合は上書きしない。監査を手で直接実行するときは SME_TUTORIAL=0 を付ける。
  */
 if (process.env['SME_TUTORIAL'] === undefined) process.env['SME_TUTORIAL'] = '0';
+
+/**
+ * アプリが入れた AI の道具の 1 日 1 回の更新の見張り（src/server/setup/autoUpdate.ts）を、試験では作らない。
+ * e2e が子プロセスで起動するサーバーも process.env を引き継ぐので、ここで 0 にすれば全部に効く。
+ * SME_TUTORIAL と違い、シェルの値があっても上書きする: 試験中に実物の npm で通信を始めない事を優先するため
+ * （見張りそのものの試験は env を引数で渡すので、この値に左右されない）。
+ */
+process.env['HARNESS_AI_AUTO_UPDATE'] = '0';

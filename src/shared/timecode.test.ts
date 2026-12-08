@@ -26,4 +26,21 @@ describe('precise playback timecode', () => {
     expect(parseTimecode('00:00:00:119', 120)).toBe(119);
     expect(parseTimecode('1', 0)).toBeNull();
   });
+
+  it.each([[30000/1001,1800,17982,'02'],[60000/1001,3600,35964,'04']] as const)(
+    'drops frame numbers at minute one but not minute ten (fps %s)', (fps, minute, tenMinutes, firstFrame) => {
+      expect(formatTimecode(minute,fps,true)).toBe(`00:01:00;${firstFrame}`);
+      expect(formatTimecode(tenMinutes,fps,true)).toBe('00:10:00;00');
+      expect(formatTimecode(tenMinutes*6,fps,true)).toBe('01:00:00;00');
+      expect(parseTimecode(`00:01:00;${firstFrame}`,fps,true)).toBe(minute);
+      expect(parseTimecode('00:10:00;00',fps,true)).toBe(tenMinutes);
+      expect(parseTimecode('00:01:00;00',fps,true)).toBeNull();
+      expect(parseTimecode('00:01:00:00',fps,true)).toBeNull();
+      expect(parseTimecode(`00:01:00:${firstFrame}`,fps,true)).toBe(minute);
+      expect(parseTimecode('01:00:00:00',fps,true)).toBe(tenMinutes*6);
+    });
+  it('leaves integer rates on non-drop-frame timecode', () => {
+    expect(formatTimecode(1800,30,true)).toBe('00:01:00:00');
+    expect(parseTimecode('00:01:00;02',30,true)).toBeNull();
+  });
 });

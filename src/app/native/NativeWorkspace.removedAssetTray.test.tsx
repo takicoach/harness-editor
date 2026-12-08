@@ -44,7 +44,10 @@ vi.mock('./useNativeSession', () => ({
 }));
 beforeEach(() => {
   sessionStorage.clear();
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 'unchanged', autoSaveDefaultEnabled: false }) })));
+  // 「外した素材」の枠はサーバーの登録済みの素材（GET /api/sequence/assets）のうち文書に入っていない物から作る。
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new URL(String(input), 'http://localhost').pathname === '/api/sequence/assets'
+    ? { ok: true, status: 200, json: async () => ({ assets: [unusedAssetDoc().assets.at(-1)] }) }
+    : { ok: true, json: async () => ({ status: 'unchanged', autoSaveDefaultEnabled: false }) }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -53,7 +56,9 @@ it('Undo で文書へ戻った素材は、外した素材トレイからも消�
   fireEvent.click(view.getByRole('tab', { name: '素材' }));
   // B: 素材一覧は 4 タブ。未使用素材は public/se/ なので「効果音」タブに並ぶ。
   fireEvent.click(view.getByRole('tab', { name: '効果音 1' }));
-  fireEvent.click(await view.findByRole('button', { name: '未使用素材を案件から外す' }));
+  // O11: 「案件から外す」は行の「…」のメニュー。
+  fireEvent.click(await view.findByRole('button', { name: '未使用素材のその他の操作' }));
+  fireEvent.click(view.getByRole('menuitem', { name: '案件から外す' }));
   await waitFor(() => expect(view.getByRole('button', { name: '未使用素材のファイルをゴミ箱へ移す' })).toBeTruthy());
   fireEvent.click(view.getByRole('button', { name: '元に戻す' }));
   await waitFor(() => expect(view.queryByRole('button', { name: '未使用素材のファイルをゴミ箱へ移す' })).toBeNull());

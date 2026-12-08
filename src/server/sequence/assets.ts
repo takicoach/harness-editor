@@ -11,12 +11,23 @@ import type { ImageInspection } from './imageProbe';
 import { validateSequenceDocument } from '../../core/sequence/validate';
 import {isSequenceReferenceFile,openSequenceReference,recordSequenceReferenceOrigin,registeredSequenceReferences} from './references';
 import {assertStillResolved,SOURCE_MOVED_MESSAGE,type ImportSourceOptions} from './sourceCheck';
-import {FileChangedError,fileIdentity,sharedFileDigest,sharedFileDigestUntilStalled} from './sharedDigest';
+import {AssetContentMismatchError,FileChangedError,fileIdentity,sharedFileDigest,sharedFileDigestUntilStalled} from './sharedDigest';
 import {watchedFs,type ReadLimit} from './fsWatch';
 
 export interface RegisteredSequenceAsset { asset: SequenceAsset; image?: ImageInspection }
 /** 取り込みの束へ段を知らせる（設計 §2-5）。知らせるだけで、照合の手順・順序は変えない。 */
 export interface ImportHooks { onPhase?(phase: 'probing' | 'fingerprinting'): void; onProbed?(streams: readonly MediaStream[]): void }
+
+/** Compare legacy metadata using the fields it originally recorded. A saved nominal rate is still checked. */
+export function probeStreamsForRecordedAsset(recorded: readonly MediaStream[], current: readonly MediaStream[]): MediaStream[] {
+  return current.map(stream => {
+    if (stream.kind !== 'video' || stream.nominalFrameRate === undefined) return stream;
+    const saved = recorded.find(item => item.kind === 'video' && item.index === stream.index);
+    if (!saved || saved.nominalFrameRate !== undefined) return stream;
+    const { nominalFrameRate: _hint, ...withoutHint } = stream;
+    return withoutHint;
+  });
+}
 
 /** Old registrations may retain an attached cover stream; preserve them only when every other stream matches. */
 export function onlyAttachedPicturesDiffer(recorded: readonly MediaStream[], current: readonly MediaStream[], attachedPictureIndexes: readonly number[]): boolean {
@@ -81,7 +92,9 @@ export async function importSequenceAssetDetailed(projectDirectory: string, sour
       const recorded = await readRegisteredAsset(root, metadata);
       if (recorded.file !== asset.file || recorded.fingerprint !== asset.fingerprint) throw new Error('素材の登録情報が変更されています');
       if (JSON.stringify(recorded.streams) !== JSON.stringify(asset.streams)) {
-        if (!onlyAttachedPicturesDiffer(recorded.streams, asset.streams, probed.attachedPictureIndexes)) throw new Error('素材の登録情報が変更されています');
+        const comparable = probeStreamsForRecordedAsset(recorded.streams, asset.streams);
+        if (JSON.stringify(recorded.streams) !== JSON.stringify(comparable)
+          && !onlyAttachedPicturesDiffer(recorded.streams, comparable, probed.attachedPictureIndexes)) throw new Error('素材の登録情報が変更されています');
         result = recorded;
       }
     } finally { await metadataHandle.close().catch(() => undefined); await unlink(metaTemporary).catch(() => undefined); }
@@ -141,6 +154,17 @@ export async function registerAssetOrigin(
   return readRegisteredAsset(root, metadata);
 }
 
+/**
+ * 「BGM として取り込んだ」「効果音として取り込んだ」を素材の由来に残す（B の分類規則 5）。
+ * 音声だけの素材に限る。映像を持つ素材や LUT では何も書かない。
+ * 取り込み（/upload・/reference）と、旧画面で捨てた効果音・BGM をゴミ箱から戻す時（assetTrash.ts）が使う。
+ */
+export async function withImportRole(directory: string, asset: SequenceAsset, role: string | null): Promise<SequenceAsset> {
+  if (role !== 'music' && role !== 'effect') return asset;
+  if (asset.kind !== 'media' || asset.streams.some(stream => stream.kind === 'video') || !asset.streams.some(stream => stream.kind === 'audio')) return asset;
+  return registerAssetOrigin(directory, asset.id, {kind: 'import', role});
+}
+
 // Cache only successful full hashes; a changed inode/ctime/mtime/size invalidates it.
 const verified = new Map<string, string>();
 export async function verifiedSequenceAssetPath(projectDirectory: string, asset: SequenceAsset, signal?: AbortSignal): Promise<string> {
@@ -150,7 +174,7 @@ export async function verifiedSequenceAssetPath(projectDirectory: string, asset:
   if ((await lstat(join(projectDirectory, asset.file))).isSymbolicLink()) throw new Error('管理素材がシンボリックリンクに置き換わっています');
   const signature = JSON.stringify([asset.fingerprint, before.dev, before.ino, before.size, before.mtimeMs, before.ctimeMs]);
   if (verified.get(path) === signature) return path;
-  const changed = () => new Error(`素材「${asset.name}」が変更されています。保存時の素材を復元してください`);
+  const changed = () => new AssetContentMismatchError(`素材「${asset.name}」が変更されています。保存時の素材を復元してください`);
   let digest: string;
   try { digest = await sharedFileDigest(path, fileIdentity(before), signal); }
   catch (error) { if (error instanceof FileChangedError) throw changed(); throw error; }

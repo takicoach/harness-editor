@@ -206,6 +206,9 @@ export function collectDefinedClasses(entry = join(APP_DIR, 'main.tsx')) {
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
         && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) follow(node.arguments[0].text);
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'glob'
+        && ts.isMetaProperty(node.expression.expression) && node.expression.expression.keywordToken === ts.SyntaxKind.ImportKeyword
+        && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) follow(node.arguments[0].text);
       ts.forEachChild(node, scan);
     }
     scan(ast);

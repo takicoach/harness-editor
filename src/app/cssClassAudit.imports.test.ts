@@ -50,6 +50,14 @@ describe('CSS audit follows the rendered application imports', () => {
     const defined = collectDefinedClasses(entry) as Set<string>;
     expect([...defined].sort()).toEqual(['base', 'nested', 'panel']);
   });
+  it('includes CSS from installed eager and lazy Vite parts, and allows a missing part', () => {
+    const entry = fixture({
+      'main.tsx': "const eager = import.meta.glob('./Eager.tsx', { eager:true }); const lazy = import.meta.glob('./Lazy.tsx'); const missing = import.meta.glob('./Missing.tsx');",
+      'Eager.tsx': "import './eager.css';", 'Lazy.tsx': "import './lazy.css';",
+      'eager.css': '.eager {display:block}', 'lazy.css': '.lazy {display:block}', 'unused.css': '.unused {display:block}',
+    });
+    expect([...collectDefinedClasses(entry)].sort()).toEqual(['eager','lazy']);
+  });
   it('does not let unused or comment-only styles hide a missing class', () => {
     const entry = fixture({
       'main.tsx': "import './base.css'; // import './unused.css'\nconst example = \"import './unused.css'\";",

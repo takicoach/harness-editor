@@ -34,6 +34,14 @@ test('チュートリアル: e2e 環境（SME_TUTORIAL=0）では自動開始し
 });
 
 test('チュートリアル: ホームの？から開始し、ホーム系ステップを進んで finish まで到達できる', async ({ page }) => {
+  // MCP の手順は「AI が使えるか」（/api/ai/presence）で文が替わる。在席はサーバーに 1 つで、通しの試験では ai-tab-pty の
+  // spec が偽の AI を同じサーバーで起動したまま走る（終わった後も起動し直した AI を残す）。その回に当たると「接続済み」の文になり、
+  // 未接続の案内を確かめられない（2026-12-01 実測）。この試験は未接続の案内を見るので、在席の答えだけ未接続にそろえる。
+  await page.route('**/api/ai/presence', async route => {
+    const response = await route.fetch();
+    const presence = await response.json() as Record<string, unknown>;
+    await route.fulfill({ response, json: { ...presence, terminal: 'idle', tool: null, called: false, connected: false, cliCheck: null } });
+  });
   await page.goto('/?legacy=1');
   await expect(page.locator('.home-card', { hasText: 'sample-project' })).toBeVisible({ timeout: 15_000 });
 
@@ -88,60 +96,4 @@ test('チュートリアル: ホームの？から開始し、ホーム系ステ
   await page.locator('.tut-next').click();
   await expect(page.locator('.tut[data-step="board"]')).toBeVisible();
   await expect(page.locator('.tut[data-step="board"] .tut-new-badge')).toHaveCount(0);
-});
-
-test('チュートリアル: エディタで再実行→＋追加からテロップ追加で🎉→保存で自動前進→完了', async ({ page }) => {
-  await page.goto('/?legacy=1');
-  // 隔離コピーのプロジェクトを開く（保存まで行うため sample-project 本体は触らない）。
-  await page.locator('.home-card', { hasText: projectId }).click({ timeout: 15_000 });
-  await expect(page.locator('.pv-stage .__remotion-player')).toBeVisible({ timeout: 20_000 });
-
-  // ⚙メニュー →「チュートリアル図鑑」→「もう一度最初から見る」で再実行
-  await page.locator('.tb-settings-btn').click();
-  await page.locator('.tb-tutorial-item').click();
-  await expect(page.locator('[data-testid="help-dialog"]')).toBeVisible();
-  await page.locator('.help-replay-btn').click();
-  await expect(page.locator('.tut[data-step="welcome"]')).toBeVisible();
-
-  // はじめる → ホーム系はすべて飛んでエディタ紹介から
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut[data-step="editor-left"]')).toBeVisible();
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut[data-step="ai-tab"]')).toBeVisible();
-  await expect(page.locator('.tut-text')).toContainText('何でも聞いてみてね');
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut[data-step="timeline"]')).toBeVisible();
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut[data-step="add-button"]')).toBeVisible();
-  await expect(page.locator('.tut-text')).toContainText('＋ 追加');
-  await page.locator('.tut-next').click();
-
-  // テロップ追加体験（実操作ゲート）: オーバーレイはクリック透過なので実ボタンを押せる。
-  await expect(page.locator('.tut[data-step="telop-try"]')).toBeVisible();
-  await expect(page.locator('.tut-next')).toHaveCount(0);
-  await page.locator('.tl-add-menu-btn').click();
-  await page.locator('.tl-telop-add').click();
-
-  // 追加検知 → お祝いステップ（紙吹雪）
-  await expect(page.locator('.tut[data-step="telop-done"]')).toBeVisible({ timeout: 5_000 });
-  await expect(page.locator('.tut-confetti')).toBeVisible();
-  await page.locator('.tut-next').click();
-
-  // 保存ステップ: テロップ追加で dirty のはず → 実際に保存すると自動前進
-  await expect(page.locator('.tut[data-step="save"]')).toBeVisible();
-  await expect(page.locator('.tb-save.enabled')).toBeVisible();
-  await page.locator('.tb-save').click();
-
-  // 書き出しステップ（説明のみ・ボタンは押さない） → レイアウト
-  await expect(page.locator('.tut[data-step="render"]')).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator('.tut-text')).toContainText('書き出し');
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut[data-step="layout"]')).toBeVisible();
-
-  // レイアウト → 完了
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut[data-step="finish"]')).toBeVisible();
-  await expect(page.locator('.tut-text')).toContainText('何でも聞いてみてね');
-  await page.locator('.tut-next').click();
-  await expect(page.locator('.tut')).toHaveCount(0);
 });

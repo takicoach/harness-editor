@@ -1,10 +1,12 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync} from 'node:fs';
+import {lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {z} from 'zod';
 import type {SequenceDocument} from '../../core/sequence/model';
+import {parseSequence} from '../../core/sequence/validate';
 import {SequenceError} from '../../core/sequence/errors';
 import {SequenceStore, sequenceContentHash, type SavedSequence} from './store';
+import {recordVersionInSaveLock} from './versions';
 
 const hash = (value:string) => createHash('sha256').update(value).digest('hex');
 const identity = z.object({savedRevision:z.number().int().nonnegative(),contentHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
@@ -21,6 +23,11 @@ function folder(project:string):string {
   mkdirSync(path,{recursive:true});
   if(!lstatSync(path).isDirectory()||lstatSync(path).isSymbolicLink())throw new Error('外部編集履歴の保存先が不正です');
   return path;
+}
+/** 場所があるか。無い（ENOENT）だけを false とし、ほかの読み取りの失敗は投げる（読めない記録を無いとみなして書き直さない）。 */
+function exists(path:string):boolean {
+  try{lstatSync(path);return true;}
+  catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
 }
 function read(path:string):unknown {
   const info=lstatSync(path);
@@ -39,13 +46,13 @@ function recordPath(directory:string,operationId:string){return join(directory,h
  * Own saves advance the baseline explicitly and do not become inferred AI work. */
 export function observeExternalEdits(project:string,saved:Pick<SavedSequence,'savedRevision'|'contentHash'>,own=false):void {
   const directory=folder(project),path=join(directory,'baseline.json'),after=stamp(saved);
-  const before=existsSync(path)?identity.parse(read(path)):null;
+  const before=exists(path)?identity.parse(read(path)):null;
   if(before&&!same(before,after)&&!own){
     const known=listExternalEdits(project).some(record=>record.status==='saved'&&same(record.after,after));
     if(!known){
       const operationId='observed:'+hash(JSON.stringify([before,after]));
       const target=recordPath(directory,operationId);
-      if(!existsSync(target))write(target,{operationId,kind:'external',source:'外部（実行元不明）',summary:'保存済みの編集データが外部で変更されました',
+      if(!exists(target))write(target,{operationId,kind:'external',source:'外部（実行元不明）',summary:'保存済みの編集データが外部で変更されました',
         at:new Date().toISOString(),before,after,status:'saved',requestHash:''} satisfies ExternalEditRecord);
     }
   }
@@ -55,10 +62,10 @@ export function observeExternalEdits(project:string,saved:Pick<SavedSequence,'sa
 /** Optional atomic sidecar for AI work performed while the server is stopped.
  * Attribution is explicit; committed state is checked against the document/receipt. */
 function importManifest(project:string,directory:string,store:SequenceStore):void {
-  const path=join(project,'.harness','external-edit.json');if(!existsSync(path))return;
+  const path=join(project,'.harness','external-edit.json');if(!exists(path))return;
   const manifest=externalEditMetadata.extend({before:identity,after:identity,at:z.string().datetime().optional()}).strict().parse(read(path));
   const target=recordPath(directory,manifest.operationId);
-  const existing=existsSync(target)?recordSchema.parse(read(target)):null;
+  const existing=exists(target)?recordSchema.parse(read(target)):null;
   const requestHash=hash(JSON.stringify({...manifest,at:undefined}));
   if(existing){
     if(existing.requestHash!==requestHash)throw new Error('外部編集の来歴で操作IDが重複しています');
@@ -87,10 +94,11 @@ export function listExternalEdits(project:string):ExternalEditRecord[] {
 
 export function applyExternalEdit(project:string,input:{metadata:unknown;document:SequenceDocument;before:unknown},assertWritable:()=>void):ExternalEditRecord {
   const metadata=externalEditMetadata.parse(input.metadata),before=identity.parse(input.before);
-  const after={savedRevision:input.document.revision,contentHash:sequenceContentHash(input.document)};
+  const document=parseSequence(JSON.stringify(input.document));
+  const after={savedRevision:document.revision,contentHash:sequenceContentHash(document)};
   const requestHash=hash(JSON.stringify({metadata,before,after}));
   const directory=folder(project),path=recordPath(directory,metadata.operationId);
-  if(existsSync(path)){
+  if(exists(path)){
     const existing=listExternalEdits(project).find(record=>record.operationId===metadata.operationId)!;
     if(existing.requestHash!==requestHash)throw new SequenceError('REVISION_CONFLICT','同じ外部操作IDの内容が異なります');
     if(existing.status!=='pending')return existing;
@@ -99,8 +107,16 @@ export function applyExternalEdit(project:string,input:{metadata:unknown;documen
   write(path,record);
   try{
     assertWritable();
+    // 版の履歴の「前の中身」（普通の保存と同じく、履歴に無ければ記録の開始として挟む）。保存は before の CAS なので、成功した時はこれが直前の中身。
+    const prior=new SequenceStore(project).load();
+    // 版の履歴（記録の失敗で外部編集の結果を変えない。警告だけ）。保存の節目と同じく、本体の保存の鍵の中で記録する。
     new SequenceStore(project).save({expectedSavedRevision:before.savedRevision,expectedContentHash:before.contentHash,
-      executionId:metadata.operationId,document:input.document});
+      executionId:metadata.operationId,document},{whileLocked:saved=>{
+        try{recordVersionInSaveLock(project,{kind:metadata.kind==='ai'?'ai':'external',
+          label:metadata.summary.slice(0,200),document:saved.document,contentHash:saved.contentHash,
+          ...(prior&&same(stamp(prior),before)?{before:{document:prior.document,contentHash:prior.contentHash}}:{})});}
+        catch(error){console.warn('[versions] 版を記録できませんでした（保存は済んでいます）',error);}
+      }});
     record.status='saved';write(path,record);
     const saved=new SequenceStore(project).load()!;observeExternalEdits(project,saved);
   }catch(error){

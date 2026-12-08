@@ -6,6 +6,8 @@ import './slides.css';
 
 export interface SlidesImportNoticeProps {
   projectId: string; frame: number; busy: boolean;
+  /** 押した時の今の再生位置（再生中は frame が止まっている。タイムラインを滑らかにする 段階 1-3）。無ければ frame。 */
+  readFrame?(): number;
   read(): NativeSession | null; accept(value: NativeSession): void;
 }
 /**
@@ -13,7 +15,7 @@ export interface SlidesImportNoticeProps {
  * 素材の登録と新しいトラックへの並べを 1 つの型付きの操作（batch）として動画の編集状態に入れ（元に戻せる）、置いた記録を残す。
  * 動画の保存中枢には触れず、返ってきた編集状態を受け取るだけ。
  */
-export function SlidesImportNotice({ projectId, frame, busy, read, accept }: SlidesImportNoticeProps) {
+export function SlidesImportNotice({ projectId, frame, busy, read, accept, readFrame }: SlidesImportNoticeProps) {
   const [imports, setImports] = useState<SlideImportRecord[]>([]), [later, setLater] = useState<ReadonlySet<string>>(new Set());
   const [working, setWorking] = useState(false), [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -33,7 +35,7 @@ export function SlidesImportNotice({ projectId, frame, busy, read, accept }: Sli
     try {
       const current = read();
       if (!current) throw new Error('動画の編集データがありません');
-      const at = where === 'end' ? current.document.sequenceEndFrame : Math.max(0, Math.round(frame));
+      const at = where === 'end' ? current.document.sequenceEndFrame : Math.max(0, Math.round(readFrame?.() ?? frame));
       const placed = await putJsonPost<{ record: SlideImportRecord; state: NativeSession }>(`/api/slides-imports/place?${new URLSearchParams({ id: projectId })}`,
         { importId: record.importId, sessionId: current.sessionId, expectedRevision: current.document.revision, executionId: crypto.randomUUID(), at });
       accept(placed.state);

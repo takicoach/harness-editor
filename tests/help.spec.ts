@@ -8,6 +8,9 @@ import { execFileSync } from 'node:child_process';
 import { resolveFfmpegBin } from '../src/server/resolveFfmpeg';
 import { shotDir } from './shotDir';
 
+/** 画像を持たず、受け渡し表（表題の並び）を出す話題。ほかの話題はすべて画像を出す。 */
+const TABLE_TOPICS: Record<string, string[]> = { 'track-handoff': ['タイムライン XML', 'トラック型 のプロジェクト'] };
+
 let project: { id: string; dir: string };
 test.beforeEach(() => {
   project = createTempProject('help-native');
@@ -27,7 +30,7 @@ test.beforeEach(() => {
 test.afterEach(() => { removeTempProject(project.dir); });
 
 async function openHelp(page: Page) {
-  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button',{name:'その他',exact:true}).click();await page.getByRole('menuitem',{name:'設定',exact:true}).click();
   await page.getByRole('button', { name: '使い方を見る', exact: true }).click();
 }
 
@@ -50,20 +53,40 @@ test('チュートリアル図鑑: 現行設定から開き、全画像・検索
   await openHelp(page);
   const dialog = page.locator('[data-testid="help-dialog"]');
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator('.help-item')).toHaveCount(HELP_TOPICS.length);
+  const topics = await dialog.locator('.help-item').evaluateAll(items => items.map(item => ({
+    id: item.getAttribute('data-topic-id'),
+    title: item.querySelector('.help-item-title')?.textContent,
+    category: item.closest('.help-group')?.querySelector('.help-cat-heading')?.textContent,
+  })));
+  expect(topics.map(topic => topic.id)).toEqual(expect.arrayContaining(HELP_TOPICS.map(topic => topic.id)));
+  expect(new Set(topics.map(topic => topic.id)).size).toBe(topics.length);
   await expect(dialog.getByText(/この説明は旧画面/)).toHaveCount(0);
   // 新画面にもチュートリアルが入ったので、「もう一度最初から見る」を出す（spec 2026-09-25 §1）。
   await expect(dialog.locator('.help-replay-btn')).toHaveCount(1);
 
-  for (const topic of HELP_TOPICS) {
+  for (const topic of topics) {
+    expect(topic.id).toBeTruthy();
+    expect(topic.title).toBeTruthy();
     await dialog.locator(`.help-item[data-topic-id="${topic.id}"]`).click();
     const image = dialog.locator('.help-detail-pane .help-img');
-    await expect(image).toHaveAttribute('alt', topic.title);
+    if (TABLE_TOPICS[topic.id!]) {
+      // 画像の代わりに受け渡し表を出す話題（c862fc89 で画像なしに。paidHelpTopics.product.test.ts も同じ扱い）。
+      await expect(dialog.locator('.help-detail-pane .help-cap')).toHaveText(topic.title!);
+      await expect(image).toHaveCount(0);
+      await expect(dialog.locator('.help-detail-pane .help-handoff-tables caption')).toHaveText(TABLE_TOPICS[topic.id!]!);
+      continue;
+    }
+    await expect(dialog.locator('.help-detail-pane .help-handoff-tables')).toHaveCount(0);
+    await expect(image).toHaveAttribute('alt', topic.title!);
     await image.evaluate(node => (node as HTMLImageElement).decode());
     // 縦長の設定・書き出し画像も途中で切らず、元画像の縦横比で表示する。
     const ratio = await image.evaluate(node => {
       const img = node as HTMLImageElement;
-      return { displayed: img.clientWidth / img.clientHeight, original: img.naturalWidth / img.naturalHeight };
+      const { width, height } = img.getBoundingClientRect();
+      const css = getComputedStyle(img);
+      const imageWidth = width - parseFloat(css.borderLeftWidth) - parseFloat(css.borderRightWidth);
+      const imageHeight = height - parseFloat(css.borderTopWidth) - parseFloat(css.borderBottomWidth);
+      return { displayed: imageWidth / imageHeight, original: img.naturalWidth / img.naturalHeight };
     });
     expect(ratio.displayed).toBeCloseTo(ratio.original, 1);
   }
@@ -74,15 +97,15 @@ test('チュートリアル図鑑: 現行設定から開き、全画像・検索
   await expect(dialog.locator('.help-item')).toHaveCount(1);
   await expect(dialog.locator('.help-item')).toContainText('設定');
   await dialog.locator('.help-search-input').fill('');
-  await expect(dialog.locator('.help-item')).toHaveCount(HELP_TOPICS.length);
+  await expect(dialog.locator('.help-item')).toHaveCount(topics.length);
 
   // カテゴリチップ
   await dialog.locator('.help-chip', { hasText: '編集' }).click();
   await expect(dialog.locator('.help-item')).toHaveCount(
-    HELP_TOPICS.filter((t) => t.category === '編集').length,
+    topics.filter((t) => t.category === '編集').length,
   );
   await dialog.locator('.help-chip', { hasText: 'すべて' }).click();
-  await expect(dialog.locator('.help-item')).toHaveCount(HELP_TOPICS.length);
+  await expect(dialog.locator('.help-item')).toHaveCount(topics.length);
 
   // 項目選択で右ペイン切替
   await dialog.locator('.help-item', { hasText: '書き出し' }).click();
@@ -105,7 +128,7 @@ test('チュートリアル図鑑: 現行設定から開き、全画像・検索
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button',{name:'その他',exact:true}).click();await page.getByRole('menuitem',{name:'設定',exact:true}).click();
   await page.getByRole('radio', { name: 'ダーク', exact: true }).click();
   await page.keyboard.press('Escape');
   await openHelp(page);

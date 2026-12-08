@@ -1,5 +1,5 @@
 import {compareTime,sampleTimeClock} from '../../core/sequence/time';
-import {punchVisualKeyframe,visualKeyframeTime} from '../../core/sequence/visualTransform';
+import {editVisualProperty,punchVisualKeyframe,visualKeyframeTime} from '../../core/sequence/visualTransform';
 import type {ClipVisual,SequenceClip} from '../../core/sequence/model';
 import {DEFAULT_MAIN_LAYOUT} from '../../core/mainLayout';
 import {clampMotionState} from '../../core/motion';
@@ -22,14 +22,21 @@ export function previewPlacementInRange(value:PreviewPlacement,clip?:SequenceCli
 /** Changes only placement; key recording uses the same exact clock and duplicate semantics as Inspector. */
 export function previewPlacementVisual(clip:SequenceClip,frame:number,value:PreviewPlacement):ClipVisual {
   if(!previewPlacementInRange(value,clip))throw new Error('配置の操作範囲を超えています。');
+  const tracks=clip.visual?.propertyKeyframes,position={x:value.x,y:value.y};
+  let visual:ClipVisual;
   if(previewKeysActive(clip,frame)){
-    const visual=punchVisualKeyframe(clip,frame),time=visualKeyframeTime(clip,frame);
+    visual=punchVisualKeyframe(clip,frame,false);
+    const time=visualKeyframeTime(clip,frame);
     const index=visual.keyframes.map((key,index)=>compareTime(key.frame,time)===0?index:-1).filter(index=>index>=0).at(-1)!;
     const key=visual.keyframes[index]!;
-    key.value={...key.value,position:{x:value.x,y:value.y},scale:value.scale};
-    return visual;
+    if(!tracks?.position)key.value.position=position;
+    if(!tracks?.scale)key.value.scale=value.scale;
+  }else{
+    visual=structuredClone(clip.visual??{layout:DEFAULT_MAIN_LAYOUT,opacity:1,keyframes:[]});
+    if(!tracks?.position)visual.layout.position=position;
+    if(!tracks?.scale)visual.layout.scale=value.scale;
   }
-  const visual=structuredClone(clip.visual??{layout:DEFAULT_MAIN_LAYOUT,opacity:1,keyframes:[]});
-  visual.layout.position={x:value.x,y:value.y};visual.layout.scale=value.scale;
+  if(tracks?.position)visual=editVisualProperty({...clip,visual},frame,'position',()=>position);
+  if(tracks?.scale)visual=editVisualProperty({...clip,visual},frame,'scale',()=>value.scale);
   return visual;
 }

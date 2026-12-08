@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applySequenceCommand } from './commands';
-import { clipEnd, type SequenceDocument } from './model';
+import { clipEnd, type SequenceClip, type SequenceDocument } from './model';
+import { SequenceSession } from './session';
 import { planTransition, transitionHandles, transitionJoins } from './transitions';
 import { rational as r } from './time';
 import { fixture } from './fixtures';
@@ -17,6 +18,68 @@ function joined(): SequenceDocument {
   return doc;
 }
 const KEY = 'join:v1:video:video2';
+
+const adjustment: SequenceClip['content'] = {
+  kind: 'shape', data: { kind: 'rect', x1: 0, y1: 0, x2: 1, y2: 1, color: '#000000', thickness: 'thin', opacity: 0 },
+  adjustment: { brightness: 130, saturation: 100, blur: 0 },
+};
+const image: SequenceClip['content'] = { kind: 'image', assetId: 'still' };
+function withStill(doc: SequenceDocument): SequenceDocument {
+  doc.assets.push({ id: 'still', kind: 'image', file: 'public/still.png', name: '静止画', fingerprint: 'test-still', streams: [] });
+  return doc;
+}
+function crossfade(doc: SequenceDocument) {
+  const plan = planTransition(doc, KEY, 'crossfade', 20);
+  if (!('transition' in plan)) throw new Error('plan');
+  return { type: 'set-transition', joinKey: KEY, transition: plan.transition } as const;
+}
+
+describe('転換を作る命令の描画条件', () => {
+  it.each([
+    ['映像→画像', 'video2', image],
+    ['調整→映像', 'video', adjustment],
+  ] as const)('描けない転換を追加すると理由を返す（%s）', (_name, id, content) => {
+    const doc = withStill(joined()), command = crossfade(doc);
+    doc.clips.find(c => c.id === id)!.content = content;
+    expect(() => applySequenceCommand(doc, command)).toThrow('映像クリップにだけ使えます');
+  });
+
+  it('転換相手の映像を画像へ変えると拒否する', () => {
+    const doc = withStill(joined());
+    const on = applySequenceCommand(doc, crossfade(doc));
+    expect(() => applySequenceCommand(on, { type: 'update-clip', clipId: 'video2', patch: { content: image } }))
+      .toThrow('映像クリップにだけ使えます');
+  });
+
+  it('描けない既存転換の相手を付け替える分割は拒否する', () => {
+    const doc = joined(), saved = applySequenceCommand(doc, crossfade(doc));
+    saved.clips.find(c => c.id === 'video2')!.content = adjustment;
+    expect(() => applySequenceCommand(saved, { type: 'split', clipIds: ['video'], frame: 50, linked: false }))
+      .toThrow('映像クリップにだけ使えます');
+  });
+
+  it('転換の片側をそのまま移動すると解除を案内する', () => {
+    const doc = joined(), saved = applySequenceCommand(doc, crossfade(doc));
+    saved.clips.find(c => c.id === 'video2')!.content = adjustment;
+    expect(() => applySequenceCommand(saved, { type: 'move', clipIds: ['video2'], deltaFrames: 20 }))
+      .toThrow('転換があるクリップは先に転換を解除してください');
+  });
+
+  it('描けない既存転換は開けて解除でき、元に戻せる', () => {
+    const doc = joined(), saved = applySequenceCommand(doc, crossfade(doc));
+    saved.clips.find(c => c.id === 'video2')!.content = adjustment;
+    const session = new SequenceSession('test', saved);
+    const run = (executionId: string, command: Parameters<SequenceSession['execute']>[0]['command']) =>
+      session.execute({ sessionId: 'test', expectedRevision: session.revision, executionId, command });
+    run('rename', { type: 'update-clip', clipId: 'video2', patch: { name: '調整' } });
+    expect(session.document.transitions).toEqual(saved.transitions);
+    run('remove', { type: 'set-transition', joinKey: KEY, transition: null });
+    expect(session.document.transitions).toEqual([]);
+    run('undo', { type: 'undo' });
+    expect(session.document.transitions).toEqual(saved.transitions);
+    expect(session.document.clips.find(c => c.id === 'video2')!.content).toEqual(adjustment);
+  });
+});
 
 describe('transitionJoins', () => {
   it('隙間なしのつなぎ目を場面フェードと同じ鍵で返す', () => {

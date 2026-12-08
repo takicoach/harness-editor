@@ -24,6 +24,13 @@ describe('AI の作業の状態と案内', () => {
     expect(health(true, record('processing', old), NOW - 60_000)).toMatchObject({ state: 'working' });
     expect(health(true, record('pending', old), old)).toMatchObject({ state: 'waiting' });
   });
+  it('届ける前の依頼は、待っている理由を出す。前の依頼待ちだけ「今すぐ届ける」を出す。送信まで届けたら届いたと出す', () => {
+    const waiting = (reason: 'permission' | 'previous' | null): SlidesAiRecord => ({ ...record('pending'), delivery: { state: 'waiting', reason, submitted: false } });
+    expect(health(true, waiting('permission'))).toEqual({ state: 'waiting', actions: [], message: 'AI に届けるのを待っています。AI が確認を待っています。AI タブで答えてください。' });
+    expect(health(true, waiting('previous'))).toEqual({ state: 'waiting', actions: ['deliver'], message: 'AI に届けるのを待っています。前の依頼が終わるのを待っています。' });
+    expect(health(true, waiting(null)).message).toContain('届ける順番を待っています');
+    expect(health(true, { ...record('pending'), delivery: { state: 'delivered', reason: null, submitted: true } })).toEqual({ state: 'waiting', actions: [], message: 'AI に届きました。' });
+  });
   it('止まった（失敗）・終わった', () => {
     expect(health(true, record('failed', NOW, '利用枠を使い切りました'))).toMatchObject({ state: 'failed', actions: ['resume', 'paste'], message: expect.stringContaining('利用枠を使い切りました') });
     expect(health(false, record('failed'))).toMatchObject({ state: 'failed', actions: ['reconnect', 'paste'] });

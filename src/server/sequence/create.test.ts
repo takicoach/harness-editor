@@ -37,7 +37,7 @@ it('creates a native-only project with one managed source, exact fps and linked 
   const directory=join(root,result.id),saved=new SequenceStore(directory).load()!;
   expect(await readdir(directory)).toEqual(['.harness']);
   expect(saved.document).toMatchObject({fps:{num:30000,den:1001},sequenceEndFrame:30,resolution:{width:320,height:180},revision:0});
-  expect(saved.document.assets).toHaveLength(1);expect(saved.document.assets[0]?.name).toBe('source.mp4');
+  expect(saved.document.assets.filter(asset=>asset.kind!=='component')).toHaveLength(1);expect(saved.document.assets[0]?.name).toBe('source.mp4');
   expect(saved.document.clips.map(clip=>clip.content.kind)).toEqual(['video','audio']);
   expect(new Set(saved.document.clips.map(clip=>clip.linkGroupId)).size).toBe(1);
   expect(saved.document.clips[0]?.linkGroupId).toBeTruthy();

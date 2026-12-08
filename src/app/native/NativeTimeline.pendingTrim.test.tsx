@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { trackLayoutInstalled } from './trackPlacement';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import type {ComponentProps} from 'react';
@@ -176,7 +177,8 @@ it('session: from release to the confirmed answer the clip never shows its origi
   const h=sessionSetup();await h.ready();
   const node=h.clip(150),widths:string[]=[],observer=new MutationObserver(records=>{for(const record of records)widths.push(record.oldValue??'');});
   observer.observe(node,{attributes:true,attributeFilter:['style'],attributeOldValue:true});
-  await drag(h.handle(),282,252);expect(h.commands).toEqual([{sessionId:'one',expectedRevision:1,executionId:expect.any(String),command:{type:'trim',clipId:'video',edge:'end',frame:120}}]);
+  // omitDocument は第3弾の手元適用（応答の文書を省く指定）。この試験の偽サーバーは全文を返すので経路は従来どおり。
+  await drag(h.handle(),282,252);expect(h.commands).toEqual([{sessionId:'one',expectedRevision:1,executionId:expect.any(String),command:{type:'trim',clipId:'video',edge:'end',frame:120},omitDocument:true}]);
   await h.answer({ok:true,status:200,body:{...h.start,document:applySequenceCommand(h.start.document,{type:'trim',clipId:'video',edge:'end',frame:120}),dirty:true}});
   await act(async()=>{await Promise.resolve();});observer.disconnect();
   // 同じ要素（クリップ id が鍵）で、ドラッグの影 → 確定待ち → 確定の順に変わる。元の幅（150px）は最初の1回だけ。
@@ -191,3 +193,56 @@ it('session: a revision conflict (409) restores the original width with the reas
   await waitFor(()=>expect(h.clip(150).style.width).toBe('150px'));
   expect(h.clip(150).hasAttribute('data-native-settling')).toBe(false);expect(h.ui.getByRole('status').textContent).toBe(TRIM_FAILED_NOTICE);
 });
+
+it.skipIf(!trackLayoutInstalled)('確定待ちの鍵変更は古い下見を外し、鍵を戻しても再表示しない',async()=>{
+  const t=setup({chrome:'track',ripple:true,locked:new Set(['a2'])});
+  await drag(t.handle('end'),282,252);
+  expect(t.clip(150).hasAttribute('data-native-settling')).toBe(true);
+  t.update({locked:new Set(['a2','a1'])});
+  expect(t.clip(150).hasAttribute('data-native-settling')).toBe(false);
+  t.update({locked:new Set(['a2'])});
+  expect(t.clip(150).hasAttribute('data-native-settling')).toBe(false);
+  await t.finish(false);
+  expect(t.ui.queryByText(/段どうしの位置がずれる/)).toBeNull();
+});
+// C2 M5: 確定の後に理由を出す時機は追加の編集配置だけ。Harness 配置は離した直後（第 3 段 d の前と同じ）。
+it.skipIf(!trackLayoutInstalled)('Track layout does not claim the edge was moved before confirmation, and reports a failed trim',async()=>{
+  const registered=applySequenceCommand(fixture(),{type:'register-native-speed',groupId:'g1',mainClipIds:['video'],mainAudioBindings:[{audioClipId:'audio',providerId:'video'}]});
+  const t=setup({chrome:'track',ripple:true,document:registered});await drag(t.handle('end'),282,232);
+  expect(t.ui.getByRole('status').textContent).toBe('');expect(t.clip(300).style.width).toBe('250px');
+  await t.finish(false);
+  expect(t.clip(300).style.width).toBe('300px');expect(t.ui.getByRole('status').textContent).toBe(TRIM_FAILED_NOTICE);
+});
+it('Harness layout shows the refusal reason as soon as the edge key is pressed, before confirmation',async()=>{
+  const registered=applySequenceCommand(fixture(),{type:'register-native-speed',groupId:'g1',mainClipIds:['video'],mainAudioBindings:[{audioClipId:'audio',providerId:'video'}]});
+  const t=setup({ripple:true,document:registered});
+  await act(async()=>{fireEvent.keyDown(t.handle('end'),{key:'ArrowLeft'});});
+  expect(t.props.onCommand).toHaveBeenCalledWith({type:'trim',clipId:'video',edge:'end',frame:299});
+  expect(t.ui.getByRole('status').textContent).toBe(RIPPLE_NOTICE.speed);
+  await t.finish(true);
+  expect(t.ui.getByRole('status').textContent).toBe(RIPPLE_NOTICE.speed);
+});
+
+// 監査 native-ripple-trim (e1): 画面は編集の開始ごとに知らせを片付ける（noticeReset）。Harness 配置の「離した直後の理由」は、その片付けで消えてはならない。
+it('Harness layout keeps the refusal reason through the notice reset that the same edit triggers',async()=>{
+  const registered=applySequenceCommand(fixture(),{type:'register-native-speed',groupId:'g1',mainClipIds:['video'],mainAudioBindings:[{audioClipId:'audio',providerId:'video'}]});
+  const t=setup({ripple:true,document:registered,noticeReset:0});await drag(t.handle('end'),282,232);
+  expect(t.ui.getByRole('status').textContent).toBe(RIPPLE_NOTICE.speed);
+  // 画面は 1 回の編集で 2 回片付ける（命令の入口と、入力の確定の後の共通入口）。
+  await act(async()=>{t.update({noticeReset:1});});
+  expect(t.ui.getByRole('status').textContent).toBe(RIPPLE_NOTICE.speed);
+  await act(async()=>{t.update({noticeReset:2});});
+  expect(t.ui.getByRole('status').textContent).toBe(RIPPLE_NOTICE.speed);
+  await t.finish(true);
+  expect(t.ui.getByRole('status').textContent).toBe(RIPPLE_NOTICE.speed);
+  // 確定した後の片付け（次の編集）では消える（古い理由を持ち越さない）。
+  await act(async()=>{t.update({noticeReset:3});});
+  expect(t.ui.getByRole('status').textContent).toBe('');
+});
+// 確定したが照合できなかった／保存形式の確認でやめた時は、「確定できませんでした」を出さず、確定待ちを解いて元の長さに戻す
+for(const end of ['committed','declined'] as const){
+  it(`the trim ending false as ${end} shows no failure notice and settles the pending width`,async()=>{
+    const t=setup({runEnd:()=>end});await drag(t.handle('end'),282,252);await t.finish(false);
+    expect(t.ui.container.textContent).not.toContain(TRIM_FAILED_NOTICE);expect(t.clip(150).style.width).toBe('150px');expect(t.clip(150).hasAttribute('data-native-settling')).toBe(false);
+  });
+}

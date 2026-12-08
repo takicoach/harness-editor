@@ -1,5 +1,7 @@
+import {LOCK_FIELD_NOTICE} from './editing/trackLock';
+import type {RunEnd} from './useNativeSession';
 import {forwardRef,useEffect,useLayoutEffect,useImperativeHandle,useMemo,useRef,useState,type PointerEvent as ReactPointerEvent,type RefObject} from 'react';
-import type {ClipVisual,SequenceDocument} from '../../core/sequence/model';
+import type {ClipVisual,SequenceClip,SequenceDocument} from '../../core/sequence/model';
 import type {RenderedSceneGeometry} from '../../preview/native/renderGeometry';
 import {previewVideoCorners,resizePreviewVideo,type PreviewCorner,type PreviewPlacement,type PreviewPoint,type PreviewRect,type PreviewVideoGeometry} from './previewManipulation';
 import {previewKeysActive,previewPlacementInRange,previewPlacementVisual} from './previewGesture';
@@ -8,21 +10,31 @@ import {titleGeometryIssue} from '../../preview/native/titleGeometry';
 import {isEndpointShape,moveShapeHandle,shapeHandlePoints,shapeHandleViewport,type ShapeHandleId} from './shapeHandles';
 import type {ShapeData} from './shapeDraft';
 import {sampleVisualTransform} from '../../core/sequence/visualTransform';
+import {movingTextIssue,needsDerivedScaleBox,ROTATED_SCALE_NOTICE} from './previewScaleBox';
 import {applyGroupMove,applyGroupScale,type GroupMember} from './multiSelectDrag';
 import {snapPlacement,PREVIEW_SNAP_LINES,type PlacementSnap} from './previewSnapGuides';
 import {MAX_SEQUENCE_COMMAND_LEAVES} from '../../core/sequence/commandTypes';
+import {PRESS_MOVE_THRESHOLD_PX} from './previewPress';
 
 /** 配置の確定。複数選択のまとめドラッグも 1 コマンド・1 Undo で書くため、常に変更の配列で渡す。 */
 export interface PreviewPlacementCommit {documentId:string;revision:number;frame:number;changes:Array<{clipId:string;visual:ClipVisual}>}
 /** 端点ハンドルの確定。配置（visual）ではなく図形そのもの（content.data）を書き換える。 */
 export interface PreviewShapeCommit {documentId:string;revision:number;clipId:string;data:ShapeData}
-export interface NativeManipulationHandle {flush():Promise<boolean>;restore():Promise<boolean>;cancel(reason?:string):void}
+export interface NativeManipulationHandle {flush():Promise<boolean>;restore():Promise<boolean>;cancel(reason?:string):void;
+  /** 外枠（NativePreview）が 3px を越えて選んだ後に、移動のドラッグを始める。ポインターは外枠が捕まえている。 */
+  beginMove(input:{pointerId:number;start:PreviewPoint;last:PreviewPoint;snap:boolean}):Promise<boolean>;
+  /** この層の selected が ids と同じ集合になるまで待つ。 */
+  whenSelected(ids:readonly string[],timeoutMs?:number):Promise<boolean>}
 export interface NativeManipulationBindings {
   selected:string[];disabled:boolean;externalBusy:boolean;
   /** 吸着の可否。タイムラインのスナップ（S）と同じ規則に揃える（OSS `PreviewOverlay.tsx:362`・監査 interaction-7）。
    * 未配線（undefined）は従来どおり吸着あり。ドラッグ中に Alt を押している間はどちらでも吸着しない。 */
   snapEnabled?:boolean;
   readDocument():SequenceDocument|null;
+  /** 直前の操作が段のロックの検査で止められたか。真なら欄の文を「鍵を外すと反映できます」にそろえる。 */
+  lockStopped?():boolean;
+  /** 直近の命令が false で終わった時の終わり方。確定したが照合できなかった／確認でやめた時は、自分の失敗の文を出さない。 */
+  runEnd?():RunEnd;
   prepare():Promise<boolean>;
   commit(change:PreviewPlacementCommit):Promise<boolean>;
   /** 図形の端点確定。visual ではなく content.data を 1 コマンドで書き換える。 */
@@ -34,10 +46,22 @@ interface Props extends NativeManipulationBindings {
   /** 合成面そのもの（縮尺は transform で掛かる要素）。px 指定で丸められた外枠を渡すと換算がずれる。 */
   stage:RefObject<HTMLDivElement>;pause():void;
   render(document:SequenceDocument|null,temporary:boolean):Promise<RenderedSceneGeometry|undefined>;
+  /** 真ならプレビューで選ぶ機能が有効（設計書 §4.2）。枠の中の ⌥・Shift・⌘ の押下は受けずに外枠へ通す。
+   * 素の押下は今までどおり押した時点で始めるが、押した点から 3px 動くまで位置を変えない（§4.4）。角・端点・移動つまみは今のまま。 */
+  deferFramePress?:boolean;
+  /** 枠の中の素の押下が 3px に届かずに離された（クリックだった）時、取消の描画が済んで手が空いてから押した点を渡す。
+   * 外枠がその点の一番手前の候補を選ぶ（§4.2 の表の「選択中の枠の中・3px 未満で離す」）。 */
+  onFrameClick?(at:PreviewPoint):void;
+  /** 外枠の案内。自分の notice が無い時に出す。 */
+  externalNotice?:string;
 }
 interface Gesture {
   phase:'preparing'|'dragging'|'committing'|'restoring';pointerId:number;clipId:string;frame:number;
   start:PreviewPoint;last:PreviewPoint;corner?:PreviewCorner;
+  /** 外枠が ⌥ で始めた移動。吸着しない。 */
+  noSnap?:boolean;
+  /** 押した点から 3px 動くまで位置を変えない（選ぶ機能が有効な時の、枠の中の素の押下）。crossed は一度届いたら戻らない。 */
+  awaitMove?:boolean;crossed?:boolean;
   document?:SequenceDocument;geometry?:PreviewVideoGeometry;placement?:PreviewPlacement;candidate?:PreviewPlacement;
   viewport?:PreviewRect;
   /** まとめドラッグ。corners は合成面ローカル原点で持つ（multiSelectDrag の契約）。 */
@@ -96,6 +120,8 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
   // Alt を押している間だけ吸着を切る（精密配置の逃げ道）。押しっぱなしのまま画面を離れた時は解除する。
   const altHeld=useRef(false);
   const [phase,setPhase]=useState<Gesture['phase']|null>(null),[notice,setNotice]=useState('');
+  /** クリックだった素の押下の点。取消の描画が済んで phase が空になった時に onFrameClick へ渡す（その時には外の忙しさも解けている）。 */
+  const frameClick=useRef<PreviewPoint|null>(null);
   // ハンドルを指に追随させるための下書き。document へは入れず、確定時に 1 コマンドで書く。
   const [draftShape,setDraftShape]=useState<ShapeData|null>(null);
   // ガイド線の強調はドラッグ中だけ。gesture.current は ref なので再描画を起こさない値を state へ写す。
@@ -120,7 +146,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
       if(gesture.current!==active)return false;
       failedRestore.current=null;setNotice(reason);return true;
     }catch(error){
-      if(gesture.current===active){failedRestore.current=active;setNotice(error instanceof Error?error.message:'確定済みの配置を復元できませんでした。');}
+      if(gesture.current===active){failedRestore.current=active;frameClick.current=null;setNotice(error instanceof Error?error.message:'確定済みの配置を復元できませんでした。');}
       return false;
     }finally{
       if(gesture.current===active){gesture.current=null;setPhase(null);setDraftShape(null);setSnap(null);latest.current.onBusy(false);}
@@ -142,7 +168,18 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
     await flush();
     return pixels.current;
   };
-  useImperativeHandle(ref,()=>({flush,restore:restorePixels,cancel}));
+  const selectionWaiters=useRef(new Set<{ids:readonly string[];resolve:(ok:boolean)=>void}>());
+  const sameIds=(a:readonly string[],b:readonly string[])=>a.length===b.length&&a.every(id=>b.includes(id));
+  const whenSelected=(ids:readonly string[],timeoutMs=1000):Promise<boolean>=>{
+    if(sameIds(latest.current.selected,ids))return Promise.resolve(true);
+    return new Promise(resolve=>{
+      const waiter={ids,resolve:(ok:boolean)=>{clearTimeout(timer);selectionWaiters.current.delete(waiter);resolve(ok);}};
+      const timer=setTimeout(()=>waiter.resolve(false),timeoutMs);selectionWaiters.current.add(waiter);
+    });
+  };
+  useEffect(()=>{for(const waiter of [...selectionWaiters.current])if(sameIds(props.selected,waiter.ids))waiter.resolve(true);},[props.selected]);
+  useImperativeHandle(ref,()=>({flush,restore:restorePixels,cancel,whenSelected,
+    beginMove:input=>start(input.pointerId,input.start,input.last,undefined,!input.snap,false)}));
   const measure=()=>{
     const stage=latest.current.stage.current;if(!stage)return;
     const next=rect(stage),active=gesture.current;
@@ -186,6 +223,8 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
   const move=(active:Gesture,at:PreviewPoint)=>{
     if(active.handle){moveHandle(active,at);return;}
     active.last=at;
+    // 準備中の動きも数える（準備中に 3px 動いて離したら、クリックとして返さない）。
+    if(active.awaitMove&&!active.crossed)active.crossed=Math.hypot(at.x-active.start.x,at.y-active.start.y)>=PRESS_MOVE_THRESHOLD_PX;
     if(active.phase!=='dragging')return;
     if(!valid(active)||!latest.current.stage.current||!sameRect(rect(latest.current.stage.current),active.viewport!)){cancel('表示や編集内容が変わったため、操作を取り消しました。');return;}
     const limit='これ以上は拡縮・移動できません。操作範囲内へ戻してください。';
@@ -199,11 +238,13 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
       placements=members.length===1?new Map([[active.clipId,single]]):applyGroupScale(members,local,single.scale/active.placement!.scale);
       active.snap=undefined;
     }else{
-      const moved=applyGroupMove(members,local,{x:at.x-active.start.x,y:at.y-active.start.y});
+      // 3px に届くまでは押した点に留める。届いた後は押した点からの全部の距離で動かす（届いた点からではない）。
+      const to=active.awaitMove&&!active.crossed?active.start:at;
+      const moved=applyGroupMove(members,local,{x:to.x-active.start.x,y:to.y-active.start.y});
       // begin は move(active,active.last) を無条件で呼ぶ（at===start）。実移動が一度もないうちは
       // 吸着を評価しない。線から許容内だが線ちょうどではない配置が、クリックだけで吸い付いてしまう事故を防ぐ。
-      active.moved=active.moved||at.x!==active.start.x||at.y!==active.start.y;
-      if(!active.moved||latest.current.snapEnabled===false||altHeld.current){placements=moved;active.snap=undefined;}
+      active.moved=active.moved||to.x!==active.start.x||to.y!==active.start.y;
+      if(!active.moved||latest.current.snapEnabled===false||altHeld.current||active.noSnap){placements=moved;active.snap=undefined;}
       else{
         // 吸着は「基準の 1 件」の位置で判定し、その補正量を全員へ同じだけ足す（相対位置を崩さない）。
         const primary=moved.get(active.clipId)!,value=snapPlacement(primary.x,primary.y);
@@ -223,7 +264,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
     setNotice(excludedNotice(active.excluded));setSnap(active.snap??null);
     active.candidate=placements.get(active.clipId)!;active.placements=placements;redraw(document);
   };
-  const begin=async(event:ReactPointerEvent<SVGElement>,corner?:PreviewCorner)=>{
+  const begin=async(event:ReactPointerEvent<SVGElement>,corner?:PreviewCorner,awaitMove=false)=>{
     if(event.button!==0||latest.current.disabled||gesture.current)return;
     // Overlapping 12px corner targets must not let SVG paint order choose the
     // opposite corner of tiny content. Resolve against the real pointer point.
@@ -233,19 +274,31 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
         .sort((a,b)=>Math.hypot(points[a].x-at.x,points[a].y-at.y)-Math.hypot(points[b].x-at.x,points[b].y-at.y))[0]!;
     }
     event.preventDefault();event.stopPropagation();event.currentTarget.setPointerCapture(event.pointerId);
-    const clipId=latest.current.selected[0];if(!clipId)return;
-    const active:Gesture={phase:'preparing',pointerId:event.pointerId,clipId,frame:latest.current.frame,start:point(event),last:point(event),corner,
+    await start(event.pointerId,point(event),point(event),corner,false,awaitMove);
+  };
+  /** 枠の中の押下。選ぶ機能が有効な時、⌥・Shift・⌘ を押していたら受けずに外枠へ通す（後ろへ・足す／外すは外枠が決める）。 */
+  const beginFrame=(event:ReactPointerEvent<SVGElement>)=>{
+    const deferred=!!latest.current.deferFramePress;
+    if(deferred&&(event.altKey||event.shiftKey||event.metaKey))return;
+    void begin(event,undefined,deferred);
+  };
+  /** 角・移動つまみ・枠の中（押した時点）と、外枠からの移動（beginMove）の共通の入口。 */
+  const start=async(pointerId:number,from:PreviewPoint,last:PreviewPoint,corner:PreviewCorner|undefined,noSnap:boolean,awaitMove:boolean):Promise<boolean>=>{
+    if(latest.current.disabled||gesture.current)return false;
+    const clipId=latest.current.selected[0];if(!clipId)return false;
+    frameClick.current=null;
+    const active:Gesture={phase:'preparing',pointerId,clipId,frame:latest.current.frame,start:from,last,corner,noSnap,awaitMove,
       viewport:latest.current.stage.current?rect(latest.current.stage.current):undefined};
     gesture.current=active;failedRestore.current=null;pixels.current=Promise.resolve(true);drawVersion.current++;setPhase('preparing');setNotice('');setSnap(null);latest.current.onBusy(true);latest.current.pause();
     try{
       const prepared=await latest.current.prepare();
-      if(gesture.current!==active||active.phase!=='preparing')return;
-      if(!prepared){cancel('入力を確定できなかったため、操作を開始しませんでした。');return;}
+      if(gesture.current!==active||active.phase!=='preparing')return false;
+      if(!prepared){cancel('入力を確定できなかったため、操作を開始しませんでした。');return false;}
       const current=latest.current,document=current.readDocument();
-      if(!document||current.selected[0]!==clipId||current.frame!==active.frame||current.externalBusy){cancel('表示や編集内容が変わったため、操作を開始しませんでした。');return;}
+      if(!document||current.selected[0]!==clipId||current.frame!==active.frame||current.externalBusy){cancel('表示や編集内容が変わったため、操作を開始しませんでした。');return false;}
       active.document=structuredClone(document);
       const geometry=await current.render(document,false);
-      if(gesture.current!==active||active.phase!=='preparing')return;
+      if(gesture.current!==active||active.phase!=='preparing')return false;
       const stage=latest.current.stage.current,selection=[...latest.current.selected];
       if(!stage||geometry?.revision!==document.revision||geometry.frame!==active.frame)throw new Error('プレビューの更新後に、もう一度操作してください。');
       // 直接操作できない要素は「拒否」ではなく「除外」。動かせる要素が 1 つでもあれば始める。
@@ -270,6 +323,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
       if(active.excluded>0)setNotice(excludedNotice(active.excluded));
       move(active,active.last);
     }catch(error){if(gesture.current===active)cancel(error instanceof Error?error.message:'操作を開始できませんでした。');}
+    return gesture.current===active&&active.phase==='dragging';
   };
   const beginHandle=async(event:ReactPointerEvent<SVGElement>,handle:ShapeHandleId)=>{
     if(event.button!==0||latest.current.disabled||gesture.current)return;
@@ -310,7 +364,13 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
   const unchanged=(a:ShapeData,b:ShapeData)=>(['x1','y1','x2','y2','x3','y3'] as const).every(k=>Math.abs((a[k]??0)-(b[k]??0))<1e-9);
   const finish=(event:PointerEvent)=>{
     const active=gesture.current;if(!active||event.pointerId!==active.pointerId)return;
-    if(active.phase==='preparing'){cancel('ボタンを離したため、操作を開始しませんでした。');return;}
+    if(active.awaitMove&&(active.phase==='preparing'||active.phase==='dragging')){
+      // 離した点も数える。3px に一度も届かなければクリック: 下の取消（保存しない）の後に外枠へ返す。
+      move(active,point(event));if(gesture.current!==active||(active.phase!=='preparing'&&active.phase!=='dragging'))return;
+      if(!active.crossed)frameClick.current=active.start;
+    }
+    // クリックだった時は外枠が選ぶ処理に回すので、案内を出さない（外枠の案内を隠さない）。
+    if(active.phase==='preparing'){cancel(frameClick.current?'':'ボタンを離したため、操作を開始しませんでした。');return;}
     if(active.phase!=='dragging')return;
     if(active.handle){
       moveHandle(active,point(event));if(gesture.current!==active||active.phase!=='dragging')return;
@@ -323,7 +383,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
         try{
           if(!valid(active))throw new Error('別の編集が入ったため、図形を保存できませんでした。');
           ok=await latest.current.commitShape({documentId:active.document!.id,revision:active.document!.revision,clipId:active.clipId,data:value});
-          reason=ok?'':'図形を保存できませんでした。確定済みの形へ戻しました。';
+          reason=ok||latest.current.runEnd?.()?'':latest.current.lockStopped?.()?`${LOCK_FIELD_NOTICE}確定済みの形へ戻しました。`:'図形を保存できませんでした。確定済みの形へ戻しました。';
         }catch(error){reason=error instanceof Error?error.message:'図形を保存できませんでした。';}
         if(gesture.current!==active)return false;
         pixels.current=restore(active,reason);return ok;
@@ -343,7 +403,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
         // 複数件でも 1 コマンド・1 Undo。要素ごとに execute すると取り消しが件数ぶん要る。
         ok=await latest.current.commit({documentId:document.id,revision:document.revision,frame:active.frame,
           changes:[...placements].map(([clipId,value])=>{const clip=document.clips.find(item=>item.id===clipId)!;return {clipId,visual:previewPlacementVisual(clip,active.frame,value)};})});
-        reason=ok?'': '配置を保存できませんでした。確定済みの配置へ戻しました。';
+        reason=ok||latest.current.runEnd?.()?'':latest.current.lockStopped?.()?`${LOCK_FIELD_NOTICE}確定済みの配置へ戻しました。`:'配置を保存できませんでした。確定済みの配置へ戻しました。';
       }catch(error){reason=error instanceof Error?error.message:'配置を保存できませんでした。';}
       if(gesture.current!==active)return false;
       pixels.current=restore(active,reason);
@@ -352,6 +412,11 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
     register(work());
   };
   const handlers=useRef({move,finish,cancel});handlers.current={move,finish,cancel};
+  // 取消の描画が済み、この層の phase と外の忙しさ（onBusy）が同じ描画で解けた後に、クリックを外枠へ返す。
+  useEffect(()=>{
+    if(phase!==null||!frameClick.current)return;
+    const at=frameClick.current;frameClick.current=null;latest.current.onFrameClick?.(at);
+  },[phase]);
   useEffect(()=>{
     const onMove=(event:PointerEvent)=>{const active=gesture.current;if(active&&event.pointerId===active.pointerId)handlers.current.move(active,point(event));};
     const onUp=(event:PointerEvent)=>handlers.current.finish(event);
@@ -378,6 +443,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
   const label=contentLabel(selected?.content.kind);
   const grip=points&&viewport?smallMoveGrip(points,viewport):null;
   const shapeContent=selected?.content.kind==='shape'?selected.content:null;
+  const adjustmentOnly=props.selected.length===1&&!!shapeContent?.adjustment;
   const shapeData=shapeContent?(draftShape??shapeContent.data):null;
   // 端点は実測の外接箱を持たない。レイヤー配置を畳んだ実効ビューポートへ正規化座標を写す。
   // 端点ハンドルは 1 件選択のときだけ。複数選択のまとめドラッグは箱（移動・四隅拡縮）のみ。
@@ -408,7 +474,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
         <line data-native-snap-guide="x" className={`native-preview-guide${snap.guideX===line?' is-hit':''}`} x1={(1+line)*viewport.width/2} y1={0} x2={(1+line)*viewport.width/2} y2={viewport.height}/>
         <line data-native-snap-guide="y" className={`native-preview-guide${snap.guideY===line?' is-hit':''}`} x1={0} y1={(1+line)*viewport.height/2} x2={viewport.width} y2={(1+line)*viewport.height/2}/>
       </g>)}
-      <polygon points={(['nw','ne','se','sw'] as const).map(corner=>`${points[corner].x},${points[corner].y}`).join(' ')} role={grip?undefined:'button'} tabIndex={grip?undefined:0} aria-label={grip?undefined:`選択した${label}を移動`} aria-disabled={props.disabled} onPointerDown={event=>void begin(event)}/>
+      <polygon points={(['nw','ne','se','sw'] as const).map(corner=>`${points[corner].x},${points[corner].y}`).join(' ')} role={grip?undefined:'button'} tabIndex={grip?undefined:0} aria-label={grip?undefined:`選択した${label}を移動`} aria-disabled={props.disabled} onPointerDown={beginFrame}/>
       {(['nw','ne','se','sw'] as const).map(corner=><rect key={corner} role="button" tabIndex={0} aria-label={`${label}の${{nw:'左上',ne:'右上',se:'右下',sw:'左下'}[corner]}を拡縮`} aria-disabled={props.disabled} x={points[corner].x-6} y={points[corner].y-6} width={12} height={12} onPointerDown={event=>void begin(event,corner)}/>)}
       {grip&&<>
         <path className="native-move-guide" d={`M ${(points.nw.x+points.se.x)/2} ${(points.nw.y+points.se.y)/2} L ${grip.x} ${grip.y}`} aria-hidden="true"/>
@@ -416,7 +482,7 @@ export const NativePreviewManipulation=forwardRef<NativeManipulationHandle,Props
         <path className="native-move-symbol" d={`M ${grip.x-6} ${grip.y} h 12 m -3 -3 l 3 3 -3 3 M ${grip.x-3} ${grip.y-3} l -3 3 3 3 M ${grip.x} ${grip.y-6} v 12 m -3 -3 l 3 3 3 -3 M ${grip.x-3} ${grip.y-3} l 3 -3 3 3`} aria-hidden="true"/>
       </>}
     </svg>}
-    {(props.selected.length>0||notice)&&<div className="native-manipulation-note" role={notice?'status':undefined}>{notice||reason||(phase==='preparing'?'入力の確定を待っています…':phase==='committing'?(handleIds.length>0?'図形を保存しています…':'配置を保存しています…'):handleIds.length>0?'端点をドラッグして形を変えます。離すと確定、Esc・保存・画面切替で取消。レイヤー全体の移動はプロパティで調整します。'
+    {((props.selected.length>0&&!adjustmentOnly)||notice||props.externalNotice)&&<div className="native-manipulation-note" role={notice||props.externalNotice?'status':undefined}>{notice||props.externalNotice||reason||(phase==='preparing'?'入力の確定を待っています…':phase==='committing'?(handleIds.length>0?'図形を保存しています…':'配置を保存しています…'):handleIds.length>0?'端点をドラッグして形を変えます。離すと確定、Esc・保存・画面切替で取消。レイヤー全体の移動はプロパティで調整します。'
       :ungrabbable?'端点で動かす図形は1つだけ選ぶと操作できます。'
       :manipulable.ids.length>1?`${manipulable.ids.length}件をまとめて操作 · ドラッグで移動・四隅で拡縮。離すと確定、Esc・保存・画面切替で取消。`
       :`${keyActive?'現在の位置キー':'基本配置'} · ドラッグで移動・四隅で拡縮。離すと確定、Esc・保存・画面切替で取消。`)}</div>}
@@ -429,6 +495,10 @@ function renderedItem(document:SequenceDocument,geometry:RenderedSceneGeometry|n
 }
 
 const contentLabel=(kind:string|undefined)=>kind==='telop'?'テキスト':kind==='title'?'タイトル':kind==='shape'?'図形':kind==='image'?'画像':'映像';
+
+/** 動きのある字幕の案内（理由つき）。 */
+export const MOVING_TEXT_NOTICE='動きのある字幕は、動きの途中の姿と枠が合わないため、画面上では動かせません。プロパティで配置を調整してください。';
+const previewTurned=(clip:SequenceClip,frame:number)=>{const value=sampleVisualTransform(clip,frame);return Math.abs(value.rotation)>1e-6||value.flipH||value.flipV;};
 
 const excludedNotice=(excluded:number|undefined)=>excluded?`${excluded}件は直接操作できないため、この操作から外しました。プロパティで調整してください。`:'';
 
@@ -456,6 +526,7 @@ export function manipulableSelection(document:SequenceDocument,frame:number,sele
 function clipRestriction(document:SequenceDocument,frame:number,clipId:string|undefined,geometry:RenderedSceneGeometry|null):string {
   const clip=document.clips.find(item=>item.id===clipId);
   if(!clip||!['video','image','telop','title','shape'].includes(clip.content.kind))return 'この種類の直接操作にはまだ対応していません。プロパティで配置を調整してください。';
+  if(clip.content.kind==='shape'&&clip.content.adjustment)return '調整レイヤーの効果は調整タブで変更できます。';
   const label=contentLabel(clip.content.kind);
   if(frame<clip.startFrame||frame>=clip.startFrame+clip.durationFrames)return `選択した${label}の表示時間外です。タイムラインで表示時間内へ移動してください。`;
   if(clip.content.kind==='title'){
@@ -464,10 +535,10 @@ function clipRestriction(document:SequenceDocument,frame:number,clipId:string|un
     if(issue==='animation')return '登場・退場を設定したタイトルは、プロパティで配置を調整してください。';
   }
   if(clip.content.kind==='telop'){
-    const issue=textGeometryIssue(clip.content);
-    if(issue==='component')return '部品の字幕は、プロパティで配置を調整してください。直接操作は自由書式に対応しています。';
-    if(issue)return '内側の動きを設定したテキストは、プロパティで配置を調整してください。';
-    if([clip.visual?.enter,clip.visual?.exit].some(item=>item&&item.kind!=='none'))return '登場・退場を設定したテキストは、プロパティで配置を調整してください。';
+    // 動きのある字幕は、動きの途中の姿と枠が合わない（今回は対象外。2026-11-29 案 1）。部品の字幕でも自由書式でも同じ案内。
+    if(movingTextIssue(clip.content)||[clip.visual?.enter,clip.visual?.exit].some(item=>item&&item.kind!=='none'))return MOVING_TEXT_NOTICE;
+    // 部品の字幕（スタイルを当てた字幕）は毎コマの実測を持たない。当たり判定の箱を配置で逆算した枠を使う（previewScaleBox.ts）。逆算は回転・反転の無い時だけ。
+    if(textGeometryIssue(clip.content)==='component'&&previewTurned(clip,frame))return ROTATED_SCALE_NOTICE;
   }
   if(clip.content.kind==='shape'){
     const kind=clip.content.data.kind;
@@ -490,7 +561,7 @@ function clipRestriction(document:SequenceDocument,frame:number,clipId:string|un
     }
   }
   if(clip.content.kind==='image'){
-    if(document.rendering?.imageComponentAssetId)return '持ち込み部品の画像は、プロパティで配置を調整してください。';
+    if(needsDerivedScaleBox(document,clip)&&previewTurned(clip,frame))return ROTATED_SCALE_NOTICE;
     if((clip.content.style??'plain')!=='plain')return '画像の直接操作は、見せ方「そのまま」に対応しています。';
     if(clip.visual?.layout.flipH||clip.visual?.layout.flipV)return '反転を設定した画像は、直接操作に対応していません。';
   }

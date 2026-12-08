@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { trackMarkersInstalled, trackLayoutInstalled } from './trackPlacement';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import {NativeTimeline} from './NativeTimeline';
@@ -6,6 +7,7 @@ import {resetThumbs} from './frameThumbnails';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
 import {applySequenceCommand} from '../../core/sequence/commands';
+import {planTransition} from '../../core/sequence/transitions';
 import type {ImportFrame} from './importFrames';
 
 vi.mock('../audio/useWaveformSamples',()=>({useWaveformSamples:()=>({samples:null,failed:false})}));
@@ -44,6 +46,75 @@ function serve(){
 const settle=(ms:number)=>act(async()=>{await new Promise(resolve=>setTimeout(resolve,ms));});
 const strip=(view:ReturnType<typeof render>,id:string)=>view.container.querySelector<HTMLElement>(`[data-native-clip-id="${id}"] [data-native-filmstrip]`)!;
 const shown=(view:ReturnType<typeof render>,id:string)=>[...strip(view,id).querySelectorAll('img')].map(img=>({time:img.getAttribute('data-native-filmstrip-time'),from:atob(img.src.slice(img.src.indexOf(',')+1))}));
+
+function addAudio(document:SequenceDocument) {
+  document.tracks.push({id:'audio',kind:'audio',name:'音声1',enabled:true});
+  document.clips.push({id:'sound',name:'原音',trackId:'audio',startFrame:0,durationFrames:120,clock:clock(120),
+    content:{kind:'audio',assetId:'take-b',streamIndex:2,sourceIn:r(0),rate:r(1),role:'speech',loop:false,
+      settings:{gainDb:0,muted:false,fadeInFrames:0,fadeOutFrames:0}}});
+}
+
+it.skipIf(!trackLayoutInstalled)('shows only visible overlap transitions in track edit with their exact duration at each zoom',()=>{
+  serve();
+  const source=doc(),key='join:v-main:a:b',planned=planTransition(source,key,'crossfade',20);
+  if(!('transition' in planned))throw new Error('Transition fixture required');
+  const overlap=applySequenceCommand(source,{type:'set-transition',joinKey:key,transition:planned.transition});
+  const mixed={...overlap,transitions:[...overlap.transitions,
+    {id:'fade',trackId:'v-main',outClipId:'a',kind:'fadeBlack' as const,edge:'in' as const,startFrame:0,durationFrames:12}]};
+  const props={...base,chrome:'track' as const,mode:'edit' as const,beforeFirstPicture:true};
+  const view=render(<NativeTimeline {...props} document={source}/>);
+  const bands=()=>view.container.querySelectorAll<HTMLElement>('[data-native-overlap-transition]');
+  expect(bands()).toHaveLength(0);
+  view.rerender(<NativeTimeline {...props} document={mixed}/>);
+  expect(bands()).toHaveLength(1);
+  expect(bands()[0]?.style.left).toBe(`${204+planned.transition.startFrame*base.zoom}px`);
+  expect(bands()[0]?.style.width).toBe(`${planned.transition.durationFrames*base.zoom}px`);
+  expect(bands()[0]?.getAttribute('aria-hidden')).toBe('true');
+  view.rerender(<NativeTimeline {...props} document={mixed} zoom={4}/>);
+  expect(bands()[0]?.style.width).toBe(`${planned.transition.durationFrames*4}px`);
+  // 描く範囲は見える範囲の区画に前後の余白を足したもの（scrollBand.ts・段階 1-2）。画面のすぐ右（余白の中）は描き、それより先は描かない。
+  view.rerender(<NativeTimeline {...props} document={mixed} zoom={12}/>);
+  expect(bands()).toHaveLength(1);
+  view.rerender(<NativeTimeline {...props} document={mixed} zoom={24}/>);
+  expect(bands()).toHaveLength(0);
+  view.rerender(<NativeTimeline {...props} document={mixed} chrome="harness"/>);
+  expect(bands()).toHaveLength(0);
+  view.rerender(<NativeTimeline {...props} document={mixed} mode="finish"/>);
+  expect(bands()).toHaveLength(0);
+});
+
+it.each(['edit','finish'] as const)('%s: keeps audio clips usable while their waveforms wait for the first preview picture',mode=>{
+  serve();
+  const document=doc();
+  addAudio(document);
+  const view=render(<NativeTimeline {...base} mode={mode} document={document} beforeFirstPicture/>);
+  const clip=view.getByRole('button',{name:'原音 0〜120フレーム'});
+  expect(clip.querySelector('[data-native-waveform]')).toBeNull();
+  view.rerender(<NativeTimeline {...base} mode={mode} document={document}/>);
+  expect(view.getByRole('button',{name:'原音 0〜120フレーム'})).toBe(clip);
+  expect(clip.querySelector('[data-native-waveform]')).not.toBeNull();
+});
+
+it('hides sequence ornaments without removing the clips or changing the Harness layout', () => {
+  serve();
+  const document=doc();
+  const time='2026-11-21T00:00:00.000Z';
+  document.editNotes=[{id:'mark',text:'目印',frame:32,createdAt:time,updatedAt:time,version:1,status:'open',resolution:'frame-only'}];
+  addAudio(document);
+  const display={names:false,waveforms:false,thumbnails:false,markers:false};
+  const view=render(<NativeTimeline {...base} mode="edit" chrome="track" document={document} showSequenceMarkers={trackMarkersInstalled} display={display}/>);
+  expect(view.container.querySelector('[data-native-clip-id="a"]')?.getAttribute('aria-label')).toContain('A');
+  if (trackLayoutInstalled) {
+    expect(view.container.querySelector('.native-clip-name')).toBeNull();
+    expect(strip(view,'a')).toBeNull();
+    expect(view.container.querySelector('[data-native-waveform]')).toBeNull();
+  }
+  expect(view.container.querySelector('.native-sequence-marker')).toBeNull();
+  if (trackLayoutInstalled) view.rerender(<NativeTimeline {...base} mode="edit" document={document} display={display}/>);
+  expect(view.container.querySelector('.native-clip-name')).toBeTruthy();
+  expect(strip(view,'a')).toBeTruthy();
+  expect(view.container.querySelector('[data-native-waveform]')).toBeTruthy();
+});
 
 it.each(['edit','finish'] as const)('%s: asks nothing before the first preview picture, then each clip of the main asks its own asset and stream; the loading frame draws none',async mode=>{
   const s=serve(),view=render(<NativeTimeline {...base} mode={mode} document={doc()} importFrames={frames} beforeFirstPicture/>);

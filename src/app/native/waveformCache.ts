@@ -1,4 +1,4 @@
-import type {WaveformResponse} from '../../server/sequence/waveform';
+import type {WaveformBin,WaveformResponse} from '../../server/sequence/waveform';
 interface Entry {controller:AbortController;promise:Promise<WaveformResponse>;users:number;data?:WaveformResponse;lastUsed:number}
 const cache=new Map<string,Entry>();
 const MAX_ENTRIES=128,MAX_BINS=256*1024,MAX_AGE_MS=60_000;
@@ -25,3 +25,11 @@ export function acquireWaveform(key:string,fetcher:(signal:AbortSignal)=>Promise
   return {promise:own.promise,release(){if(released)return;released=true;own.users--;
     if(!own.users&&!own.data){own.controller.abort();if(cache.get(key)===own)cache.delete(key);}trim();}};
 }
+
+/** タイル（timelineTiles.ts）ごとの波形の分割。鍵は素材・時計と「ズームの段階 × タイル番号」の要求。新しく使った順に MAX_TILES 枚まで持つ。
+ * 隣のタイルをまとめた 1 要求の答えを切り分けて入れる（サーバの分割の境目は有理数で決まるので、まとめても 1 枚ずつ頼んでも同じ値）。 */
+const tiles=new Map<string,WaveformBin[]>();const MAX_TILES=512;
+export function peekWaveformTile(key:string):WaveformBin[]|undefined{const bins=tiles.get(key);if(bins){tiles.delete(key);tiles.set(key,bins);}return bins;}
+export function putWaveformTile(key:string,bins:WaveformBin[]):void{tiles.delete(key);tiles.set(key,bins);while(tiles.size>MAX_TILES)tiles.delete(tiles.keys().next().value!);}
+/** 試験用 */
+export function resetWaveformTiles():void{tiles.clear();}

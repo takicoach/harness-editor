@@ -25,4 +25,9 @@ describe('画面の状況の型', () => {
     expect(aiScreenLabel(null)).toBe('ホーム');
     expect(aiScreenLabel({ projectName: null, mode: null })).toBe('ホーム');
   });
+  it('ホームの AI が対象に選んだ案件は place: home で送り、表記は「ホーム（対象: 名前）」', () => {
+    expect(aiScreenSchema.parse({ ...screen(), target: null, place: 'home' }).place).toBe('home');
+    expect(aiScreenSchema.safeParse({ ...screen(), place: 'editor' }).success).toBe(false);
+    expect(aiScreenLabel({ projectName: '講義', mode: 'video', place: 'home' })).toBe('ホーム（対象: 講義）');
+  });
 });

@@ -30,6 +30,18 @@ export function clipHandleWidth(clipWidthPx: number, naturalWidthPx: number): nu
   return Math.min(naturalWidthPx, Math.floor(clipWidthPx / 3));
 }
 
+/** 押せる範囲の目標（2026-11-30 の添削 F16: 押せる物は最低 24px）。 */
+export const HANDLE_HIT_TARGET_PX = 24;
+/**
+ * つまみの押せる範囲（px）。見た目の幅（clipHandleWidth）は変えず、クリップの内側へだけ広げる
+ * （外へ広げると隣のクリップのつまみと入れ替わる）。本体の掴み面を 1/3 残す決まりは守るので、
+ * 幅 72px 未満のクリップでは 24px に届かない。つまみを描かないクリップは null。
+ */
+export function clipHandleHitWidth(clipWidthPx: number): number | null {
+  if (!Number.isFinite(clipWidthPx) || clipWidthPx < MIN_HANDLE_CLIP_WIDTH_PX) return null;
+  return Math.min(HANDLE_HIT_TARGET_PX, Math.floor(clipWidthPx / 3));
+}
+
 /**
  * つまみ 1 個ぶんのインラインスタイル。幅と、はみ出し量（幅の半分）を同時に決める。
  * CSS の `left:-5px` / `right:-3px` は自然幅前提の決め打ちなので、縮めたときは

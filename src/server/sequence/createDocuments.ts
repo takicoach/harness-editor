@@ -4,7 +4,9 @@ import { DEFAULT_MAIN_LAYOUT } from '../../core/mainLayout';
 import { DEFAULT_MAIN_AUDIO } from '../../core/mainAudio';
 import { ceilTime, multiplyTime, rational, timeNumber } from '../../core/sequence/time';
 import type { SequenceAsset, SequenceClip, SequenceDocument } from '../../core/sequence/model';
+import { initialVideoFps } from '../../core/sequence/videoFrameRate';
 import type { ImageDisplaySize } from './imageProbe';
+import type { EmptySequenceFormat } from '../../shared/emptySequenceFormat';
 
 /** 音声・画像の作品の fps（設計 M2・M3）。 */
 export const CREATE_FPS = rational(30);
@@ -37,7 +39,8 @@ export function imageProjectResolution(display?: ImageDisplaySize): { width: num
 export function buildVideoDocument(name: string, asset: SequenceAsset, newId: NewId = randomUUID): SequenceDocument {
   const video = asset.streams.find(stream => stream.kind === 'video'), audio = asset.streams.find(stream => stream.kind === 'audio');
   if (!video?.frameRate || !video.width || !video.height) throw new HttpError(422, '映像のある動画ファイルを選んでください');
-  const fps = video.frameRate, frames = ceilTime(multiplyTime(video.duration, fps)), clock = clockOf(frames);
+  const fps = initialVideoFps(video.frameRate, video.nominalFrameRate);
+  const frames = ceilTime(multiplyTime(video.duration, fps)), clock = clockOf(frames);
   if (frames < 1) throw new HttpError(422, '動画の長さを確認できません');
   const link = audio ? newId() : undefined, rotated = Math.abs(video.rotation ?? 0) % 180 === 90;
   const document: SequenceDocument = { schemaVersion: 2, id: newId(), name, revision: 0, fps,
@@ -88,8 +91,9 @@ export function buildImageDocument(name: string, placements: readonly ImagePlace
 }
 
 /** 空の作品（設計 第A段）: 1920x1080・30fps・長さ0。映像1／原音1 の空のトラックをメインとして記録する。最初に足した動画で書式を決める。 */
-export function buildEmptyDocument(name: string, newId: NewId = randomUUID): SequenceDocument {
-  return { schemaVersion: 2, id: newId(), name, revision: 0, fps: CREATE_FPS, resolution: { ...DEFAULT_RESOLUTION }, sequenceEndFrame: 0, background: '#000000', assets: [],
+export function buildEmptyDocument(name: string, newId: NewId = randomUUID, format?:EmptySequenceFormat): SequenceDocument {
+  return { schemaVersion: 2, ...(format?{sequenceFormatFixed:true as const}:{}),id: newId(), name, revision: 0,
+    fps:format?.fps??CREATE_FPS,resolution:{...(format?.resolution??DEFAULT_RESOLUTION)},sequenceEndFrame: 0, background: '#000000', assets: [],
     tracks: [{ id: 'v-main', name: '映像1', kind: 'visual', enabled: true }, { id: 'a-main', name: '原音1', kind: 'audio', enabled: true }],
     main: { videoTrackId: 'v-main', audioTrackId: 'a-main' }, clips: [], ...emptyParts() };
 }

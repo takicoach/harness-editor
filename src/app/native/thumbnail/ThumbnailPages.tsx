@@ -49,7 +49,7 @@ export function ThumbnailPages({ editor, exporter, previews, phoneOpen, onPhone 
       </li>)}
     </ol>
     <div className="native-thumbnail-page-actions">
-      <button type="button" className="btn-tonal" disabled={full || editor.disabled} title={full ? '案は 3 つまでです' : '今の案を複製して増やします'} onClick={() => void add(true)}>＋ 案を追加</button>
+      <button type="button" className="btn-tonal" disabled={full || editor.disabled} title={full ? '案は 3 つまでです' : '今の案を複製して増やします'} onClick={() => void add(true)}><Icon name="plus" />案を追加</button>
       <button type="button" className="btn-ghost" disabled={full || editor.disabled} onClick={() => void add(false)}>空の案</button>
       <button type="button" className="btn-secondary" disabled={exporter.running || editor.disabled} title="案ごとに 1 枚ずつ PNG で書き出します（同じ名前は上書き）"
         onClick={() => void exporter.startAll()}>すべての案を書き出す</button>

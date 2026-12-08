@@ -98,6 +98,19 @@ describe('restoreTrashRequest / emptyTrashRequest', () => {
     expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ id: 'p', entryId: 'e1' });
   });
 
+  it('全件削除で残した素材の組の数（left）を返す。無ければ 0', async () => {
+    stubFetch(200, { removed: 1, left: 2 });
+    expect((await emptyTrashRequest('p')).left).toBe(2);
+    stubFetch(200, { removed: 1 });
+    expect((await emptyTrashRequest('p')).left).toBe(0);
+  });
+  it('全件削除で何をなぜ残したかの知らせ（notice）を返す。無ければ undefined', async () => {
+    stubFetch(200, { removed: 1, left: 1, notice: '「a.mp3」は版の履歴（「初稿」）で使われているため残しました。' });
+    expect((await emptyTrashRequest('p')).notice).toBe('「a.mp3」は版の履歴（「初稿」）で使われているため残しました。');
+    stubFetch(200, { removed: 1, left: 0 });
+    expect((await emptyTrashRequest('p')).notice).toBeUndefined();
+  });
+
   it('removed が数値でなければ例外にする', async () => {
     stubFetch(200, { removed: 'x' });
     await expect(emptyTrashRequest('p', 'e1')).rejects.toThrow(/解釈できません/);

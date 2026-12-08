@@ -35,3 +35,12 @@ export function rateToSlider(rate: number): number {
 export function formatRate(rate: number): string {
   return `${Number(rate.toFixed(2))}x`;
 }
+
+/** 速度の % を出す桁数。速度の入力欄（NativeClipSpeedDialog）とクリップの札で揃える。 */
+export const SPEED_PERCENT_DIGITS = 8;
+
+/** クリップの札・読み上げに出す速度の %（記号なし）。この桁でも 100 に丸まる等速でない値は「≈100」にして等速と分ける。 */
+export function clipSpeedPercent(num: number, den: number): string {
+  const text = String(Number((100 * num / den).toFixed(SPEED_PERCENT_DIGITS)));
+  return text === '100' && num !== den ? '≈100' : text;
+}

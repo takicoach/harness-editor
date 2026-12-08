@@ -65,8 +65,8 @@ async function acquire(lock:string):Promise<string>{
 async function release(lock:string,token:string){
   try{const v=JSON.parse(await readFile(lock,'utf8')) as {token?:unknown};if(v.token===token)await unlink(lock);}catch{/* gone or not ours: leave it */}
 }
-export async function withLock<T>(dir:string,run:()=>Promise<T>):Promise<T>{
-  const lock=join(dir,'catalog.lock'),token=await acquire(lock);
+export async function withLock<T>(dir:string,run:()=>Promise<T>,name='catalog.lock'):Promise<T>{
+  const lock=join(dir,name),token=await acquire(lock);
   try{return await run();}finally{await release(lock,token);}
 }
 

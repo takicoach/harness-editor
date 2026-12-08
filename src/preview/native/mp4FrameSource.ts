@@ -88,15 +88,17 @@ export const nativeDecodeStats = {
 };
 export type NativeDecodeStats = typeof nativeDecodeStats;
 
-/** How many decoded frames one source keeps. The preview uses the byte budget alone
- * (64 MiB). An export also keeps at least minFrames, up to maxBytes, so a decoder that
- * outputs a burst ahead of the request does not drop the frames asked for next. */
+/** How many decoded frames one source keeps. An export can keep at least minFrames
+ * past the usual byte budget, subject to the hard byte and Windows frame limits. */
 export interface FrameRetention { budgetBytes?: number; minFrames?: number; maxBytes?: number;
   /** Export only: never close the decoder for idleness (DECODE_IDLE_TIMEOUT_MS). A parallel-export worker
    * can wait on its full queue for as long as the head block takes, and closing would make every resume
    * decode again from a keyframe. The export releases a source after its last use (exportSourceRelease). */
   keepDecoderOpen?: boolean }
 export const DEFAULT_FRAME_CACHE_BYTES = 64 * 1024 * 1024;
+// A Windows hardware decoder stalled at 11 outstanding outputs. Holding four
+// cached frames leaves room for the decoder and the frame being drawn.
+const WINDOWS_FRAME_CACHE_LIMIT = 4;
 const frameBytes = (frame: VideoFrame) => frame.codedWidth * frame.codedHeight * 4;
 
 /** Shared random-access decoder. Every returned VideoFrame is owned by the caller. */
@@ -107,6 +109,7 @@ export class Mp4FrameSource {
   private disposed = false;
   private session?: DecodeSession;
   private retentionTarget = 0;
+  private retentionDirection: 1 | -1 = 1;
   private pending = new Set<(error: Error) => void>();
   private idleTimer?: ReturnType<typeof setTimeout>;
 
@@ -120,11 +123,14 @@ export class Mp4FrameSource {
     const value = typeof retention === 'number' ? { budgetBytes: retention } : retention;
     this.cacheBudget = value.budgetBytes ?? DEFAULT_FRAME_CACHE_BYTES;
     this.minFrames = value.minFrames ?? 0; this.maxBytes = value.maxBytes ?? Infinity;
+    this.maxFrames = typeof navigator !== 'undefined' && navigator.platform.startsWith('Win')
+      ? WINDOWS_FRAME_CACHE_LIMIT : Infinity;
     this.keepDecoderOpen = value.keepDecoderOpen ?? false;
   }
   private readonly keepDecoderOpen: boolean;
   private readonly cacheBudget: number;
   private readonly minFrames: number;
+  private readonly maxFrames: number;
   private readonly maxBytes: number;
 
   static async open(bytes: ByteSource, videoTrackIndex = 0, retention: FrameRetention = {}): Promise<Mp4FrameSource> {
@@ -159,14 +165,14 @@ export class Mp4FrameSource {
   /** Display intervals exclude edit preroll; frameCount still counts raw codec samples. */
   get identities(): FrameIdentity[] { return this.presentation.map(s => structuredClone(s.identity)); }
 
-  acquire(time: Rational, holdLastFrame = false, sourceWindow?: VideoSourceWindow): Promise<AcquiredFrame> {
+  acquire(time: Rational, holdLastFrame = false, sourceWindow?: VideoSourceWindow, reverse = false): Promise<AcquiredFrame> {
     // Copy the queued request so later caller mutations cannot change its bounds.
     const requestedTime = structuredClone(time), window = sourceWindow === undefined ? undefined : structuredClone(sourceWindow);
-    const task = this.queue.then(() => this.acquireSerial(requestedTime, holdLastFrame, window));
+    const task = this.queue.then(() => this.acquireSerial(requestedTime, holdLastFrame, window, reverse));
     this.queue = task.catch(() => undefined);
     return task;
   }
-  private async acquireSerial(time: Rational, holdLastFrame: boolean, sourceWindow?: VideoSourceWindow): Promise<AcquiredFrame> {
+  private async acquireSerial(time: Rational, holdLastFrame: boolean, sourceWindow: VideoSourceWindow | undefined, reverse: boolean): Promise<AcquiredFrame> {
     this.clearIdleTimer();
     try {
     if (this.disposed) throw new Error('映像は閉じられています');
@@ -188,6 +194,7 @@ export class Mp4FrameSource {
     }
     if (target < 0) throw new Error('指定時刻に映像フレームがありません');
     this.retentionTarget = target;
+    this.retentionDirection = reverse ? -1 : 1;
     nativeDecodeStats.acquires++; if (this.cache.has(target)) nativeDecodeStats.cacheHits++;
     if (this.session?.failure) { const error = this.session.failure; this.closeSession(error); throw error; }
     if (!this.cache.has(target)) await this.decodeGroup(target);
@@ -359,21 +366,22 @@ export class Mp4FrameSource {
     this.cacheBytes += bytes;
     nativeDecodeStats.retainedFrames += frames; nativeDecodeStats.retainedBytes += bytes;
   }
-  /** Over the byte budget and above minFrames, or over the per-source ceiling. */
+  /** The hard limits apply even when minFrames allows exceeding the byte budget. */
   private overRetention(): boolean {
-    return this.cacheBytes > this.maxBytes || (this.cacheBytes > this.cacheBudget && this.cache.size > this.minFrames);
+    return this.cache.size > this.maxFrames || this.cacheBytes > this.maxBytes
+      || (this.cacheBytes > this.cacheBudget && this.cache.size > this.minFrames);
   }
   private retainFrame(index: number, frame: VideoFrame): void {
     const old = this.cache.get(index);
     if (old) { this.account(-1, -frameBytes(old)); old.close(); }
     this.cache.set(index, frame); this.account(1, frameBytes(frame));
     while (this.cache.size > 1 && this.overRetention()) {
-      const target = this.retentionTarget, targetTime = this.samples[target]!.timestamp;
+      const target = this.retentionTarget, direction = this.retentionDirection, targetTime = direction * this.samples[target]!.timestamp;
       const candidates = [...this.cache.keys()].filter(id => id !== target);
       // Use presentation time, including reordered B-frames. The anchor follows
       // the current request while delayed outputs from the live decoder arrive.
       const farthest = candidates.sort((a, b) => {
-        const aTime = this.samples[a]!.timestamp, bTime = this.samples[b]!.timestamp;
+        const aTime = direction * this.samples[a]!.timestamp, bTime = direction * this.samples[b]!.timestamp;
         const aPast = aTime < targetTime, bPast = bTime < targetTime;
         if (aPast !== bPast) return aPast ? -1 : 1;
         return aPast ? aTime - bTime : bTime - aTime;

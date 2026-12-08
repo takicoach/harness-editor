@@ -83,3 +83,52 @@ it('onShuttle が無い経路（legacy ブリッジ）では J / L ボタンを�
   const wired=await mount(()=>{});
   expect((wired.view.getByLabelText('順再生') as HTMLButtonElement).disabled).toBe(false);
 });
+it('releaseSeekFocus（追加の編集配置の編集タブ）では、シークバーをマウスで動かして離すとフォーカスを外す（I・O などが効く）。キーボードで入った時は外さない',async()=>{
+  const view=render(<NativePreview ref={createRef<NativePreviewHandle>()} projectId="transport" document={document} onFrame={()=>{}} bypassLut={false} releaseSeekFocus/>);
+  await waitFor(()=>expect((view.getByLabelText('再生') as HTMLButtonElement).disabled).toBe(false));
+  const slider=view.getByLabelText('シークバー') as HTMLInputElement;
+  // ブラウザはマウスで押したつまみにフォーカスを移す。離す位置はつまみの外でもよい
+  slider.focus();fireEvent.mouseDown(slider,{button:0});fireEvent.mouseUp(window,{button:0});
+  expect(globalThis.document.activeElement).not.toBe(slider);
+  slider.focus();fireEvent.keyDown(slider,{key:'ArrowRight'});fireEvent.mouseUp(window,{button:0});
+  expect(globalThis.document.activeElement).toBe(slider);
+});
+it('releaseSeekFocus が無ければ（Harness 配置・確認・仕上げタブ）、マウスで離してもフォーカスは従来どおりシークバーに残る',async()=>{
+  const {view}=await mount(),slider=view.getByLabelText('シークバー') as HTMLInputElement;
+  slider.focus();fireEvent.mouseDown(slider,{button:0});fireEvent.mouseUp(window,{button:0});
+  expect(globalThis.document.activeElement).toBe(slider);
+});
+
+it('プレビューの操作帯は採取順で、割り当て済みのキーと操作を渡す',async()=>{
+  const run=vi.fn();
+  const view=render(<NativePreview projectId="transport" document={document} onFrame={()=>{}} bypassLut={false}
+    programControls={{run, shortcut:id=>id==='mark-in'?'I':undefined, keyLabel:id=>id==='mark-in'?'I':'',
+      allowIn:true,allowOut:false,canRemove:true,blocked:false}}/>);
+  await waitFor(()=>expect((view.getByLabelText('再生') as HTMLButtonElement).disabled).toBe(false));
+  expect([...view.getByRole('group',{name:'プレビューの操作'}).querySelectorAll('button')].map(button=>button.getAttribute('aria-label')))
+    .toEqual(['開始点を設定','終了点を設定','開始点へ移動','1フレーム戻る','再生','1フレーム進む','終了点へ移動','範囲を取り除き隙間を残す','範囲を取り除き後ろを詰める']);
+  const markIn=view.getByRole('button',{name:'開始点を設定'});
+  expect(markIn.getAttribute('aria-keyshortcuts')).toBe('I');
+  expect(markIn.getAttribute('data-tip')).toBe('開始点を設定 I');
+  expect(view.getByRole('button',{name:'終了点へ移動'})).toHaveProperty('disabled',true);
+  fireEvent.click(markIn);
+  fireEvent.click(view.getByRole('button',{name:'範囲を取り除き後ろを詰める'}));
+  expect(run.mock.calls).toEqual([['mark-in'],['extract']]);
+  for (const label of ['その他の再生操作', '先頭へ', '逆再生', '順再生', '末尾へ']) {
+    expect(view.queryByLabelText(label)).toBeNull();
+  }
+});
+
+it('explains disabled program range controls in an empty timeline and before marks are set',()=>{
+  const controls={run:vi.fn(),keyLabel:()=>null,shortcut:()=>undefined,allowIn:false,allowOut:false,canRemove:false,blocked:false};
+  const props={projectId:'transport',onFrame:()=>{},bypassLut:false,programControls:controls};
+  const view=render(<NativePreview {...props} document={{...document,sequenceEndFrame:0}}/>);
+  const start=view.getByLabelText('開始点を設定') as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  expect(start.getAttribute('aria-description')).toBe('タイムラインに素材を置いてください。');
+  view.rerender(<NativePreview {...props} document={document}/>);
+  expect((view.getByLabelText('開始点を設定') as HTMLButtonElement).disabled).toBe(false);
+  expect(view.getByLabelText('開始点へ移動').getAttribute('aria-description')).toBe('開始点を設定してください。');
+  expect(view.getByLabelText('終了点へ移動').getAttribute('aria-description')).toBe('終了点を設定してください。');
+  expect(view.getByLabelText('範囲を取り除き隙間を残す').getAttribute('aria-description')).toBe('開始点か終了点を設定してください。');
+});

@@ -28,7 +28,8 @@ export function shuttleAction(state: ShuttleState, key: TransportKey, shift: boo
 }
 
 export interface ShuttlePlayer { stop(): void; seekBy(delta: number): unknown; shuttle(key: 'j' | 'l', shift: boolean, maxRate?: 4 | 8): void }
-export interface ShuttleKeyState { kHeld: boolean }
+/** stopCode: 停止の keydown を受けた物理キー（event.code）。記号に割り当てた停止は keyup の key が変わりうる（Shift を先に離すと '+' が '='）ので、解放は物理キーで見る。 */
+export interface ShuttleKeyState { kHeld: boolean; stopCode?: string }
 export interface ShuttleKeyEvent { key: string; repeat: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; preventDefault(): void }
 
 /**
@@ -38,15 +39,23 @@ export interface ShuttleKeyEvent { key: string; repeat: boolean; shiftKey: boole
  * - K 押下中の J/L: stop して 1 コマ送り
  * - J/L: player.shuttle（repeat は無視）
  */
+export type ShuttleKind = 'reverse' | 'stop' | 'forward';
+/** 割り当て済みの J/K/L（逆再生 / 停止 / 順再生）を player へ。K 相当の押下中は 1 コマ送り、repeat は無視する。 */
+export function shuttleCommand(kind: ShuttleKind, slow: boolean, event: { repeat: boolean; code?: string; preventDefault(): void }, state: ShuttleKeyState, player: ShuttlePlayer | null, maxRate?: 4 | 8): void {
+  event.preventDefault();
+  if (kind === 'stop') { if (!event.repeat) { state.kHeld = true; state.stopCode = event.code || undefined; player?.stop(); } return; }
+  if (event.repeat) return;
+  const key = kind === 'forward' ? 'l' : 'j';
+  if (state.kHeld) { player?.stop(); void player?.seekBy(key === 'l' ? 1 : -1); return; }
+  player?.shuttle(key, slow, maxRate);
+}
 export function shuttleKeyDown(event: ShuttleKeyEvent, state: ShuttleKeyState, player: ShuttlePlayer | null, maxRate?: 4 | 8): boolean {
   const key = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey || (key !== 'j' && key !== 'k' && key !== 'l')) return false;
-  event.preventDefault();
-  if (key === 'k') { if (!event.repeat) { state.kHeld = true; player?.stop(); } return true; }
-  if (event.repeat) return true;
-  if (state.kHeld) { player?.stop(); void player?.seekBy(key === 'l' ? 1 : -1); return true; }
-  player?.shuttle(key, event.shiftKey, maxRate);
+  shuttleCommand(key === 'k' ? 'stop' : key === 'l' ? 'forward' : 'reverse', event.shiftKey, event, state, player, maxRate);
   return true;
 }
-export function shuttleKeyUp(event: { key: string }, state: ShuttleKeyState): void { if (event.key.toLowerCase() === 'k') state.kHeld = false; }
-export function shuttleBlur(state: ShuttleKeyState): void { state.kHeld = false; }
+export function shuttleKeyUp(event: { key: string }, state: ShuttleKeyState): void { if (event.key.toLowerCase() === 'k') shuttleBlur(state); }
+export function shuttleBlur(state: ShuttleKeyState): void { state.kHeld = false; state.stopCode = undefined; }
+/** keyup が停止キーの解放か。覚えた物理キーと一致すれば解放（修飾キーを離す順序に左右されない）。 */
+export function stopCodeReleased(event: { code: string }, state: ShuttleKeyState): boolean { return !!state.stopCode && event.code === state.stopCode; }

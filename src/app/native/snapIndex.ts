@@ -1,3 +1,4 @@
+import { hasMappedMedia } from '../../core/sequence/mediaSourceTime';
 import { clipEnd, sourceTimeAt, type SequenceClip, type SequenceDocument } from '../../core/sequence/model';
 import { compareTime, divideTime, multiplyTime, subtractTime, timeNumber, type Rational } from '../../core/sequence/time';
 
@@ -19,6 +20,7 @@ const KIND_PRIORITY: Record<SnapKind, number> = { playhead: 4, clip: 3, word: 2,
 function frameAtSourceTime(clip: SequenceClip, doc: SequenceDocument, at: Rational): number | null {
   const content = clip.content;
   if (content.kind !== 'audio' && content.kind !== 'video') return null;
+  if (hasMappedMedia(clip)) return null;
   const start = content.sourceIn, end = sourceTimeAt(clip, clipEnd(clip), doc.fps);
   if (compareTime(at, start) < 0 || compareTime(at, end) > 0) return null;
   const offset = divideTime(multiplyTime(subtractTime(at, start), doc.fps), content.rate);
@@ -96,6 +98,7 @@ export class SourceOccurrenceIndex {
     for (const clip of doc.clips) {
       const content = clip.content;
       if (content.kind !== 'audio' && content.kind !== 'video') continue;
+      if (hasMappedMedia(clip)) continue;
       if (content.kind === 'audio' && content.role !== 'speech') continue;
       const key = `${content.assetId}\u0000${content.streamIndex}`;if (!spoken.has(key)) continue;
       const end = sourceTimeAt(clip, clipEnd(clip), doc.fps), group = this.groups.get(key) ?? { spans: [], reach: [] };

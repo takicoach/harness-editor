@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { trackAccent, trackKindAccent } from './trackAccent';
+import { trackAccent, trackKindAccent, TRACK_ACCENTS } from './trackAccent';
 import type { SequenceClip, SequenceTrack } from '../../core/sequence/model';
 import { rational as r } from '../../core/sequence/time';
 
@@ -48,4 +48,8 @@ describe('trackAccent', () => {
     expect(ts.map(t => trackAccent(t, cs, ts, overrides, kinds))).toEqual(ts.map(t => trackAccent(t, cs, ts, overrides)));
     expect(ts.map(t => trackAccent(t, cs, ts, overrides, kinds))).toEqual(['--track-telop', '--track-jimaku', '--track-image', '--track-bgm', '--track-se']);
   });
+});
+
+it('追加の編集配置系の色の名前は色だけ（括弧の用途を付けない）で、9 色とも違う', () => {
+  expect(TRACK_ACCENTS.map(accent => accent.trackName)).toEqual(['青', '紫', 'マゼンタ', '黄土', 'ローズ', '青緑', '藍', '緑', '橙']);
 });

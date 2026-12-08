@@ -1,0 +1,170 @@
+/* ホームの「時間軸」表示。色は鋼の見本の変数（native-mg.css が .native-home-app に当てる）だけを使い、独自の色の値は持たない。
+   面は白黒の濃淡・平ら。段階の色も濃淡で分ける（書き出しが最も明るい）。線の強調・光る帯・点線の枠・強い緑・丸すぎるボタンは使わない。
+   見込みの点線は帯の中の模様だけ。 */
+.home-timeline {
+  --htl-deck: var(--steel-deck, var(--bg-0));
+  --htl-body: var(--mg-track-bg, var(--bg-0));
+  --htl-row-hover: var(--bg-2);
+  --htl-row-on: var(--bg-3);
+  --htl-face: var(--bg-1);
+  --htl-face-2: var(--bg-2);
+  --htl-face-3: var(--bg-3);
+  --htl-face-on: var(--bg-4);
+  --htl-ink: var(--fg-0);
+  --htl-ink-2: var(--fg-2);
+  --htl-ink-3: var(--fg-3);
+  --htl-line: var(--border);
+  --htl-line-2: var(--border-strong);
+  --htl-grid: var(--border);
+  --htl-now: var(--steel-led, var(--fg-0));
+  --htl-import: var(--border-strong);
+  --htl-transcribe: var(--fg-3);
+  --htl-export: var(--fg-0);
+  --htl-ai: var(--steel-hardware, var(--fg-1));
+  --htl-failed: var(--fg-1);
+  --htl-cancelled: var(--bg-4);
+  --htl-num: var(--font-mono);
+  --htl-name-w: 240px;
+
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  margin: 6px 22px 22px; background: var(--htl-deck); color: var(--htl-ink);
+  border: 1px solid var(--htl-line); border-radius: 2px; overflow: hidden;
+  transition: opacity 0.3s ease;
+}
+/* 2 台目の画面で眺める表示なので、上の取り込み・スライド・パックの欄は隠して縦の場所を譲る。 */
+.home[data-home-view="timeline"] > :is(.slides-home, .paid-offer-band) { display: none; }
+/* 取得が遅れている間は全体を薄くし、古い記録を新しいふりで見せない。 */
+.home-timeline[data-stale] .htl-body, .home-timeline[data-stale] .htl-top-block { opacity: 0.5; }
+.home-timeline[data-stale] .htl-fresh { color: var(--htl-ink); font-weight: 700; }
+
+/* 上の帯 */
+.htl-top {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 1px;
+  background: var(--htl-line); border-bottom: 1px solid var(--htl-line); flex: 0 0 auto;
+}
+.htl-top-block, .htl-top-side {
+  background: var(--steel-grain, none), var(--steel-sheen, none), linear-gradient(180deg, var(--htl-face-2), var(--htl-face));
+  background-color: var(--htl-face); padding: var(--sp-2,8px) var(--sp-3,12px); min-width: 0;
+}
+.htl-top-block h2 {
+  margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--htl-ink-2);
+  display: flex; align-items: center; gap: var(--sp-1,4px);
+}
+.htl-top-block ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.htl-count { font-family: var(--htl-num); font-size: 12px; color: var(--htl-ink); font-weight: 700; }
+.htl-empty { margin: 0; font-size: 12px; color: var(--htl-ink-3); }
+.htl-empty-body { padding: var(--sp-5,24px); }
+.htl-link {
+  display: flex; gap: var(--sp-2,8px); align-items: baseline; width: 100%; min-width: 0; padding: var(--sp-1,4px) var(--sp-1,4px);
+  border: 0; border-radius: 3px; background: transparent; color: var(--htl-ink); cursor: pointer; text-align: left; font: inherit;
+}
+.htl-link:hover { background: var(--htl-face-3); }
+.htl-link-name { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+.htl-link-note { font-size: 12px; color: var(--htl-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.htl-top-side { min-width: 250px; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: var(--sp-1,4px); }
+.htl-fresh { margin: 0; font-size: 11.5px; color: var(--htl-ink-2); white-space: nowrap; }
+.htl-zoom { display: inline-flex; align-items: center; gap: var(--sp-1,4px); flex: none; }
+.htl-zoom > * { flex: none; }
+.htl-zoom-label { min-width: 64px; text-align: center; font-family: var(--htl-num); font-size: 12px; color: var(--htl-ink); }
+.htl-key, .htl-open {
+  min-height: var(--steel-h-small, 24px); padding: 2px var(--sp-2,8px); border: 1px solid var(--htl-line); border-radius: 2px;
+  white-space: nowrap; background: var(--mg-button, var(--htl-face-3)); color: var(--htl-ink); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.2; cursor: pointer;
+  box-shadow: none;
+}
+.htl-key:hover:enabled, .htl-open:hover { background: var(--mg-hover, var(--htl-face-on)); }
+.htl-key:disabled { color: var(--htl-ink-3); cursor: default; box-shadow: none; }
+.htl-window { display: inline-flex; align-items: center; min-height: 24px; font-size: 11.5px; color: var(--htl-ink-2); } /* 押せる範囲は 24px（F16） */
+.htl-window:hover { color: var(--htl-ink); }
+
+/* 目盛り */
+.htl-axis { display: flex; flex: 0 0 auto; height: 22px; background: var(--htl-face); border-bottom: 1px solid var(--htl-line); }
+.htl-name-col { flex: 0 0 var(--htl-name-w); }
+.htl-rail-col { flex: 1; position: relative; overflow: hidden; }
+.htl-tick, .htl-now-label {
+  position: absolute; top: 4px; transform: translateX(-50%); white-space: nowrap;
+  font-family: var(--htl-num); font-size: 11px; color: var(--htl-ink-3);
+}
+.htl-now-label { color: var(--htl-ink); font-weight: 700; }
+
+/* 本体 */
+.htl-main { flex: 1; min-height: 0; display: flex; }
+.htl-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.htl-body { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; background: var(--htl-body); }
+.htl-section { display: block; }
+.htl-section-head {
+  display: flex; align-items: center; gap: var(--sp-1,4px); width: 100%; padding: var(--sp-1,4px) var(--sp-3,12px); border: 0;
+  border-bottom: 1px solid var(--htl-line); background: var(--htl-face-2); color: var(--htl-ink-2);
+  font-family: inherit; font-size: 11.5px; font-weight: 700; line-height: 1.2; letter-spacing: 0.04em; cursor: pointer; text-align: left;
+}
+.htl-section-head:hover { color: var(--htl-ink); }
+.htl-caret { width: 10px; font-size: 10px; }
+.htl-row { display: flex; min-height: 44px; border-bottom: 1px solid var(--htl-line); cursor: pointer; }
+.htl-row:hover { background: var(--htl-row-hover); }
+.htl-row[aria-selected="true"] { background: var(--htl-row-on); }
+.htl-row[aria-selected="true"] .htl-title { font-weight: 800; color: var(--htl-ink); }
+.htl-name {
+  flex: 0 0 var(--htl-name-w); min-width: 0; padding: var(--sp-1,4px) var(--sp-3,12px); display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  border-right: 1px solid var(--htl-line);
+}
+.htl-title { font-size: 13px; font-weight: 600; color: var(--htl-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.htl-meta { font-size: 11.5px; color: var(--htl-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 今作業中の行は題名がかすかに明滅する（動きを減らす設定では止める）。 */
+.htl-row[data-working] .htl-title { animation: htl-breathe 2.6s ease-in-out infinite; }
+@keyframes htl-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+:root[data-reduce-motion] .htl-row[data-working] .htl-title { animation: none; }
+@media (prefers-reduced-motion: reduce) { .htl-row[data-working] .htl-title { animation: none; } }
+
+.htl-rail { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+.htl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--htl-grid); }
+.htl-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--htl-now); opacity: 0.7; pointer-events: none; }
+.htl-band {
+  position: absolute; top: 9px; height: 14px; border-radius: 2px; background: var(--htl-import);
+}
+.htl-band[data-kind="transcribe"] { background: var(--htl-transcribe); }
+.htl-band[data-kind="export"] { background: var(--htl-export); }
+.htl-band[data-state="failed"], .htl-ai[data-state="failed"] {
+  background: repeating-linear-gradient(135deg, var(--htl-failed) 0 4px, transparent 4px 7px);
+}
+.htl-band[data-state="unknown"], .htl-ai[data-state="unknown"] {
+  background: repeating-linear-gradient(90deg, var(--htl-ink-3) 0 2px, transparent 2px 4px);
+}
+.htl-band[data-state="cancelled"] { background: var(--htl-cancelled); }
+.htl-band[data-silent] { opacity: 0.45; }
+/* 見込み: 帯の中だけの点線の模様（枠ではない）。 */
+.htl-band.htl-forecast {
+  background: repeating-linear-gradient(90deg, var(--htl-export) 0 3px, transparent 3px 7px);
+  opacity: 0.7;
+}
+.htl-save {
+  position: absolute; top: 13px; width: 6px; height: 6px; margin-left: -3px; border-radius: 1px;
+  background: var(--htl-ink-2); transform: rotate(45deg);
+}
+.htl-ai-lane { position: absolute; left: 0; right: 0; bottom: 6px; height: 3px; }
+.htl-ai { position: absolute; top: 0; height: 3px; background: var(--htl-ai); opacity: 0.85; }
+.htl-ai[data-kind="activity"] { opacity: 0.5; }
+.htl-ai[data-state="cancelled"] { background: var(--htl-cancelled); }
+
+/* 詳細の欄 */
+.htl-detail {
+  flex: 0 0 340px; overflow-y: auto; padding: var(--sp-3,12px) var(--sp-3,12px); background: var(--htl-face);
+  border-left: 1px solid var(--htl-line); display: flex; flex-direction: column; gap: var(--sp-2,8px);
+}
+.htl-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2,8px); }
+.htl-detail h3 { margin: 0; font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+.htl-detail h4 { margin: 6px 0 0; font-size: 11.5px; font-weight: 700; color: var(--htl-ink-2); letter-spacing: 0.04em; }
+.htl-detail-status, .htl-detail-line { margin: 0; font-size: 12.5px; color: var(--htl-ink); }
+.htl-detail-note { margin: 0; font-size: 11.5px; color: var(--htl-ink-3); line-height: 1.5; }
+.htl-reasons { margin: 0; padding: var(--sp-1,4px) var(--sp-2,8px); list-style: none; background: var(--htl-face-3); border-radius: 2px; font-size: 12.5px; font-weight: 700; }
+.htl-stage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.htl-stage-table th { text-align: left; font-weight: 600; color: var(--htl-ink-3); padding: var(--sp-1,4px) var(--sp-1,4px); border-bottom: 1px solid var(--htl-line); }
+.htl-stage-table td { padding: var(--sp-1,4px); border-bottom: 1px solid var(--htl-line); font-family: var(--htl-num); }
+.htl-stage-table td:first-child { font-family: inherit; }
+.htl-open { align-self: flex-start; margin-top: 4px; }
+
+/* 乗せた時の説明 */
+.htl-tip {
+  position: fixed; z-index: 50; max-width: 290px; padding: var(--sp-2,8px) var(--sp-2,8px); pointer-events: none;
+  background: var(--htl-face-2); color: var(--htl-ink); border: 1px solid var(--htl-line-2); border-radius: 2px;
+  box-shadow: none; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 1.45;
+}
+.htl-tip-head { font-weight: 700; }

@@ -3,6 +3,8 @@
  * 旧画面のキー sme-tutorial-done とは別キー。キー名は新しい導入体験を作るまで変えない。
  * 保存先は引数で差し替えられる（テストで「使えない保存先」を直接渡すため）。
  */
+import { trackCompatibility } from '../layout/trackCompatibility';
+
 export const NATIVE_TUTORIAL_DONE_KEY = 'harness-native-tutorial-done';
 export const NATIVE_TUTORIAL_RESUME_KEY = 'harness-native-tutorial-resume';
 
@@ -47,10 +49,12 @@ export interface NativeTutorialResume {
   stepId: string;
 }
 
+const storedStepId = (id: string): string => trackCompatibility?.step(id) ?? id;
+
 export function saveNativeTutorialResume(value: NativeTutorialResume, storage: TutorialStorage | null = sessionStore()): boolean {
   if (storage === null) return false;
   try {
-    storage.setItem(NATIVE_TUTORIAL_RESUME_KEY, JSON.stringify(value));
+    storage.setItem(NATIVE_TUTORIAL_RESUME_KEY, JSON.stringify({...value,stepId:storedStepId(value.stepId)}));
     return true;
   } catch {
     return false;
@@ -88,8 +92,9 @@ export function takeNativeTutorialResume(
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
     const { projectId: saved, stepId } = value as Record<string, unknown>;
     if (typeof saved !== 'string' || saved === '' || saved !== projectId) return null;
-    if (typeof stepId !== 'string' || !validStepIds.includes(stepId)) return null;
-    return stepId;
+    if (typeof stepId !== 'string') return null;
+    const stored = storedStepId(stepId);
+    return validStepIds.find(id => storedStepId(id) === stored) ?? null;
   } catch {
     return null;
   }

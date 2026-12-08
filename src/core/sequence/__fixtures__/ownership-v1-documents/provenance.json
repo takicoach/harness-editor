@@ -1,0 +1,18 @@
+{
+  "baseline": "4b623a4bff249f4f6b3f9589423e5c8c55641dc8",
+  "readerHash": "d7bc572f61847f82eb6dca8276c5454b35af41520d52bb3d19846406f50a0365",
+  "documents": {
+    "cut.json": {
+      "sha256": "91cca38faf1f157e73a32f51288ef6d0ab7b7367e0b67a9e26eaf79f79b49d7c",
+      "construction": "ownershipCut(): ownershipInput register/upgrade/upgrade-operations; scopedCut(30,60,[bgm])"
+    },
+    "moved-right.json": {
+      "sha256": "8b858e6eb6bd177d97d74d85cb3ae771f5edc7ff2b873b751cbb710c4c0d788d",
+      "construction": "ownershipMoved(right): ownershipCut(); move right audio +30, linked:false"
+    },
+    "moved-whole.json": {
+      "sha256": "38911007d53fa103b821f29825928b5a5702c103aa995b6fb39c705b4c1fab5d",
+      "construction": "ownershipMoved(whole): ownershipCut(); move both audio +30, linked:false"
+    }
+  }
+}

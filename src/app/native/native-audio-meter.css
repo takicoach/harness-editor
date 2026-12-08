@@ -1,0 +1,23 @@
+/* src/app/native/native-audio-meter.css
+   追加の編集配置の音声メーター。
+   タイムラインのスクロール領域の右隣に置く。テーマにかかわらず黒地で表示する。
+   規則は全部 [data-panel-layout=track] の下に書く（仕上げタブと Harness の配置に漏らさない）。
+   幅は 110 px、棒は 29 px、棒の間は 1 px。 */
+
+/* 枠 110: 左から 左の棒 29・間 1・右の棒 29・すき間・目盛りの数字の列。上の段に振り切れの印（高さ 8） */
+[data-panel-layout=track] .native-audio-meter {box-sizing:border-box;width:110px;min-height:0;display:grid;grid-template-columns:29px 29px minmax(0,1fr);grid-template-rows:8px minmax(0,1fr);column-gap:1px;row-gap:2px;padding:var(--sp-2,8px) 0 var(--sp-2,8px) var(--sp-1,4px);background:#000;user-select:none}
+/* 振り切れの印（ボタンの土台の hover・active は詳細度 (0,2,1)。ここは (0,3,0) 以上で上書きする） */
+[data-panel-layout=track] .native-audio-meter>.native-audio-meter-clip {grid-row:1;min-height:0;height:8px;padding:0;border:0;border-radius:0;background:#333;transform:none}
+[data-panel-layout=track] .native-audio-meter>.native-audio-meter-clip[data-channel=left] {grid-column:1}
+[data-panel-layout=track] .native-audio-meter>.native-audio-meter-clip[data-channel=right] {grid-column:2}
+[data-panel-layout=track] .native-audio-meter>.native-audio-meter-clip[data-clipped=true] {background:#f54646}
+/* 目盛り（0〜−60 dB を等間隔。数字は棒の右に左寄せ、中心を目盛りの位置に置く。すき間＝列の間 1＋左 4） */
+[data-panel-layout=track] .native-audio-meter-scale {grid-column:3;grid-row:2;position:relative;font-family:var(--font-mono);font-size:11px;line-height:1;color:#b0b0b0}
+[data-panel-layout=track] .native-audio-meter-scale>span {position:absolute;left:4px;transform:translateY(50%);font-variant-numeric:tabular-nums}
+/* 棒: 色の帯の上を黒い覆いで隠し、覆いの高さで値を示す。最大値の線は 1 */
+[data-panel-layout=track] .native-audio-meter-bar {grid-row:2;position:relative;overflow:hidden;background:linear-gradient(to bottom,#f54c46 0%,#f4f045 33.333%,#52eb45 66.667%,#378f45 100%)}
+[data-panel-layout=track] .native-audio-meter-bar[data-channel=left] {grid-column:1}
+[data-panel-layout=track] .native-audio-meter-bar[data-channel=right] {grid-column:2}
+[data-panel-layout=track] .native-audio-meter-cover {position:absolute;left:0;right:0;top:0;height:100%;background:#000}
+[data-panel-layout=track] .native-audio-meter-peak {position:absolute;left:0;right:0;height:1px;display:none;background:#ffff00}
+[data-panel-layout=track] .native-audio-meter-peak[data-shown=true] {display:block}

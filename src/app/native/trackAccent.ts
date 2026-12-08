@@ -2,11 +2,11 @@ import type { SequenceClip, SequenceTrack } from '../../core/sequence/model';
 
 export type TrackAccent = '--track-video' | '--track-jimaku' | '--track-title' | '--track-telop' | '--track-image' | '--track-vi' | '--track-bgm' | '--track-se' | '--track-shape';
 
-/** 色点メニューに出す 9 色（styles.css の --track-* トークン名と表示名）。 */
-export const TRACK_ACCENTS: ReadonlyArray<{ token: TrackAccent; label: string }> = [
-  { token: '--track-jimaku', label: '青（字幕）' }, { token: '--track-title', label: '紫（章・タイトル）' }, { token: '--track-telop', label: 'ローズ（注釈）' },
-  { token: '--track-image', label: '橙（画像・背景）' }, { token: '--track-shape', label: '赤紫（図形）' }, { token: '--track-vi', label: '青緑' },
-  { token: '--track-video', label: '灰（映像）' }, { token: '--track-bgm', label: '緑（原音・BGM）' }, { token: '--track-se', label: '黄（効果音）' },
+/** 色のメニューの並び。label は Harness の配置の名前、trackName は追加の編集配置系の配置で表示する色の名前（計画書 D9 の読み替え後の色。設計 §13-9）。 */
+export const TRACK_ACCENTS: ReadonlyArray<{ token: TrackAccent; label: string; trackName: string }> = [
+  { token: '--track-jimaku', label: '青（字幕）', trackName: '青' }, { token: '--track-title', label: '紫（章・タイトル）', trackName: '紫' }, { token: '--track-telop', label: 'ローズ（注釈）', trackName: 'マゼンタ' },
+  { token: '--track-image', label: '橙（画像・背景）', trackName: '黄土' }, { token: '--track-shape', label: '赤紫（図形）', trackName: 'ローズ' }, { token: '--track-vi', label: '青緑', trackName: '青緑' },
+  { token: '--track-video', label: '灰（映像）', trackName: '藍' }, { token: '--track-bgm', label: '緑（原音・BGM）', trackName: '緑' }, { token: '--track-se', label: '黄（効果音）', trackName: '橙' },
 ];
 
 /** 1 段目: 役割の既定色。トラック自体は visual / audio の 2 種しか無いので、映像トラックは載っているクリップの種類で決める。

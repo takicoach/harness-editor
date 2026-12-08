@@ -32,6 +32,9 @@
  * `src/server/colorGradeParity.test.ts` が全数走査で数値一致を固定する。
  */
 
+import {isIdentityColorCurves, type ColorCurves} from './colorCurves';
+import {isIdentitySelectiveHsl, type SelectiveHsl} from './colorHsl';
+
 /** カラー補正のパラメータ（各 -100..100・0 が無補正）。 */
 export interface ColorGrade {
   /** 明るさ。-100 で真っ黒寄り、+100 で 2 倍。 */
@@ -43,6 +46,9 @@ export interface ColorGrade {
   /** 色温度。+ で暖色（赤寄り）、- で寒色（青寄り）。 */
   temperature: number;
   wheels?: ColorWheels;
+  /** Native video only. Missing channels use the identity transfer. */
+  curves?: ColorCurves;
+  selectiveHsl?: SelectiveHsl;
 }
 
 /** Lift/Gamma/Gain: optional for legacy projects; coordinates use screen axes. */
@@ -116,7 +122,9 @@ export function isIdentityColorGrade(g: ColorGrade | undefined | null): boolean 
     clampColorGradeValue(g.contrast) === 0 &&
     clampColorGradeValue(g.saturation) === 0 &&
     clampColorGradeValue(g.temperature) === 0 &&
-    isIdentityColorWheels(g.wheels)
+    isIdentityColorWheels(g.wheels) &&
+    isIdentityColorCurves(g.curves) &&
+    isIdentitySelectiveHsl(g.selectiveHsl)
   );
 }
 
@@ -244,6 +252,20 @@ export function colorGradeMatrixValues(g: ColorGrade): string {
   return rows.map((r) => r.map(fmt).join(' ')).join(' ');
 }
 
+/** uColor0〜2 の vec4。SVG と同じ丸めを経て、GPU に渡す 32 bit 精度に揃える。 */
+export function colorGradeUniformRows(g: ColorGrade): Affine {
+  const values = colorGradeMatrixValues(g).split(' ').map(v => Math.fround(Number(v)));
+  const row = (i: number) => [values[i]!, values[i + 1]!, values[i + 2]!, values[i + 4]!] as const;
+  return [row(0), row(5), row(10)];
+}
+
+export function applyGradeChannel(rgb: readonly [number, number, number], row: Affine[number], wheel?: ColorWheelTransfer): number {
+  const value = Math.min(1, Math.max(0, row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2] + row[3]));
+  if (!wheel) return value;
+  const lifted = Math.min(1, Math.max(0, wheel.slope * value + wheel.intercept));
+  return Math.min(1, Math.max(0, wheel.amplitude * lifted ** wheel.exponent));
+}
+
 /**
  * CPU 側の同一モデル（書き出した画素との突合用）。
  * 入力・出力とも sRGB の 0..1。仕様どおり最後に 0..1 へクランプする。
@@ -252,20 +274,9 @@ function applyColorGrade(
   g: ColorGrade,
   rgb: readonly [number, number, number],
 ): [number, number, number] {
-  const m = colorGradeAffine(g);
-  const out: number[] = [];
-  for (let i = 0; i < 3; i++) {
-    const r = m[i]!;
-    const v = r[0]! * rgb[0]! + r[1]! * rgb[1]! + r[2]! * rgb[2]! + r[3]!;
-    out.push(Math.min(1, Math.max(0, v)));
-  }
-  if (!isIdentityColorWheels(g.wheels)) {
-    colorWheelTransfers(g).forEach((t, i) => {
-      const lifted = Math.min(1, Math.max(0, t.slope * out[i]! + t.intercept));
-      out[i] = Math.min(1, Math.max(0, t.amplitude * lifted ** t.exponent));
-    });
-  }
-  return [out[0]!, out[1]!, out[2]!];
+  const matrix = colorGradeAffine(g);
+  const wheels = isIdentityColorWheels(g.wheels) ? undefined : colorWheelTransfers(g);
+  return [applyGradeChannel(rgb, matrix[0], wheels?.[0]), applyGradeChannel(rgb, matrix[1], wheels?.[1]), applyGradeChannel(rgb, matrix[2], wheels?.[2])];
 }
 
 /** 8bit チャンネル値（0..255）へ適用する版。四捨五入して返す。 */

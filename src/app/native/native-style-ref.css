@@ -1,0 +1,43 @@
+/* お手本のスタイル（設計 2026-12-03 段階 1）。色は既存の変数だけ（ライト・ダーク両対応）。文字は 12px 以上、角丸は 6px まで。 */
+.style-ref-section { display:grid; gap:8px; }
+.style-ref-section h4, .style-ref-plan h4 { margin:0; font-size:13px; color:var(--fg-0); }
+.style-ref-hint { margin:0; font-size:12px; line-height:1.7; color:var(--fg-2); }
+.style-ref-error { margin:0; color:var(--danger); }
+.style-ref-buttons { display:flex; flex-wrap:wrap; gap:8px; }
+.style-ref-buttons button { font-size:13px; padding:6px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg-2); color:var(--fg-0); }
+.style-ref-buttons button:disabled { background:var(--bg-1); color:var(--fg-2); }
+.style-ref-dialog { width:min(720px,calc(100vw - 32px)); font-size:13px; display:grid; gap:12px; color:var(--fg-0); }
+.style-ref-dialog p { margin:0; }
+.style-ref-input { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,60%); gap:8px; align-items:center; }
+.style-ref-input > span { color:var(--fg-1); }
+.style-ref-input :is(input,select) { width:100%; min-width:0; font-size:13px; }
+.style-ref-check { display:flex; gap:8px; align-items:center; }
+.style-ref-area { display:flex; flex-wrap:wrap; gap:12px; margin:0; border:1px solid var(--border); border-radius:6px; padding:8px 12px; }
+.style-ref-area legend { padding:0 4px; color:var(--fg-1); }
+.style-ref-area label { display:flex; gap:4px; align-items:center; }
+.style-ref-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }
+.style-ref-frame { display:grid; gap:4px; padding:4px; border:1px solid var(--border); border-radius:6px; background:var(--bg-2); color:var(--fg-0); font-size:12px; cursor:pointer; }
+.style-ref-frame img { width:100%; height:auto; display:block; }
+/* 外したコマは面を消して沈める（ライトでは --bg-1 が --bg-2 より明るく、面を残すと選んだように見える）。調整タブのボタンの hover より強くする。 */
+.style-ref-dialog .style-ref-frame.is-dropped { background:transparent; border-color:transparent; color:var(--fg-2); }
+.style-ref-frame.is-dropped img { opacity:.35; }
+.style-ref-notice { margin:0; padding:8px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg-2); color:var(--fg-0); line-height:1.7; }
+.style-ref-notice ul { margin:4px 0 0; padding-left:18px; }
+.style-ref-actions { flex-wrap:wrap; }
+.style-ref-fields { width:100%; border-collapse:collapse; }
+.style-ref-fields td { padding:6px 4px; border-bottom:1px solid var(--border); vertical-align:top; overflow-wrap:anywhere; }
+.style-ref-fields td:first-child { white-space:nowrap; }
+.style-ref-fields tr.is-missing td { color:var(--fg-2); }
+.style-ref-reason { color:var(--fg-1); font-size:12px; }
+.style-ref-swatch { display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:-2px; border:1px solid var(--border); border-radius:3px; }
+.style-ref-manual { display:grid; gap:8px; }
+.style-ref-plan { display:grid; gap:6px; }
+.style-ref-plan ul { margin:0; padding:0; list-style:none; display:grid; gap:4px; max-height:240px; overflow:auto; }
+.style-ref-plan li { display:flex; flex-wrap:wrap; gap:4px 12px; padding:4px 0; border-bottom:1px solid var(--border); }
+.style-ref-name { color:var(--fg-0); overflow-wrap:anywhere; }
+.style-ref-change { color:var(--fg-1); font-size:12px; }
+.style-ref-value { display:inline-flex; flex-wrap:wrap; align-items:center; gap:2px 6px; }
+.style-ref-part { display:inline-flex; align-items:center; gap:4px; }
+.style-ref-value .style-ref-swatch { margin-right:0; }
+.style-ref-detail { color:var(--fg-2); font-size:12px; }
+.style-ref-note { margin-left:6px; color:var(--fg-1); font-size:12px; }

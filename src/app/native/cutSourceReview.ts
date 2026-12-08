@@ -1,5 +1,6 @@
-import {clipEnd,sourceTimeAt,type SequenceClip,type SequenceDocument} from '../../core/sequence/model';
-import {addTime,divideTime,multiplyTime,rational,subtractTime,type Rational} from '../../core/sequence/time';
+import {mediaSourceRange,mediaTimelineBoundaryAt} from '../../core/sequence/mediaSourceTime';
+import {clipEnd,type SequenceClip,type SequenceDocument} from '../../core/sequence/model';
+import type {Rational} from '../../core/sequence/time';
 import {mediaSourceReviewDocument} from '../../core/sequence/sourceReview';
 
 export const mediaSourceReview=mediaSourceReviewDocument;
@@ -17,10 +18,10 @@ export function cutSourceReview(document:SequenceDocument,entryId:string,clipId:
 
 export function cutSourceExtent(clip:SequenceClip,editFps:Rational):{start:Rational;end:Rational}{
   if(clip.content.kind!=='video'&&clip.content.kind!=='audio')throw new Error('映像・音声の使用箇所を選択してください');
-  return {start:clip.content.sourceIn,end:sourceTimeAt(clip,clipEnd(clip),editFps)};
+  return mediaSourceRange(clip,clip.startFrame,clipEnd(clip),editFps);
 }
-/** Exact affine source mapping for this particular occurrence; caller owns rounding. */
+/** Source boundary for this particular occurrence; caller owns final rounding. */
 export function sourceToCutLocal(clip:SequenceClip,sourceTime:Rational,editFps:Rational):Rational{
   if(clip.content.kind!=='video'&&clip.content.kind!=='audio')throw new Error('映像・音声の使用箇所を選択してください');
-  return addTime(rational(clip.startFrame),multiplyTime(divideTime(subtractTime(sourceTime,clip.content.sourceIn),clip.content.rate),editFps));
+  return mediaTimelineBoundaryAt(clip,sourceTime,editFps);
 }

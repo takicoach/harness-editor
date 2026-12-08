@@ -14,6 +14,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
 };
 
 /** ファイルパスの拡張子から Content-Type を決める。未知は octet-stream。 */

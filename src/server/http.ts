@@ -11,20 +11,27 @@ export class HttpError extends Error {
   }
 }
 
-/** JSON レスポンスを返す。 */
-export function sendJson(res: ServerResponse, status: number, data: unknown): void {
+/**
+ * JSON レスポンスを返す。`headers` は追加ヘッダ。関数なら直列化にかかった ms を受けて返す
+ * （`/command` の Server-Timing が serialize を含めるため。本文は変えない）。
+ */
+export function sendJson(res: ServerResponse, status: number, data: unknown,
+  headers?: Record<string, string> | ((serializeMs: number) => Record<string, string>)): void {
   // JSON.stringify は循環参照・BigInt 等で throw する。catch ハンドラから
   // 呼ばれた場合に未捕捉例外で開発サーバを落とさないよう、ここで吸収する。
   let body: string;
+  const started = performance.now();
   try {
     body = JSON.stringify(data);
   } catch {
     body = JSON.stringify({ error: 'レスポンスの直列化に失敗しました' });
     status = 500;
   }
+  const extra = typeof headers === 'function' ? headers(performance.now() - started) : headers;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extra,
   });
   res.end(body);
 }

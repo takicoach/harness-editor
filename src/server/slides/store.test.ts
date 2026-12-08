@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { slidesFixture } from '../../core/slides/fixtures';
-import { designProcessAlive } from '../design/documentStore';
+import { saveProcessAlive as designProcessAlive } from '../saveLock';
 import { ThumbnailStore } from '../thumbnail/store';
 import { SlidesStore } from './store';
 
@@ -57,7 +57,7 @@ describe('SlidesStore（保存の共通部品）', () => {
     expect(existsSync(store.lockFile)).toBe(false);
     const other = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), nonce: 'other' });
     writeFileSync(store.lockFile, other);
-    (store as unknown as { releaseLock(nonce: string): void }).releaseLock('mine');
+    (store as unknown as { lock: { release(nonce: string): void } }).lock.release('mine');
     expect(readFileSync(store.lockFile, 'utf8')).toBe(other);
   });
   it('壊れたファイルは改名して保全し、控えから復旧できる', () => {

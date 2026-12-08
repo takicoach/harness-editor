@@ -12,7 +12,7 @@ import {applySequenceCommand} from '../../core/sequence/commands';
 import {resolveCutBoundary} from '../../core/sequence/cutArchive';
 import type {SequenceAsset,SequenceDocument} from '../../core/sequence/model';
 import {legacyInputFingerprint} from './migration';
-import {openSequenceAsset,registeredSequenceAssets,onlyAttachedPicturesDiffer,type SequenceAssetLease} from './assets';
+import {openSequenceAsset,registeredSequenceAssets,onlyAttachedPicturesDiffer,probeStreamsForRecordedAsset,type SequenceAssetLease} from './assets';
 import {SequenceService,sequenceService} from './service';
 import {sequenceContentHash} from './store';
 import {probeSequenceAssetSource} from './media';
@@ -40,10 +40,14 @@ async function sourceBindings(root:string,document:SequenceDocument,project:Retu
    const name=prefix+item.file;let assetId=document.rendering?.staticFiles?.[name];
    if(!assetId){
     // Old audio-only projects did not create rendering.staticFiles. Recover
-    // a binding by full content/stream equality with an already saved asset;
+    // a binding by full content and recorded stream metadata with an already saved asset;
     // no filename guess, asset import, or replacement of the live document.
     const inspected=await probeSequenceAssetSource(resolvePublicAsset(root,name),name,item.file,signal);
-    const matches=document.assets.filter(a=>a.kind===kind&&a.kind===inspected.asset.kind&&a.fingerprint===inspected.asset.fingerprint&&(isDeepStrictEqual(a.streams,inspected.asset.streams)||onlyAttachedPicturesDiffer(a.streams,inspected.asset.streams,inspected.attachedPictureIndexes)));
+    const matches=document.assets.filter(a=>{
+     if(a.kind!==kind||a.kind!==inspected.asset.kind||a.fingerprint!==inspected.asset.fingerprint)return false;
+     const streams=probeStreamsForRecordedAsset(a.streams,inspected.asset.streams);
+     return isDeepStrictEqual(a.streams,streams)||onlyAttachedPicturesDiffer(a.streams,streams,inspected.attachedPictureIndexes);
+    });
     if(matches.length!==1)fail('旧素材と一致する保存済み素材を特定できません。元の素材を確認してください');
     assetId=matches[0]!.id;
    }

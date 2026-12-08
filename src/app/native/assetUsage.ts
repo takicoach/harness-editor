@@ -10,10 +10,18 @@ function findClip(doc:SequenceDocument,clipId:string|undefined):SequenceClip|und
 }
 
 /** core の構造走査（sequenceAssetReferences）が返す場所を、UI 通知向けの日本語ラベルへ写すだけ。走査そのものは持たない（I3）。 */
-function label(doc:SequenceDocument,ref:AssetReference):string{
+type ClipLookup=(clipId:string|undefined)=>SequenceClip|undefined;
+/** タイムラインとカット履歴のクリップを 1 回だけ索引にする。findClip と同じ優先順（タイムライン → 履歴の先頭一致）。 */
+function clipLookup(doc:SequenceDocument):ClipLookup{
+  const index=new Map<string,SequenceClip>();
+  for(const clip of doc.clips)index.set(clip.id,clip);
+  for(const entry of doc.cutArchive?.entries??[])for(const clip of entry.clips)if(!index.has(clip.id))index.set(clip.id,clip);
+  return clipId=>clipId===undefined?undefined:index.get(clipId);
+}
+function label(ref:AssetReference,find:ClipLookup):string{
   // T28 Minor: clip を要らない枝（文字起こし・既定部品・カットした部分）でも先に引いていた。
   // findClip は旧カット記録まで辿るので、参照ごとの空振りが積み上がる。必要な枝でだけ引く。
-  const named=()=>{const clip=findClip(doc,ref.clipId);return {clip,name:clip?.name??ref.detail};};
+  const named=()=>{const clip=find(ref.clipId);return {clip,name:clip?.name??ref.detail};};
   switch(ref.place){
     case 'clip-content': {const {clip,name}=named();return clip?.content.kind==='telop' ? `字幕のスタイル（${name}）` : `タイムライン（${name}）`;}
     case 'clip-anchor': return `タイムライン（${named().name}・使用箇所）`;
@@ -55,6 +63,20 @@ function actionFor(refs:readonly AssetReference[]):string{
  * これはその手前でユーザーへ場所を示すための、拒否理由の説明用の集計。
  */
 export function assetUsage(doc:SequenceDocument,assetId:string):AssetUsage{
+  return usage(doc,assetId,clipId=>findClip(doc,clipId));
+}
+/** 全素材（既定は doc.assets の全部）の使用数を、クリップ索引を 1 回だけ作って集計する。
+ *  素材一覧の行数ぶん assetUsage を呼ぶと、参照ごとに doc.clips を線形探索していた（実案件 2,039 クリップで 1 操作 29 ms。第2弾）。 */
+export function assetUsages(doc:SequenceDocument,assetIds:readonly string[]=doc.assets.map(asset=>asset.id)):Map<string,AssetUsage>{
+  const find=clipLookup(doc);
+  return new Map(assetIds.map(assetId=>[assetId,usage(doc,assetId,find)]));
+}
+function usage(doc:SequenceDocument,assetId:string,find:ClipLookup):AssetUsage{
   const refs=sequenceAssetReferences(doc,assetId);
-  return {count:refs.length,places:[...new Set(refs.map(ref=>label(doc,ref)))],action:actionFor(refs)};
+  return {count:refs.length,places:[...new Set(refs.map(ref=>label(ref,find)))],action:actionFor(refs)};
+}
+
+/** 使用中の素材を外す・ゴミ箱へ移す操作を止める時の案内（「案件から外す」と「ゴミ箱へ移す」で同じ文にする）。 */
+export function assetUsageNotice(usage:AssetUsage):string{
+  return `この素材は ${usage.count} 箇所で使われています（${usage.places.join('・')}）。${usage.action}`;
 }

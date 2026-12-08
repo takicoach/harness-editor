@@ -42,3 +42,11 @@ export function saveTrackHeightScales(projectId:string,documentId:string,scales:
 export function individualTrackHeight(base:number,scale=1):number {
   return Math.max(MIN_TRACK_HEIGHT,Math.min(MAX_INDIVIDUAL_TRACK_HEIGHT,Math.round(base*(Number.isFinite(scale)?scale:1))));
 }
+export const TRACK_TRACK_HEIGHT=40;
+export const TRACK_TRACK_HEIGHT_MAX=64;
+/** 追加の編集配置系の段の基準の高さ（設計 §13-4）。「トラックの高さ」の設定（28〜72、既定 46）から決める: 46 以下は 40×設定/46（下限 28）、46 を超えたら 40〜64 の直線（72 で 64）。 */
+export function trackTrackHeight(setting:number):number {
+  const value=Math.max(MIN_TRACK_HEIGHT,Math.min(MAX_TRACK_HEIGHT,setting));
+  if(value<=DEFAULT_TRACK_HEIGHT)return Math.max(MIN_TRACK_HEIGHT,Math.round(TRACK_TRACK_HEIGHT*value/DEFAULT_TRACK_HEIGHT));
+  return Math.round(TRACK_TRACK_HEIGHT+(TRACK_TRACK_HEIGHT_MAX-TRACK_TRACK_HEIGHT)*(value-DEFAULT_TRACK_HEIGHT)/(MAX_TRACK_HEIGHT-DEFAULT_TRACK_HEIGHT));
+}

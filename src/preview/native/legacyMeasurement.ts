@@ -1,5 +1,6 @@
 import type { PlannedVisual } from '../../core/sequence/scenePlan';
-import { measureItemRect, quantize } from '../../app/preview/measureBox';
+import { measureItemRect } from '../../app/preview/measureBox';
+import { canvasVideoRect } from './hitMeasurement';
 import type { RenderedSceneGeometry } from './renderGeometry';
 
 export type LegacyMeasuredKind = 'telop' | 'image' | 'videoInsert';
@@ -56,19 +57,7 @@ export function measureLegacyVisuals(root: ShadowRoot, mount: HTMLElement, geome
       if (!video || !canvas) continue;
       // The canvas covers the composition, but its visible video need not. Start
       // with the decoded fitted bounds, then apply the canvas entry/exit matrix.
-      const style = canvas.ownerDocument.defaultView!.getComputedStyle(canvas);
-      const matrix = new DOMMatrixReadOnly(style.transform === 'none' || !style.transform ? undefined : style.transform);
-      if (!matrix.is2D) continue;
-      const [ox,oy] = style.transformOrigin.split(' ').map(Number.parseFloat);
-      if (!Number.isFinite(ox) || !Number.isFinite(oy)) continue;
-      const b = video.bounds, angle = b.rotation*Math.PI/180, c = Math.cos(angle), s = Math.sin(angle);
-      const cx = b.x+b.width/2, cy = b.y+b.height/2;
-      const points = [[-1,-1],[1,-1],[-1,1],[1,1]].map(([sx,sy]) => {
-        const dx=sx!*b.width/2,dy=sy!*b.height/2,x=cx+c*dx-s*dy-ox!,y=cy+s*dx+c*dy-oy!;
-        return {x:matrix.a*x+matrix.c*y+matrix.e+ox!,y:matrix.b*x+matrix.d*y+matrix.f+oy!};
-      });
-      const x=quantize(Math.min(...points.map(p=>p.x))),y=quantize(Math.min(...points.map(p=>p.y)));
-      rect={x,y,w:quantize(Math.max(...points.map(p=>p.x)))-x,h:quantize(Math.max(...points.map(p=>p.y)))-y};
+      rect = canvasVideoRect(canvas, video.bounds);
     } else rect = measureItemRect(container,{frame:{left:0,top:0,width,height},origin:{left:0,top:0,width,height},read});
     if (!rect || !Object.values(rect).every(Number.isFinite) || rect.w <= 0 || rect.h <= 0) continue;
     const existing = items.find(value => value.kind === item.kind && value.id === item.id);

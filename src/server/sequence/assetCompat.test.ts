@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -7,14 +8,50 @@ import type { MediaStream, SequenceAsset } from '../../core/sequence/model';
 import { importSequenceAsset, importSequenceAssetDetailed, onlyAttachedPicturesDiffer } from './assets';
 import { reconnectSequenceReference, registerSequenceReference, registerSequenceReferenceDetailed } from './references';
 import { makeMediaSamples, type MediaSamples } from './__fixtures__/mediaSamples';
+import { fixture } from '../../core/sequence/fixtures';
+import { parseSequence, serializeSequence } from '../../core/sequence/validate';
+import { resolveFfmpegBin } from '../resolveFfmpeg';
 
 let samples: MediaSamples;
+let vfr: string;
 const owned: string[] = [];
-beforeAll(async () => { samples = makeMediaSamples(await mkdtemp(join(tmpdir(), 'asset-compat-samples-'))); }, 30_000);
+beforeAll(async () => {
+  samples = makeMediaSamples(await mkdtemp(join(tmpdir(), 'asset-compat-samples-')));
+  vfr = join(samples.dir, 'vfr.mp4');
+  const ffmpeg = resolveFfmpegBin();
+  if (!ffmpeg.ok) throw new Error(ffmpeg.message);
+  execFileSync(ffmpeg.bin, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32:rate=60000/1001',
+    '-vf', 'setpts=N+6*gte(N\\,60)', '-fps_mode', 'passthrough', '-frames:v', '240', '-c:v', 'libx264', '-bf', '0', vfr]);
+}, 30_000);
 afterAll(async () => { await rm(samples.dir, { recursive: true, force: true }); });
 afterEach(async () => { for (const dir of owned.splice(0)) await rm(dir, { recursive: true, force: true }); });
 /** 参照の接続先は実パスで記録されるので、一時フォルダも実パス（macOS の /var → /private/var）で作る。 */
 async function project(): Promise<string> { const dir = await mkdtemp(join(await realpath(tmpdir()), 'asset-compat-project-')); owned.push(dir); return dir; }
+
+it.each([['コピー', importSequenceAsset], ['参照', registerSequenceReference]] as const)('%sで可変速の素材を登録し、名目と平均の両方を保存する', async (_mode, register) => {
+  const dir = await project(), asset = await register(dir, vfr);
+  const stream = asset.streams[0]!;
+  expect(stream.frameRate).not.toEqual({ num: 60000, den: 1001 });
+  expect(stream.nominalFrameRate).toEqual({ num: 60000, den: 1001 });
+  expect(JSON.parse(await readFile(join(dir, `${asset.file}.json`), 'utf8'))).toMatchObject({ version: 1, asset: { streams: asset.streams } });
+  const document = { ...fixture(), assets: [asset], clips: [], transitions: [] };
+  expect(parseSequence(serializeSequence(document)).assets[0]!.streams).toEqual(asset.streams);
+  stream.nominalFrameRate = { num: 1, den: 0 };
+  expect(() => serializeSequence(document)).toThrow('映像ストリームの寸法またはfpsが不正です');
+});
+
+it('コピーの再取り込みで名目の欄が無い旧台帳を保持し、既存欄の食い違いは拒否する', async () => {
+  const dir = await project(), asset = await importSequenceAsset(dir, vfr);
+  const path = join(dir, `${asset.file}.json`), recorded = JSON.parse(await readFile(path, 'utf8'));
+  delete recorded.asset.streams[0].nominalFrameRate;
+  const legacy = JSON.stringify(recorded) + '\n';
+  await writeFile(path, legacy);
+  expect(await importSequenceAsset(dir, vfr)).toEqual(recorded.asset);
+  expect(await readFile(path, 'utf8')).toBe(legacy);
+  recorded.asset.streams[0].nominalFrameRate = { num: 30, den: 1 };
+  await writeFile(path, JSON.stringify(recorded) + '\n');
+  await expect(importSequenceAsset(dir, vfr)).rejects.toThrow('素材の登録情報が変更されています');
+});
 
 /** 表紙を除く前のコードが作っていた「表紙の映像ストリーム」を手で書く（設計 M4b の旧登録の試料）。 */
 function legacyCoverStream(index: number, duration: MediaStream['duration']): MediaStream {

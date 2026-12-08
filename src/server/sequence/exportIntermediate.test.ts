@@ -66,6 +66,12 @@ it('the product capture is JPEG at quality 100; the measuring capture stays PNG'
   const referenced = await (await openRenderSurface(reference.browser, 'http://fixture.invalid', { projectId: 'p', jobId: 'j' }, { width: 32, height: 32 }, { captureMode: 'reference' })).capture(0);
   expect(isPng(referenced)).toBe(true);
   expect(reference.screenshots).toEqual([{ type: 'png' }]);
+  // Transparent overlay exports keep alpha by using PNG without a background in every mode.
+  const overlay = fakeBrowser(image);
+  const transparent = await (await openRenderSurface(overlay.browser, 'http://fixture.invalid', { projectId: 'p', jobId: 'j' }, { width: 32, height: 32 }, { transparent: true })).capture(0);
+  expect(isPng(transparent)).toBe(true);
+  expect(overlay.screenshots).toEqual([{ type: 'png', omitBackground: true }]);
+  expect(overlay.sent.filter(call => call.method === 'Page.captureScreenshot')).toEqual([]);
 });
 
 it('FFmpeg reads each format with its own decoder, and JPEG frames are turned back into RGB as BT.601 full range first', () => {

@@ -5,6 +5,10 @@ interface Pending<T> { work: Promise<T>; controller: AbortController; consumers:
  * The lane carries the most urgent joined caller's FFmpeg priority (設計 §2-1). */
 export class SharedPreparations<T> {
   private pending = new Map<string, Pending<T>>();
+  has(key: string): boolean {
+    const preparation = this.pending.get(key);
+    return preparation !== undefined && !preparation.controller.signal.aborted;
+  }
   get(key: string, start: (signal: AbortSignal, lane: FfmpegLane) => Promise<T>, signal?: AbortSignal, priority: FfmpegPriority = 'audio'): Promise<T> {
     signal?.throwIfAborted();
     let preparation = this.pending.get(key);

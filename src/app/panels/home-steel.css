@@ -1,0 +1,147 @@
+/* ホーム（.native-home-app）を鋼の見本に揃える部品。色は native-mg.css の鋼の変数だけを使い、新しい色は足さない。
+   面は白黒のなめらかな濃淡・全体は平ら（彫り込み・縁の光と影なし）・選択は一段明るい板＋太字・入切は角の小さな灯り。
+   使わない: 角に沿って丸く曲がる線の強調、光る帯、強い緑の塗り、点線の枠、丸すぎるボタン。動きも足さない。
+   主ボタン（＋ 動画を作成する・＋ スライドを作る）は native-mg.css の「書き出し」と同じ黒い面＋銀の縁の規則に入れてある。 */
+.native-home-app {
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --shadow-chip: none;
+}
+/* 地は黒い革（外枠の鋼の地をそのまま見せる）。 */
+.native-home-app .home { background: transparent; }
+.native-home-app .native-header { border-bottom: 1px solid var(--border); }
+
+/* 欄（取り込み・スライド・AI の案内・通知） */
+.native-home-app :is(.slides-home, .home-agent-guide) {
+  background: var(--steel-grain), var(--steel-sheen), linear-gradient(180deg, var(--bg-2), var(--bg-1));
+  background-color: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+/* ふつうのボタン: 平らな板・細い縁・角は小さく。 */
+.native-home-app :is(.native-home-icon, .home-create-link-btn, .home-select-toggle, .home-trash-open,
+    .slides-home .btn:not(.btn-primary), .home .btn:not(.btn-primary)) {
+  min-height: var(--btn-h-std);
+  padding-block: 0;
+  background: var(--mg-button);
+  color: var(--fg-0);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow: none;
+}
+.native-home-app :is(.native-home-icon, .home-create-link-btn, .home-select-toggle, .home-trash-open,
+    .slides-home .btn:not(.btn-primary), .home .btn:not(.btn-primary)):enabled:hover {
+  background: var(--mg-hover);
+  color: var(--fg-0);
+  box-shadow: none;
+}
+.native-home-app .home-create-btn { border-radius: 5px; }
+/* アイコンだけのボタン（ヘルプ・テーマ・AI を閉じる）は工具の 24px（F4）。 */
+.native-home-app .native-home-icon { min-height: var(--btn-h-tool); }
+
+/* 表示の切替（一覧・進行ボード・時間軸）: 溝の中で、選んだ板だけ一段明るく浮く。 */
+.native-home-app .home-view-switch { gap: 2px; padding: 2px; background: var(--steel-tab-well); border: 0; border-radius: 2px; }
+.native-home-app .home-view-btn {
+  min-height: var(--btn-h-tool);
+  height: var(--btn-h-tool);
+  padding-block: 0;
+  background: transparent;
+  color: var(--steel-tab-idle-ink);
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font-weight: 400;
+}
+.native-home-app .home-view-btn:hover { background: transparent; color: var(--steel-tab-on-ink); }
+.native-home-app :is(.home-view-btn.active, .home-view-btn.active:hover) {
+  background: linear-gradient(180deg, var(--steel-tab-top), var(--steel-tab-face));
+  background-color: var(--steel-tab-face);
+  color: var(--steel-tab-on-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* 入切（選択モード）: 押している間は沈んだ板＋角の小さな灯り。 */
+.native-home-app .home-select-toggle { position: relative; }
+.native-home-app :is(.home-select-toggle.active, .home-select-toggle.active:enabled:hover) {
+  background: var(--steel-choice-on);
+  color: var(--steel-key-ink);
+}
+.native-home-app .home-select-toggle.active::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 4px;
+  height: 4px;
+  background: var(--steel-led);
+  pointer-events: none;
+}
+
+/* カード・列 */
+.native-home-app :is(.home-card, .home-col) { box-shadow: none; }
+.native-home-app .home-grid .home-card { background: var(--bg-1); }
+/* 選んだカード・列のカードは明るい面＋太字（F14）。上の地の指定が styles.css の選択の色を打ち消していた。 */
+.native-home-app :is(.home-card.selected, .home-grid .home-card.selected) { background: var(--sel-bg); color: var(--fg-0); }
+.native-home-app .home-card.selected .home-card-name { color: var(--fg-0); font-weight: 700; }
+.native-home-app :is(.home-card-thumb-empty, .home-card-thumb-audio) {
+  background: linear-gradient(180deg, var(--bg-2), var(--bg-0));
+  color: var(--fg-2);
+}
+.native-home-app .home-col-count { border-radius: 2px; }
+/* 状態の札: 色分けをやめ、白黒の濃淡と文字で見分ける。丸すぎる札は角を小さく。 */
+.native-home-app .status-badge { border-radius: 2px; }
+.native-home-app .home-card-badge-wrap .status-badge { box-shadow: none; }
+.native-home-app :is(.status-idle, .status-transcribe, .status-cut, .status-telop, .status-audio, .status-rendered,
+    .home-card-badge-wrap .status-transcribe, .home-card-badge-wrap .status-cut, .home-card-badge-wrap .status-telop,
+    .home-card-badge-wrap .status-audio, .home-card-badge-wrap .status-rendered) {
+  --status-fg: var(--fg-0);
+  --status-bg: var(--bg-3);
+  --status-bd: var(--border-strong);
+}
+.native-home-app :is(.status-activity, .home-card-badge-wrap .status-activity) { --status-fg: var(--fg-0); --status-bg: var(--bg-2); --status-bd: var(--border-strong); }
+.native-home-app :is(.status-stale, .home-card-badge-wrap .status-stale) { --status-fg: var(--fg-2); --status-bg: var(--bg-2); --status-bd: var(--border); }
+.native-home-app .home-card-manual { border-radius: 2px; }
+
+/* ホームの AI の画面: 右の欄は作業画面の右パネルと同じ平らな板。対象の切替は普通のボタンと同じ板。 */
+.native-home-app .native-home-ai { background: var(--steel-grain), var(--steel-sheen), linear-gradient(180deg, var(--bg-2), var(--bg-1)); background-color: var(--bg-1); }
+.native-home-app .native-home-ai-target > select { background: var(--mg-button); }
+.native-home-app .native-home-ai-target > select:enabled:hover { background: var(--mg-hover); }
+.native-home-app .native-home-ai-target > select:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+
+/* ─── 第 2 バッチ（添削 F6〜F8、2026-11-30） ─── */
+/* F6: 作るボタンは「＋ 新しく作る」1 つ（主ボタンの板）。押すと文字の項目のメニュー。 */
+.native-home-app .home-create-menu .home-create-btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
+/* F6: 常設の 3 段の説明の代わりの、初回だけのヒント（1 行）。 */
+.native-home-app .home-hint { display: flex; align-items: center; gap: var(--sp-2); margin: 0 22px var(--sp-2); padding: 0 var(--sp-1) 0 var(--sp-3); min-height: 32px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg-1); color: var(--fg-1); font-size: var(--fs-aux); }
+.native-home-app .home-hint > span { flex: 1; min-width: 0; }
+.native-home-app .home-hint-close { display: inline-grid; place-items: center; width: var(--btn-h-tool); height: var(--btn-h-tool); min-height: var(--btn-h-tool); padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--fg-1); }
+.native-home-app .home-hint-close:hover { background: var(--bg-3); color: var(--fg-0); }
+/* カードは動かない（動くのは AI の縁と自動保存の切替だけ）。 */
+.native-home-app .home-card { transition: none; }
+.native-home-app .home-card:is(:hover, :active) { transform: none; }
+/* F7: 同じ形・同じ高さの短いカード。表紙（16:9）・名前 1 行・状態と工程の点・日付と長さと向き・AI の作業の行（無い時も高さを取る）。 */
+.native-home-app .home-card.compact .home-card-thumb { background: var(--bg-0); }
+.native-home-app .home-card.compact .home-card-thumb-empty { background: var(--bg-4); }
+.native-home-app .home-card.compact .home-card-body { gap: var(--sp-1); padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+.native-home-app .home-card.compact .home-card-name { font-size: var(--fs-body); line-height: 20px; }
+.native-home-app .home-card-state { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: var(--btn-h-tool); }
+.native-home-app .home-card.compact .home-card-badge-wrap { position: relative; top: auto; left: auto; z-index: auto; display: inline-flex; align-items: center; align-self: center; }
+.native-home-app .home-card.compact .home-card-badge-wrap .status-badge { min-height: var(--btn-h-tool); background: var(--status-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.native-home-app .home-card.compact .home-card-steps { margin-top: 0; gap: var(--sp-1); flex-wrap: nowrap; }
+.native-home-app .home-card.compact .home-step-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.native-home-app .home-card.compact .home-card-meta { font-size: var(--fs-aux); color: var(--fg-2); line-height: 16px; }
+.native-home-app .home-card-ai { min-height: 16px; line-height: 16px; font-size: var(--fs-aux); color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.native-home-app .home-card-ai.warn { color: var(--fg-0); font-weight: 700; }
+.native-home-app .home-badge-menu-path { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+/* F8: 看板の 0 件の列は細く畳み、列名と件数だけ縦に出す（ドロップ先としては使えるまま）。ドロップ先は実線。 */
+.native-home-app .home-col.narrow { flex: 0 0 40px; min-width: 40px; opacity: 1; }
+.native-home-app .home-col.narrow .home-col-head { display: block; flex: 1; padding: var(--sp-3) 0; border-bottom: 0; writing-mode: vertical-rl; text-align: start; margin-inline: auto; }
+.native-home-app .home-col.narrow .home-col-label { color: var(--fg-2); }
+.native-home-app .home-col.narrow .home-col-count { display: inline-block; margin-block-start: var(--sp-2); text-combine-upright: all; }
+.native-home-app .home-col.narrow .home-col-cards { display: none; }
+.native-home-app .home-col.drop-target { outline-style: solid; }
+
+/* 束 C O14（2026-12-01）: ライトは白黒の平らな面。欄の白い光沢（上から下への濃淡）を外し、欄の色 1 段で塗る。値は native-mg.css の光の節。 */
+:root[data-theme=light] .native-home-app :is(.slides-home, .home-agent-guide, .native-home-ai) { background: var(--bg-1); }

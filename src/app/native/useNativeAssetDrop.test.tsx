@@ -7,7 +7,7 @@ import {LIBRARY_TYPE,useNativeAssetDrop} from './useNativeAssetDrop';
 afterEach(()=>{cleanup();document.body.replaceChildren();});
 function setup(){
   const element=document.createElement('div');document.body.append(element);
-  const props={scroller:{current:element},ownerKey:'A:1',disabled:false,position:(x:number)=>x+element.scrollLeft-132,valid:(id:string,track:string)=>id==='asset'&&track==='track',drop:vi.fn()};
+  const props={scroller:{current:element},ownerKey:'A:1',disabled:false,position:(x:number)=>x+element.scrollLeft-132,valid:(id:string,track:string|null)=>id==='asset'&&track==='track',drop:vi.fn()};
   const hook=renderHook(()=>useNativeAssetDrop(props));
   const event=(x=150,id='asset')=>({clientX:x,clientY:50,preventDefault:vi.fn(),relatedTarget:null,dataTransfer:{types:['application/x-harness-asset'],getData:()=>id,dropEffect:''}} as unknown as DragEvent);
   const start=()=>act(()=>{const e=new Event('dragstart');Object.defineProperty(e,'dataTransfer',{value:{types:['application/x-harness-asset']}});window.dispatchEvent(e);});
@@ -97,4 +97,38 @@ it('does not place a library drag after Escape, and a new drag works', ()=>{
 it('owner change retires an ongoing library drag',()=>{
   const h=librarySetup();h.start();act(()=>h.hook.result.current.over(h.event(),'track'));
   h.props.ownerKey='B:2';h.hook.rerender();act(()=>h.hook.result.current.drop(h.event(),'track'));expect(h.dropLibrary).not.toHaveBeenCalled();
+});
+
+const libraryStart=(key:string)=>act(()=>{
+  const event=new Event('dragstart');Object.defineProperty(event,'dataTransfer',{value:{types:[LIBRARY_TYPE],getData:()=>key}});window.dispatchEvent(event);
+});
+it('captures the library key at dragstart while dragover data is protected, and keeps it across leaving and re-entry',()=>{
+  const h=librarySetup();libraryStart('tpl:p:1');const protectedEvent=h.event();protectedEvent.dataTransfer.getData=()=>'';
+  act(()=>h.hook.result.current.over(protectedEvent,'track'));expect(h.hook.result.current.previewLibraryKey).toBe('tpl:p:1');
+  act(()=>h.hook.result.current.leave(protectedEvent));act(()=>h.hook.result.current.over(protectedEvent,'track'));
+  expect(h.hook.result.current.previewLibraryKey).toBe('tpl:p:1');
+});
+it.each(['dragend','drop'] as const)('%s clears the old library key before an external drag enters without dragstart',end=>{
+  const h=librarySetup();libraryStart('old');act(()=>h.hook.result.current.over(h.event(),'track'));
+  act(()=>window.dispatchEvent(new Event(end)));
+  act(()=>h.hook.result.current.over(h.event(),'track'));expect(h.hook.result.current.previewLibraryKey).toBeNull();
+});
+it('another dragstart clears the previous key even when its type is not accepted',()=>{
+  const h=librarySetup();libraryStart('old');act(()=>h.hook.result.current.over(h.event(),'track'));
+  act(()=>{const event=new Event('dragstart');Object.defineProperty(event,'dataTransfer',{value:{types:['text/plain']}});window.dispatchEvent(event);});
+  act(()=>h.hook.result.current.over(h.event(),'track'));expect(h.hook.result.current.previewLibraryKey).toBeNull();
+});
+
+it('keeps a drop target over the empty timeline without a track, and still cancels on leaving',()=>{
+  const h=setup();
+  h.props.valid=(id,track)=>id==='asset'&&track===null;
+  h.start();
+  act(()=>h.hook.result.current.over(h.event(),null));
+  act(()=>h.element.dispatchEvent(new Event('dragover',{bubbles:true})));
+  expect(h.hook.result.current.preview).toEqual({frame:18,trackId:null});
+  act(()=>document.body.dispatchEvent(new Event('dragover',{bubbles:true})));
+  expect(h.hook.result.current.preview).toBeNull();
+  act(()=>h.hook.result.current.over(h.event(),null));
+  act(()=>h.hook.result.current.drop(h.event(),null));
+  expect(h.props.drop).toHaveBeenCalledExactlyOnceWith('asset',18,null);
 });

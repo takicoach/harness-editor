@@ -1,8 +1,7 @@
 /**
- * plugin.ts の受け箱関連ルート（Task 3: MCP projectId フィルタ・打ち切り API・agent-status 拡張・
- * 永続化アタッチ配線）が正しく組み込まれていることを確認するテスト。
+ * plugin.ts の受け箱関連ルート（打ち切り API・永続化アタッチ配線）が正しく組み込まれていることを確認するテスト。
  * handleApi / configureServer は非公開のため、plugin.ts のソースを文字列として検証する
- * （plugin.installShape.test.ts と同じ流儀）。受け箱そのものの遷移（abort/agentStatus/
+ * （plugin.installShape.test.ts と同じ流儀）。受け箱そのものの遷移（abort/
  * attachPersistence）の実際の挙動は instructionInbox.test.ts / inboxPersistence.test.ts でカバー済み。
  */
 import { describe, expect, it } from 'vitest';
@@ -51,21 +50,9 @@ describe('plugin.ts: POST /api/instructions/abort', () => {
   });
 });
 
-describe('plugin.ts: GET /api/agent-status の id 対応', () => {
-  it('id クエリを読み取り instructionInbox.agentStatus(id) へ渡す', () => {
-    const idx = pluginSrc.indexOf("url.pathname === '/api/agent-status'");
-    const block = pluginSrc.slice(idx, idx + 600);
-    expect(block).toContain("url.searchParams.get('id')");
-    expect(block).toContain('instructionInbox.agentStatus(');
-  });
-});
-
-describe('plugin.ts: POST /api/instructions の保存失敗時 500', () => {
-  it('enqueue を try/catch し失敗時に inbox-save-failed を返す', () => {
-    const idx = pluginSrc.indexOf("url.pathname === '/api/instructions'");
-    expect(idx).toBeGreaterThan(-1);
-    const block = pluginSrc.slice(idx, idx + 800);
-    expect(block).toContain('try {');
-    expect(block).toContain('inbox-save-failed');
+describe('plugin.ts: 待機役の受け口', () => {
+  it('在席の照会（/api/agent-status）と依頼の受け付け（POST /api/instructions）は持たない（依頼は AI タブの入力欄に貼る /api/ai/requests だけ）', () => {
+    expect(pluginSrc).not.toContain("url.pathname === '/api/agent-status'");
+    expect(pluginSrc).not.toContain("url.pathname === '/api/instructions')");
   });
 });

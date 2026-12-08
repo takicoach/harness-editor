@@ -2,7 +2,8 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render} from '@testing-library/react';
 import {readFileSync} from 'node:fs';
-import {NativeTimeline,TRACK_LABEL_WIDTH} from './NativeTimeline';
+import {NativeTimeline} from './NativeTimeline';
+import {NATIVE_TIMELINE_GUTTER} from './useNativeTimelineViewport';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
 import type {ImportFrame} from './importFrames';
@@ -19,7 +20,7 @@ it('draws the frames on the main video row and cancels the batch from the first 
   const onCancelImport=vi.fn();
   const view=render(<NativeTimeline {...props} document={doc([{id:'v-main',kind:'visual',name:'映像1',enabled:true}])} importFrames={frames} onCancelImport={onCancelImport}/>);
   const row=view.container.querySelector('[data-native-track="v-main"]')!,items=row.querySelectorAll<HTMLElement>('[data-import-frame]');
-  expect(items).toHaveLength(2);expect(items[1]!.style.left).toBe(`${TRACK_LABEL_WIDTH+60}px`);expect(items[1]!.textContent).toContain('失敗: 壊れています');
+  expect(items).toHaveLength(2);expect(items[1]!.style.left).toBe(`${NATIVE_TIMELINE_GUTTER+60}px`);expect(items[1]!.textContent).toContain('失敗: 壊れています');
   fireEvent.click(view.getByRole('button',{name:'読み込み中の2本を取り消す'}));expect(onCancelImport).toHaveBeenCalledWith('imp-aaaaaaaaaaaaaaaaaaaa');
 });
 it('says on a frame waiting for a decision where to choose, and still cancels the batch from it',()=>{

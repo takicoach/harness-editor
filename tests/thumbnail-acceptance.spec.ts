@@ -1,30 +1,33 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { gradientLayer, shapeLayer, textLayer } from '../src/core/thumbnail/fixtures';
 import { SequenceStore } from '../src/server/sequence/store';
+import { aiCli, fakeAiPrompt, restartFakeAi } from './aiTabHelpers';
 import { removeTempProject } from './helpers';
 import { shotDir } from './shotDir';
 import { canvasToScreen, createThumbnailProject, drag, openThumbnailMode, thumbnailCommand, thumbnailState, clickUntilVisible } from './thumbnailHelpers';
 
-async function callJson<T>(client: Client, name: string, args: Record<string, unknown>): Promise<T> {
-  // 既存の src/server/mcp/server.test.ts と同じ読み方。
-  const result = await client.callTool({ name, arguments: args });
-  const text = (result.content as Array<{ type: string; text?: string }>).find(item => item.type === 'text')?.text ?? '{}';
-  if (result.isError) throw new Error(text);
-  return JSON.parse(text) as T;
+/** AI タブの端末の中の AI として harness-editor コマンドを打ち、失敗なら中身を添えて落とす。 */
+async function callJson<T>(cli: ReturnType<typeof aiCli>, name: string, args: Record<string, unknown>, requestNumber?: string): Promise<T> {
+  const result = await cli.call(name, args, requestNumber);
+  if (result.isError) throw new Error(JSON.stringify(result.json));
+  return result.json as T;
 }
 interface SessionSummary { sessionId: string; status: string; projectId: string | null; revision: string | null; dirty: boolean }
 
-test('[3] サムネモードで未保存のサムネがあっても、AI の動画編集（editor_apply）が通り、サムネは変わらない', async ({ page, request, baseURL }) => {
+test('[3] サムネモードで未保存のサムネがあっても、AI の動画編集（video apply）が通り、サムネは変わらない', async ({ page, request, baseURL }) => {
   test.setTimeout(120_000);
   const project = createThumbnailProject('e2e-thumb-ai');
-  const client = new Client({ name: 'thumbnail-acceptance', version: '1.0.0' }), transport = new StreamableHTTPClientTransport(new URL('/mcp', baseURL));
-  await client.connect(transport);
+  const cli = aiCli(baseURL!);
   try {
     await openThumbnailMode(page, project.id);
+    // AI は AI タブの端末の中で動く。利用者がその端末で頼む（Enter）と、送信のフックがこの案件の依頼の番号を作り、AI はその番号で書き込める
+    // （偽の AI はフックを持たないので、試験がフックの代わりの知らせを送る）。
+    await page.locator('.native-activity-bar').getByRole('button', { name: 'AI に頼む', exact: true }).click(); // 入口は右端の縦タブの AI だけ（O7）
+    const term = await restartFakeAi(page);
+    await term.click(); await page.keyboard.type('動画にトラックを足して'); await page.keyboard.press('Enter');
+    const asked = await fakeAiPrompt(request, baseURL!);
     await page.getByRole('complementary', { name: 'テキスト' }).getByRole('button', { name: '見出しを足す', exact: true }).click();
     await expect.poll(async () => (await thumbnailState(request, project.id)).dirty).toBe(true);
     const thumbnailBefore = await thumbnailState(request, project.id);
@@ -32,23 +35,22 @@ test('[3] サムネモードで未保存のサムネがあっても、AI の動�
     // 画面の接続（心拍）が届くまで待つ。サムネが未保存でも、動画側は「未保存なし」のまま。
     let session: SessionSummary | undefined;
     await expect.poll(async () => {
-      const listed = await callJson<{ sessions: SessionSummary[] }>(client, 'editor_read', {});
+      const listed = await callJson<{ sessions: SessionSummary[] }>(cli, 'video read', {});
       session = listed.sessions.find(item => item.projectId === project.id && item.status === 'ready');
       return session ? session.dirty : null;
     }, { timeout: 30_000 }).toBe(false);
-    const receipt = await callJson<{ runId: string }>(client, 'editor_apply', { sessionId: session!.sessionId, request: {
+    const receipt = await callJson<{ runId: string }>(cli, 'video apply', { sessionId: session!.sessionId, request: {
       schemaVersion: 1, projectId: project.id, operationId: `thumbnail-acceptance-${Date.now()}`, baseRevision: session!.revision, changes: [],
-      sequence: { documentId: project.id, commands: [{ type: 'add-track', track: { id: 'ai-track', kind: 'visual', name: 'AIのトラック' } }] } } });
-    await expect.poll(async () => (await callJson<{ phase: string }>(client, 'editor_runs', { runId: receipt.runId })).phase, { timeout: 60_000 }).toBe('saved');
+      sequence: { documentId: project.id, commands: [{ type: 'add-track', track: { id: 'ai-track', kind: 'visual', name: 'AIのトラック' } }] } } }, asked);
+    await expect.poll(async () => (await callJson<{ phase: string }>(cli, 'video runs', { runId: receipt.runId })).phase, { timeout: 60_000 }).toBe('saved');
     expect(new SequenceStore(project.dir).load()!.document.tracks.map(track => track.id)).toContain('ai-track');
     const thumbnailAfter = await thumbnailState(request, project.id);
     expect(thumbnailAfter.document).toEqual(thumbnailBefore.document);
     expect(thumbnailAfter.dirty).toBe(true);
     expect(readFileSync(thumbnailFile, 'utf8')).toBe(fileBefore);
   } finally {
-    await transport.terminateSession().catch(() => undefined); await client.close().catch(() => undefined);
     await page.goto('about:blank'); removeTempProject(project.dir);
-    // editor_apply が案件置き場に作る操作台帳（追跡外の残骸）を片付ける。
+    // video apply が案件置き場に作る操作台帳（追跡外の残骸）を片付ける。
     rmSync(join(dirname(project.dir), '.sme-editor-operations.json'), { force: true });
   }
 });

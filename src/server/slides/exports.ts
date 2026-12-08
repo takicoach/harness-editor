@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { SequenceDocument } from '../../core/sequence/model';
+import { enabledClipFilter } from '../../core/sequence/clipEnabled';
 import { sequenceContentBytes } from '../../core/sequence/validate';
 import { slidePageToSequence } from '../../core/slides/pageView';
 import { HttpError } from '../http';
@@ -91,7 +92,7 @@ export class SlidesExports {
     if (!state.document.pages.length) throw new HttpError(400, 'ページがありません');
     const documents = state.document.pages.map(page => slidePageToSequence(state.document, page.id));
     const status: SlidesExportStatus = { executionId: request.executionId, jobId: `slides-${randomUUID()}`, format: request.format, revision: state.document.revision,
-      contentHash: createHash('sha256').update(documents.map(sequenceContentBytes).join('\n')).digest('hex'), pages: documents.length, done: 0, phase: 'checking' };
+      contentHash: createHash('sha256').update(documents.map(document => sequenceContentBytes(document)).join('\n')).digest('hex'), pages: documents.length, done: 0, phase: 'checking' };
     const job: Job = { key, directory: root, projectId: input.projectId, origin: input.origin, documents, notes: state.document.pages.map(page => page.notes), status,
       controller: new AbortController(), completion: Promise.resolve(), publishing: false };
     this.jobs.set(key, job);
@@ -144,9 +145,9 @@ export class SlidesExports {
     try {
       this.emit(job);
       for (const document of job.documents) {
-        const enabled = new Set(document.tracks.filter(track => track.enabled).map(track => track.id));
+        const enabled=enabledClipFilter(document.tracks);
         for (const clip of document.clips) {
-          if (!enabled.has(clip.trackId) || clip.content.kind !== 'image') continue;
+          if (!enabled(clip) || clip.content.kind !== 'image') continue;
           const assetId = clip.content.assetId, asset = document.assets.find(item => item.id === assetId);
           try { if (!asset) throw new Error('素材がありません'); await verifiedSequenceAssetPath(job.directory, asset, signal); }
           catch { signal.throwIfAborted(); throw new Error(`画像が見つかりません（${asset?.name ?? assetId}）`); }

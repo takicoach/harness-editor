@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile,rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
@@ -14,8 +14,12 @@ import { SequenceStore } from './store';
 import { resolveFfmpegBin } from '../resolveFfmpeg';
 import { legacyInputFingerprint, prepareLegacySequenceSnapshot } from './migration';
 import { readSequenceComponent } from './components';
+import { MOTION_TRACK_NAME, MOTION_TRACK_RENAME_REASON, RESERVED_TRACK_NAME_REASON } from '../../core/sequence/commandTypes';
+import type { EditRequest } from '../../core/sequence/session';
 import { sequenceContentBytes } from '../../core/sequence/validate';
-import { registeredSequenceAssets } from './assets';
+import { importSequenceAsset, registeredSequenceAssets } from './assets';
+import { buildImageDocument } from './createDocuments';
+import { applySequenceCommand } from '../../core/sequence/commands';
 import { sendApiError } from '../http';
 import { saveProjectToDir } from '../saveProject';
 import type { SaveRequest } from '../../shared/types';
@@ -29,6 +33,7 @@ import { sequenceScriptEditCommand } from '../../core/sequence/scriptEdits';
 import { sequenceContentHash } from './store';
 import { planTransition, transitionJoins } from '../../core/sequence/transitions';
 import { rational } from '../../core/sequence/time';
+import { createExportRecord, exportJobId } from './exportRecords';
 
 let mediaRoot: string, root: string, project: string, server: Server, origin: string;
 it('suggests the original project name with a ハーネス prefix for downloaded movies',()=>{
@@ -42,6 +47,7 @@ beforeAll(async () => {
   const ffmpeg = resolveFfmpegBin(); if (!ffmpeg.ok) throw new Error(ffmpeg.message);
   execFileSync(ffmpeg.bin, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=30',
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '2', '-c:v', 'libx264', '-c:a', 'aac', '-movflags', '+faststart', join(mediaRoot, 'main.mp4')]);
+  execFileSync(ffmpeg.bin, ['-v','error','-i',join(mediaRoot,'main.mp4'),'-frames:v','1','-threads','1',join(mediaRoot,'still.png')]);
 }, 15000);
 afterAll(async () => { await rm(mediaRoot, { recursive: true, force: true }); });
 beforeEach(async () => {
@@ -90,6 +96,45 @@ async function migrate(): Promise<void> {
   const response = await post('/migrate', { executionId: 'migration' });
   expect(response.status, await response.text()).toBe(200);
 }
+it('returns safe details for older failed video jobs via status, lookup and history', async () => {
+  await migrate();
+  const { document, sessionId } = await open();
+  const executionId = 'old-failed-export', jobId = exportJobId(executionId);
+  const privateError = "Error: ENOENT: open '/Volumes/client archive/private/take 01.mov'";
+  const now = new Date().toISOString();
+  const common = {
+    id: jobId, projectId: 'case', revision: document.revision, contentHash: sequenceContentHash(document),
+    phase: 'failed' as const, completedFrames: 0, totalFrames: document.sequenceEndFrame,
+    createdAt: now, finishedAt: now, error: privateError,
+  };
+  const settings = { resolution: 'full', quality: 'standard', engine: 'screenshot' } as const;
+  createExportRecord(project, {
+    version: 2, ownerPid: process.pid,
+    status: { ...common, executionId, settings, outputResolution: document.resolution },
+    request: { sessionId, expectedRevision: document.revision, executionId, settings },
+  }, document);
+  const endpoints = [
+    ['/export/status', `&job=${jobId}`], ['/export/request', `&executionId=${executionId}`],
+    ['/export/list', ''],
+  ];
+  for (const [route, query] of endpoints) {
+    const response = await fetch(`${origin}/api/sequence${route}?id=case${query}`);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const body = await response.json();
+    expect((body.job ?? body.jobs?.[0] ?? body).error).toBe('ファイルが見つかりません（take 01.mov）。');
+  }
+});
+it('keeps the original export exception in the server log and sanitizes the response', async () => {
+  const failure = Object.assign(new TypeError("ENOENT: open '/tmp/editor-fixture/Private/take.mov'"), { code: 'ENOENT' });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const session = vi.spyOn(SequenceService.prototype, 'open').mockImplementationOnce(() => { throw failure; });
+  try {
+    const response = await post('/export/preflight', { sessionId: 's', expectedRevision: 0 });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: 'ファイルが見つかりません（take.mov）。' });
+    expect(warn).toHaveBeenCalledWith('[sequence-export]', '/export/preflight', failure);
+  } finally { session.mockRestore(); warn.mockRestore(); }
+});
 it('preflights saved sources and rejects a direct export before creating a job when a source disappears',async()=>{
  await migrate();const state=await open(),request={sessionId:state.sessionId,expectedRevision:state.document.revision};
  const healthy=await post('/export/preflight',request);expect(healthy.status).toBe(200);expect((await healthy.json()).issues).toEqual([]);
@@ -98,6 +143,28 @@ it('preflights saved sources and rejects a direct export before creating a job w
  const rejected=await post('/export',{...request,executionId:'missing-before-export'});expect(rejected.status).toBe(422);expect((await rejected.json()).error).toContain(asset.name);
  const list=await fetch(`${origin}/api/sequence/export/list?id=case`);expect((await list.json()).jobs).toEqual([]);
  expect((await post('/export/preflight',{...request,expectedRevision:999})).status).toBe(409);
+});
+it('reports the unavailable image LUT to the caller and preserves the edit without starting an MP4 job',async()=>{
+  const original='LUT_3D_SIZE 2\n'+'0 0 0\n'.repeat(8);
+  await writeFile(join(project,'colors.cube'),original);
+  const lut=await importSequenceAsset(project,join(project,'colors.cube'));
+  const asset=await importSequenceAsset(project,join(mediaRoot,'still.png'));
+  const doc=buildImageDocument('画像',[{asset,name:asset.name}],undefined);
+  doc.assets.push(lut);
+  const clip=doc.clips[0]!;
+  const graded=applySequenceCommand(doc,{type:'update-clip',clipId:clip.id,
+    patch:{visual:{...clip.visual!,lut:{assetId:lut.id,intensity:.5}}}});
+  const store=new SequenceStore(project);
+  store.save({document:graded,expectedSavedRevision:null,executionId:'saved-image-lut'});
+  const state=await open(),request={sessionId:state.sessionId,expectedRevision:state.document.revision};
+  await writeFile(join(project,lut.file),'corrupt');
+  const rejected=await post('/export',{...request,executionId:'bad-image-lut'});
+  expect(rejected.status).toBe(422);
+  expect((await rejected.json()).error).toMatch(/colors\.cube.*LUT.*元の/);
+  expect(await (await fetch(`${origin}/api/sequence/export/list?id=case`)).json()).toMatchObject({jobs:[]});
+  expect(sequenceContentBytes(store.load()!.document)).toBe(sequenceContentBytes(state.document));
+  await writeFile(join(project,lut.file),original);
+  expect(await (await post('/export/preflight',request)).json()).toMatchObject({issues:[]});
 });
 it('tells the export screen whether the canvas engine can run on this machine',async()=>{
   const response=await fetch(`${origin}/api/sequence/export/engines?id=case`);expect(response.status).toBe(200);
@@ -108,6 +175,43 @@ async function open(): Promise<SequenceSessionState> {
   const response = await post('/session', {}); expect(response.status).toBe(200); return response.json();
 }
 describe('native sequence HTTP boundary', () => {
+  it('画面が開く時の /session は、新形式の文書が無い案件だけ印（missingOk）付きなら { document: null } を返す。印が無ければ今までどおり 404（2026-11-18）',async()=>{
+    const missing=await post('/session',{});expect(missing.status).toBe(404);expect((await missing.json()).code).toBe('MISSING_TARGET');
+    const probe=await post('/session',{missingOk:true});expect(probe.status).toBe(200);expect(await probe.json()).toEqual({document:null});
+    await migrate();
+    const opened=await post('/session',{missingOk:true});expect(opened.status).toBe(200);const state:SequenceSessionState=await opened.json();
+    expect(state.document).toBeTruthy();expect(state.sessionId).toBe((await open()).sessionId);
+  });
+  it('opens and edits saved tracks with duplicate or similar motion names while rejecting new uses of the reserved name',async()=>{
+    const {document}=await prepareLegacySequenceSnapshot(project);
+    const similar=`　${MOTION_TRACK_NAME}　`;
+    const oldTracks=[
+      {id:'old-motion-a',kind:'visual',name:MOTION_TRACK_NAME,enabled:true},
+      {id:'old-motion-b',kind:'visual',name:MOTION_TRACK_NAME,enabled:true},
+      {id:'old-motion-similar',kind:'visual',name:similar,enabled:true},
+    ] as const;
+    const store=new SequenceStore(project);
+    store.save({document:{...document,tracks:[...document.tracks,...oldTracks]},executionId:'saved-before-track-name-guard',expectedSavedRevision:null});
+
+    let state=await open();
+    expect(state.document.tracks.slice(-3)).toEqual(oldTracks);
+    const perform=async(executionId:string,command:EditRequest['command'],expectedStatus=200)=>{
+      const response=await post('/command',{sessionId:state.sessionId,expectedRevision:state.document.revision,executionId,command});
+      expect(response.status,await response.clone().text()).toBe(expectedStatus);
+      if(expectedStatus===200)state=await response.json();
+      else return (await response.json()).error as string;
+    };
+    expect(await perform('block-new-motion',{type:'add-track',track:{id:'new-motion',kind:'visual',name:similar,enabled:true}},400)).toBe(RESERVED_TRACK_NAME_REASON);
+    expect(await perform('block-reserved-rename',{type:'rename-track',trackId:'old-motion-similar',name:similar},400)).toBe(RESERVED_TRACK_NAME_REASON);
+    expect(await perform('protect-motion-name',{type:'rename-track',trackId:'old-motion-a',name:'別の名前'},400)).toBe(MOTION_TRACK_RENAME_REASON);
+    await perform('edit-existing-motion',{type:'set-track-enabled',trackId:'old-motion-b',enabled:false});
+    await perform('rename-similar-track',{type:'rename-track',trackId:'old-motion-similar',name:'手動モーション'});
+    await perform('undo-legacy-rename',{type:'undo'});
+    expect(state.document.tracks.slice(-3)).toEqual([oldTracks[0],{...oldTracks[1],enabled:false},oldTracks[2]]);
+    const saved=await post('/save',{sessionId:state.sessionId,expectedRevision:state.document.revision,expectedSavedRevision:state.savedRevision,executionId:'save-existing-motion'});
+    expect(saved.status,await saved.text()).toBe(200);
+    expect(new SequenceService().open(project).document.tracks.slice(-3)).toEqual(state.document.tracks.slice(-3));
+  });
   it('saves and undoes shared ducking settings, rejects stale or malformed changes without touching clips',async()=>{
     await migrate();const initial=await open();
     const request={sessionId:initial.sessionId,expectedRevision:initial.document.revision,executionId:'ducking',command:{type:'set-ducking',patch:{enabled:true,strength:'strong'}}};

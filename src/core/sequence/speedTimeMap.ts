@@ -28,6 +28,9 @@ export interface SpeedTimeMap {
   inverse(ownerId:string,frame:number,kind?:SpeedMapPart):Rational;
 }
 
+/** Internal geometry policy. Ordinary callers omit it and retain strict positivity. */
+export interface SpeedGeometryOptions {historicalPoints?:boolean}
+
 type Q={n:bigint;d:bigint};
 const LIMIT=BigInt(Number.MAX_SAFE_INTEGER),ZERO:Q={n:0n,d:1n};
 const invalid=(message:string,ids:string[]=[]):never=>{throw new SequenceError('INVALID_RANGE',message,ids);};
@@ -69,7 +72,7 @@ interface Internal {
  * No minimum-frame rescue, collision reinterpretation, or mixed-mode fallback is performed.
  * Rates only need to be positive; the caller owns the editing UI's 0.1–16 policy.
  */
-export function buildSpeedTimeMap(descriptors:readonly SpeedMapDescriptor[],options:{originFrame?:number}={}):SpeedTimeMap {
+export function buildSpeedTimeMap(descriptors:readonly SpeedMapDescriptor[],options:{originFrame?:number}&SpeedGeometryOptions={}):SpeedTimeMap {
   if(!Array.isArray(descriptors))invalid('速度区間の配列が必要です');
   const origin=integer(options.originFrame??0,'開始時刻'),seen=new Set<string>();
   const cells:Internal[]=Array.from(descriptors,input=>{
@@ -97,13 +100,13 @@ export function buildSpeedTimeMap(descriptors:readonly SpeedMapDescriptor[],opti
     const duration=cell.mode==='absolute'
       ?round(div(add(basisStart,cell.span),cell.rate))-round(div(basisStart,cell.rate))
       :round(div(cell.span,cell.rate));
-    if(duration<=0n)invalid('速度変更後に0フレームになる区間があります',[cell.id]);
+    if(duration<0n||duration===0n&&!options.historicalPoints)invalid('速度変更後に0フレームになる区間があります',[cell.id]);
     if(cell.requested){
       const priorDuration=previous!.end-previous!.start;
       const requested=round(div(cell.requested,previous!.rate));
       const cap=(priorDuration<duration?priorDuration:duration)/2n;
       cell.overlap=requested<cap?requested:cap;
-      if(cell.overlap<=0n)invalid('速度変更後に重なりが0フレームになります',[previous!.id,cell.id]);
+      if(cell.overlap<0n||cell.overlap===0n&&!options.historicalPoints)invalid('速度変更後に重なりが0フレームになります',[previous!.id,cell.id]);
       shift+=cell.overlap;
     }
     // prefix is the ACTUAL rounded timeline start. It is not sum(span / rate).

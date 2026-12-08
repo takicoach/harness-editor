@@ -4,18 +4,19 @@ import {captionLedgers} from './speedCaptionLedger';
 
 /** A transient placement plan. The caller owns joined and will rebuild every
  * fragment once, so no live document or saved payload is mutated here. */
-export function planCutInsertion(current:SequenceDocument,joined:SequenceDocument,restored:ReadonlySet<string>,offset:number,at:number,amount:number,fresh:(prefix:string)=>string,trackAt:(trackId:string)=>number=()=>at,destinationFor:(trackId:string)=>string|undefined=()=>undefined){
+export function planCutInsertion(current:SequenceDocument,joined:SequenceDocument,restored:ReadonlySet<string>,offset:number,at:number,amount:number,fresh:(prefix:string)=>string,trackAt:(trackId:string)=>number=()=>at,destinationFor:(trackId:string)=>string|undefined=()=>undefined,participating?:ReadonlySet<string>){
+ const participates=(id:string)=>!participating||participating.has(id)||[...destinations.values()].includes(id);
  const destinations=new Map<string,string>();
  for(const track of joined.tracks){const destination=destinationFor(track.id);if(destination&&joined.tracks.some(t=>t.id===destination))destinations.set(track.id,destination);}
  for(const c of joined.clips)if(restored.has(c.id))c.trackId=destinations.get(c.trackId)??c.trackId;
- const shifts=new Map(joined.tracks.map(t=>[t.id,amount]));
+ const shifts=new Map(joined.tracks.map(t=>[t.id,participates(t.id)?amount:0]));
  const parents=new Map(joined.tracks.map(t=>[t.id,t.id]));
  const root=(id:string):string=>{const parent=parents.get(id)!;return parent===id?id:root(parent);};
- const union=(a:string,b:string)=>{parents.set(root(a),root(b));};
+ const union=(a:string,b:string)=>{if(participates(a)&&participates(b))parents.set(root(a),root(b));};
  // Moving one side of a linked use or a source-following caption independently
  // would alter its timing. Track insertion space is shared by that component.
  const links=new Map<string,string>();
- for(const c of joined.clips){if(c.linkGroupId){const track=links.get(c.linkGroupId);if(track)union(track,c.trackId);else links.set(c.linkGroupId,c.trackId);}
+ for(const c of joined.clips){if(!participates(c.trackId))continue;if(c.linkGroupId){const track=links.get(c.linkGroupId);if(track)union(track,c.trackId);else links.set(c.linkGroupId,c.trackId);}
   if(c.anchor?.kind==='source'){const providerId=c.anchor.clipOccurrenceId;const provider=joined.clips.find(p=>p.id===providerId);if(provider)union(c.trackId,provider.trackId);}}
  const captionIds=new Set(captionLedgers(joined).flatMap(l=>l.parts.map(p=>p.reservedRenderId)));
  const protectedRoots=new Set(joined.clips.filter(c=>c.speed?.kind==='main'||c.speed?.kind==='main-audio'||captionIds.has(c.id)).map(c=>root(c.trackId)));
@@ -68,7 +69,7 @@ export function planCutInsertion(current:SequenceDocument,joined:SequenceDocumen
  // If a preserved fixed exposure conflicts with it, use an adjacent ordinary
  // track for the restored piece; never postpone surviving AV to make room.
  for(const track of [...joined.tracks]){
-  if(!protectedRoots.has(root(track.id))||required(track.id,amount)===amount)continue;
+  if(!participates(track.id)||!protectedRoots.has(root(track.id))||required(track.id,amount)===amount)continue;
   const candidates=joined.clips.filter(c=>restored.has(c.id)&&c.trackId===track.id&&fixed(c.id));
   if(!candidates.length)continue;
   const id=fresh('restored-track');joined.tracks.splice(joined.tracks.findIndex(t=>t.id===track.id)+1,0,{...track,id,name:track.name+'（復元素材）'});
@@ -78,7 +79,7 @@ export function planCutInsertion(current:SequenceDocument,joined:SequenceDocumen
  // Fixed-only components retain enough room for all restored exposures and all
  // existing fragments. Repeat after propagating linked-component requirements.
  let changed=true;while(changed){changed=false;for(const track of joined.tracks){
-  if(protectedRoots.has(root(track.id)))continue;
+  if(!participates(track.id)||protectedRoots.has(root(track.id)))continue;
   const need=required(track.id,shifts.get(track.id)!);
   for(const member of joined.tracks)if(root(member.id)===root(track.id)&&shifts.get(member.id)!<need){shifts.set(member.id,need);changed=true;}
  }}
@@ -91,14 +92,30 @@ export function planCutInsertion(current:SequenceDocument,joined:SequenceDocumen
   const visibleEnd=Math.min(clipEnd(c),current.sequenceEndFrame);
   if(c.startFrame<visibleEnd){const end=visibleEnd+(visibleEnd>points.get(c.trackId)!?shifts.get(c.trackId)!:0);sequenceEndFrame=Math.max(sequenceEndFrame,end);if(!c.insertOwnSpeed)endFloor=Math.max(endFloor,end);}
  }
- // Hidden material retains a separate suffix coordinate. Inserting into that
- // suffix cannot make it visible or reorder it behind the newly restored piece.
- const insertionPoint=(track:string)=>{const point=restoredPoints.get(track)!;return point>current.sequenceEndFrame?sequenceEndFrame+point-current.sequenceEndFrame:point;};
+ // Resolve placement before completion consumes it. Scoped restoration uses
+ // the same track axis for saved fragments and live hidden suffixes. Legacy
+ // restoration retains its separate hidden coordinate, fixed at planning time;
+ // completing ordinary floors must not move either side of the saved seam.
+ const plannedEndFrame=sequenceEndFrame;
+ const insertionPoints=new Map([...restoredPoints].map(([track,point])=>[track,
+  !participating&&point>current.sequenceEndFrame?plannedEndFrame+point-current.sequenceEndFrame:point]));
+ const insertionPoint=(track:string)=>insertionPoints.get(track)!;
  const mapFrame=(frame:number,track:string)=>{const point=points.get(track)!,shift=shifts.get(track)!;
+  if(!participates(track))return frame;
+  // Scoped deletion maps all editable samples on their track, including the
+  // hidden suffix. Its inverse must use that same track axis, not global E.
+  if(participating)return frame+(frame>=point?shift:0);
   // A common saved placement in the hidden suffix still inserts before this
   // owner's hidden live suffix, even if its own split point was visible.
-  if(frame>=current.sequenceEndFrame)return sequenceEndFrame+frame-current.sequenceEndFrame+((point>current.sequenceEndFrame||restoredPoints.get(track)!>current.sequenceEndFrame)&&frame>=point?shift:0);
+  if(frame>=current.sequenceEndFrame)return plannedEndFrame+frame-current.sequenceEndFrame+((point>current.sequenceEndFrame||restoredPoints.get(track)!>current.sequenceEndFrame)&&frame>=point?shift:0);
   return frame+(frame>=point?shift:0);
  };
- return {shifts,points,destinations,sequenceEndFrame,endFloor,insertionPoint,mapFrame};
+ const complete=(ordinaryFloor:number)=>{
+  endFloor=ordinaryFloor;
+  const ownEnds=joined.clips.filter(c=>c.insertOwnSpeed).map(c=>restored.has(c.id)
+   ?restoredPoints.get(c.trackId)!+clipEnd(c)-offset
+   :clipEnd(c)+(clipEnd(c)>points.get(c.trackId)!?shifts.get(c.trackId)!:0));
+  sequenceEndFrame=Math.max(ordinaryFloor,...ownEnds);
+ };
+ return {shifts,points,destinations,get sequenceEndFrame(){return sequenceEndFrame;},get endFloor(){return endFloor;},insertionPoint,mapFrame,complete};
 }

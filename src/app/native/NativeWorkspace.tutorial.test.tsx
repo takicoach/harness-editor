@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {enableProModeForTest} from './proModeForTest';
 import { forwardRef, useImperativeHandle } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -69,7 +70,7 @@ const AI_CLIP = {
 
 beforeEach(() => {
   sessionStorage.clear();
-  localStorage.clear();
+  localStorage.clear();enableProModeForTest();
   session.doc = DOC;
   session.claimExportOffer = undefined;
   session.loading = false;
@@ -85,7 +86,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const stepId = (): string | null => document.querySelector('.tut')?.getAttribute('data-step') ?? null;
 async function startFromHelp(): Promise<void> {
-  fireEvent.click(screen.getByRole('button', { name: '使い方（ヘルプ）' }));
+  fireEvent.click(screen.getByRole('button', { name: 'その他' })); fireEvent.click(screen.getByRole('menuitem', { name: '使い方（ヘルプ）' }));
   fireEvent.click(await screen.findByRole('button', { name: /もう一度最初から見る/ }));
   await waitFor(() => expect(stepId()).toBe('welcome'));
   expect(document.querySelector('[data-testid="help-dialog"]')).toBeNull();
@@ -105,17 +106,21 @@ function addedBatch(): { commands: Array<{ type: string; track?: { id: string };
   return found;
 }
 
-it('「？」は通知・エラー履歴の右隣（設定の左）にあり、ヘルプの「もう一度最初から見る」で始まる', async () => {
+// 仕上げタブ（Harness の並び）で確かめる。編集タブ（トラック配置）は「使い方」と「設定」の間に「作業画面」が入る。
+it('仕上げタブの「？」は上の帯の「…」の中（設定の上）にあり、ヘルプの「もう一度最初から見る」で始まる', async () => {
+  sessionStorage.setItem('harness-native-view:tut', JSON.stringify({ mode: 'finish' }));
   render(<NativeWorkspace projectId="tut" />);
-  const help = screen.getByRole('button', { name: '使い方（ヘルプ）' });
-  expect(help.previousElementSibling).toBe(screen.getByRole('button', { name: '通知・エラー履歴' }));
-  expect(help.nextElementSibling).toBe(screen.getByRole('button', { name: '設定' }));
+  const more = screen.getByRole('button', { name: 'その他' });
+  expect(more.closest('.native-header-group')?.contains(screen.getByRole('button', { name: '通知・エラー履歴' }))).toBe(true);
+  fireEvent.click(more);
+  expect(screen.getAllByRole('menuitem').map(item => item.querySelector('.native-menu-label')?.textContent)).toEqual(['キーボードショートカット', '検索窓を開く', '使い方（ヘルプ）', 'はじめの案内', '設定', '新しい版を確かめる']);
+  fireEvent.click(more);
   await startFromHelp();
 });
 
 it('設定内の「使い方を見る」も残り、同じヘルプを開く', async () => {
   render(<NativeWorkspace projectId="tut" />);
-  fireEvent.click(screen.getByRole('button', { name: '設定' }));
+  fireEvent.click(screen.getByRole('button', { name: 'その他' })); fireEvent.click(screen.getByRole('menuitem', { name: '設定' }));
   fireEvent.click(screen.getByRole('button', { name: '使い方を見る' }));
   expect(await screen.findByRole('button', { name: /もう一度最初から見る/ })).toBeTruthy();
 });
@@ -128,7 +133,7 @@ it('確認モード・左右パネルを畳んだ状態から始めても、手�
   expect(view.container.querySelector('[data-tutorial="add-telop"]')).toBeNull(); // 前提: 確認モードでは描画されない
   await startFromHelp();
   await advanceTo('modes');
-  await waitFor(() => expect(workspace.className).toContain('native-mode-edit'));
+  await waitFor(() => expect(workspace.className).toContain('native-mode-finish'));
   await advanceTo('materials');
   await waitFor(() => expect(workspace.className).not.toContain('native-hide-left'));
   const materials = view.container.querySelector<HTMLElement>('[data-tutorial="materials"]');
@@ -180,7 +185,7 @@ it('設定などのダイアログ表示中は案内を隠し、閉じると同�
   render(<NativeWorkspace projectId="tut" />);
   await startFromHelp();
   await advanceTo('modes');
-  fireEvent.click(screen.getByRole('button', { name: '設定' }));
+  fireEvent.click(screen.getByRole('button', { name: 'その他' })); fireEvent.click(screen.getByRole('menuitem', { name: '設定' }));
   await waitFor(() => expect(document.querySelector('.tut')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
   await waitFor(() => expect(stepId()).toBe('modes'));
@@ -206,7 +211,7 @@ it('読み込みに失敗したら既存のエラー表示を優先して案内�
   session.doc = null;
   session.error = '編集データを読み込めません';
   const view = render(<NativeWorkspace projectId="tut" />);
-  fireEvent.click(screen.getByRole('button', { name: '使い方（ヘルプ）' }));
+  fireEvent.click(screen.getByRole('button', { name: 'その他' })); fireEvent.click(screen.getByRole('menuitem', { name: '使い方（ヘルプ）' }));
   fireEvent.click(await screen.findByRole('button', { name: /もう一度最初から見る/ }));
   await waitFor(() => expect(document.querySelector('[data-testid="help-dialog"]')).toBeNull());
   // welcome（場面 any）も、エラー表示の上には暗幕と吹き出しを出さない。
@@ -266,7 +271,7 @@ it('案内の表示中に外部変更を再読み込みすると、同じ作品�
     .toEqual({ projectId: 'tut', stepId: 'ai-work' }));
 });
 
-it('書き出しの案内はチュートリアル中・表示枠を使った後は出さない', async () => {
+it('書き出しの案内はチュートリアル中・AI の準備中・表示枠を使った後は出さない', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok:true, json:async () => ({
     status:'unchanged', tutorialEnabled:true, edition:'free', autoSaveDefaultEnabled:false,
   }) })));
@@ -277,6 +282,12 @@ it('書き出しの案内はチュートリアル中・表示枠を使った後�
   expect(claim).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'あとで'}));
   await waitFor(() => expect(stepId()).toBeNull());
+  const setup = document.createElement('div');
+  setup.className = 'ai-setup-dialog';
+  document.body.append(setup);
+  expect(session.claimExportOffer?.()).toBe(false);
+  expect(claim).not.toHaveBeenCalled();
+  setup.remove();
   expect(session.claimExportOffer?.()).toBe(true);
   expect(session.claimExportOffer?.()).toBe(false);
 });

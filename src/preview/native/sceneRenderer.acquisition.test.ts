@@ -8,7 +8,7 @@ import {DEFAULT_MAIN_LAYOUT} from '../../core/mainLayout';
 import type {AcquiredFrame} from './mp4FrameSource';
 
 const gpu=vi.hoisted(()=>({render:vi.fn()}));
-vi.mock('./compositor',()=>({NativeCompositor:class {render=gpu.render;dispose(){}}}));
+vi.mock('./compositor',()=>({NativeCompositor:class {maxStillDimension=1024;render=gpu.render;dispose(){}}}));
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 const gate=()=>{let resolve!:(value:AcquiredFrame)=>void,reject!:(error:unknown)=>void;const promise=new Promise<AcquiredFrame>((yes,no)=>{resolve=yes;reject=no;});void promise.catch(()=>{});return {promise,resolve,reject};};
 const frame=()=>({frame:{close:vi.fn(),displayWidth:320,displayHeight:180,visibleRect:{x:0,y:0,width:320,height:180}} as unknown as VideoFrame,identity:{sample:0,pts:r(0),duration:r(1,30)}});
@@ -109,4 +109,60 @@ it('passes the grade of both main and inserted video to the compositor without l
     expect(layers.map(layer=>layer.source)).toEqual(frames.map(value=>value.frame));
     for(const value of frames)expect(value.frame.close).toHaveBeenCalledTimes(1);
   } finally {renderer.dispose();mount.remove();}
+});
+
+it.each([320, 20480])('renders still-image curves and the LUT within GPU limits (width %i)', async (width) => {
+  const doc = documentFixture();
+  doc.assets = [{id:'still',kind:'image',name:'still.png',file:'still.png',fingerprint:'still',streams:[]},
+    {id:'lut',kind:'lut',name:'swizzle.cube',file:'swizzle.cube',fingerprint:'lut',streams:[]}];
+  const grade = {brightness:0,contrast:0,saturation:0,temperature:0, curves:{red:[{x:0,y:10},{x:100,y:90}]}};
+  doc.clips = [{...doc.clips[0]!, content:{kind:'image',assetId:'still'}, visual:{
+    ...doc.clips[0]!.visual!, colorGrade:grade, look:{grade:{brightness:15,contrast:0,saturation:0,temperature:0},
+      blur:2,edge:{width:3,color:'#0088ff'},shadow:{x:2,y:3,blur:1,color:'#000000'}},blendMode:'screen', lut:{assetId:'lut', intensity:.5}}}];
+  const decode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'decode');
+  Object.defineProperty(HTMLImageElement.prototype,'decode',{configurable:true,value:async()=>{}});
+  vi.spyOn(HTMLImageElement.prototype,'naturalWidth','get').mockReturnValue(width);
+  vi.spyOn(HTMLImageElement.prototype,'naturalHeight','get').mockReturnValue(180);
+  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/png;base64,AAAA');
+  vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(done=>done(new Blob([new Uint8Array(3)],{type:'image/png'})));
+  const create = vi.fn((_blob:Blob)=>'blob:graded-still');
+  vi.stubGlobal('URL',class extends URL {static createObjectURL=create;static revokeObjectURL=vi.fn();});
+  const fetcher = vi.fn(async()=>new Response('LUT_3D_SIZE 2\n' + Array(8).fill('0 1 0').join('\n')));
+  vi.stubGlobal('fetch',fetcher);
+  const host = document.createElement('div'), renderer = new NativeSceneRenderer(host,'still');
+  try {
+    const plan = new ScenePlan(doc);
+    await renderer.render(plan,0);
+    await renderer.render(plan,1);
+    expect(gpu.render).toHaveBeenCalledTimes(1);
+    expect(gpu.render.mock.calls[0]![0][0]).toMatchObject({width:Math.min(width,1024),height:width===320?180:9,source:expect.any(width===320?HTMLImageElement:HTMLCanvasElement),grade:{...grade,brightness:15},lut:{intensity:.5}});
+    const layer=host.firstElementChild!.shadowRoot!.querySelector<HTMLElement>('[data-native-clip]')!;
+    expect(layer.style.mixBlendMode).toBe('screen');
+    expect(layer.querySelector('img')!.getAttribute('src')).toBe('blob:graded-still');
+    const blob=create.mock.calls[0]![0];
+    const content=await new Promise<string>((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(String(reader.result));
+      reader.onerror=()=>reject(reader.error);
+      if(width===320)reader.readAsDataURL(blob);else reader.readAsText(blob);
+    });
+    if (width === 320) expect(content).toBe('data:image/png;base64,AAAA');
+    else {
+      expect(blob.type).toBe('image/svg+xml');
+      expect(content).toContain('width="20480" height="180"');
+      expect(content).toContain('data:image/png;base64,AAAA');
+      expect(gpu.render.mock.calls[0]![0][0].source).toMatchObject({width:1024,height:9});
+    }
+    expect(layer.querySelector('feColorMatrix')).toBeNull();
+    expect(layer.querySelector('feGaussianBlur')?.getAttribute('in')).toBe('SourceGraphic');
+    expect(layer.querySelector('feMorphology')?.getAttribute('in')).toBe('SourceAlpha');
+    expect(layer.innerHTML).toContain('drop-shadow');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await renderer.render(plan,1,true);
+    expect(gpu.render.mock.calls[1]![0][0].lut).toBeUndefined();
+  } finally {
+    renderer.dispose();
+    if (decode) Object.defineProperty(HTMLImageElement.prototype,'decode',decode);
+    else Reflect.deleteProperty(HTMLImageElement.prototype,'decode');
+  }
 });

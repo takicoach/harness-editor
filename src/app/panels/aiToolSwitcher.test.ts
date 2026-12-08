@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { usableTools, pickInitialTool, toolButtonState, toolButtonHint, type ToolInfo } from './aiToolSwitcher';
+import { usableTools, pickInitialTool, toolButtonState, toolButtonHint, MANUAL_INSTALL_URLS, type ToolInfo } from './aiToolSwitcher';
+import type { AiToolId } from '../../shared/aiToolId';
 
-const t = (id: 'claude' | 'codex', over: Partial<ToolInfo> = {}): ToolInfo => ({
-  id, label: id === 'claude' ? 'Claude' : 'Codex',
+const LABEL: Record<AiToolId, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+const PATH: Record<AiToolId, string> = { claude: '/Users/x/.local/bin/claude', codex: '/opt/homebrew/bin/codex', antigravity: '/Users/x/.local/bin/agy' };
+const t = (id: AiToolId, over: Partial<ToolInfo> = {}): ToolInfo => ({
+  id, label: LABEL[id],
   installed: true, versionOk: true, installable: id === 'claude',
-  path: id === 'claude' ? '/Users/x/.local/bin/claude' : '/opt/homebrew/bin/codex',
+  path: PATH[id],
   source: 'path', status: 'ready', ...over,
 });
 
@@ -36,6 +39,16 @@ describe('toolButtonHint', () => {
   it('自動導入できないものは手順リンクの案内', () => {
     expect(toolButtonHint(t('codex', { installed: false, path: null, source: null, status: 'missing' }))).toBe('未導入です。導入手順を見る');
   });
+  it('自動導入できず手順の URL も無い Antigravity は、リンクを出さず公式の手順で入れるよう文で案内する', () => {
+    expect(MANUAL_INSTALL_URLS.antigravity).toBeUndefined();
+    const missing = t('antigravity', { installed: false, installable: false, path: null, source: null, status: 'missing' });
+    expect(toolButtonState(missing)).toBe('manual');
+    expect(toolButtonHint(missing)).toBe('未導入です。Antigravity の公式の手順で入れてください');
+  });
+  it('Antigravity が入っていれば ready で、見つかった場所を出す', () => {
+    expect(toolButtonState(t('antigravity'))).toBe('ready');
+    expect(toolButtonHint(t('antigravity'))).toBe('見つかった場所: /Users/x/.local/bin/agy');
+  });
   it('版が古いときは場所と一緒に出す', () => {
     expect(toolButtonHint(t('codex', { versionOk: false, status: 'outdated' }))).toBe('版が古いです（/opt/homebrew/bin/codex）');
   });
@@ -50,6 +63,11 @@ describe('usableTools / pickInitialTool', () => {
   });
   it('1 つも使えなければ null', () => {
     expect(pickInitialTool([t('claude', { installed: false }), t('codex', { installed: false })], 'claude')).toBeNull();
+  });
+  it('保存値が antigravity で使えるなら選ぶ。3 つ並んでも既定の並びの先頭は claude', () => {
+    expect(pickInitialTool([t('claude'), t('codex'), t('antigravity')], 'antigravity')).toBe('antigravity');
+    expect(pickInitialTool([t('claude'), t('codex'), t('antigravity')], null)).toBe('claude');
+    expect(pickInitialTool([t('claude', { installed: false }), t('codex', { installed: false }), t('antigravity')], 'claude')).toBe('antigravity');
   });
   it('不正な保存値でも落ちない', () => {
     for (const bad of ['gemini', '', 'CLAUDE', '{}', null]) expect(pickInitialTool([t('claude'), t('codex')], bad)).toBe('claude');

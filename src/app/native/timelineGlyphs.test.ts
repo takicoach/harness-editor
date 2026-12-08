@@ -5,20 +5,20 @@ import {join} from 'node:path';
 import {createElement} from 'react';
 import {cleanup,render,within} from '@testing-library/react';
 import {NativeTimeline} from './NativeTimeline';
+import {ICON_NAMES} from '../Icon';
 import type {SequenceDocument} from '../../core/sequence/model';
 import {rational as r} from '../../core/sequence/time';
 import {applySequenceCommand} from '../../core/sequence/commands';
 
 const timeline=readFileSync(join(__dirname,'NativeTimeline.tsx'),'utf8');
-const icon=readFileSync(join(__dirname,'..','Icon.tsx'),'utf8');
 
 it('タイムラインに ◆ と ↔ の文字グリフが無い（F11）',()=>{
   expect(timeline).not.toContain('◆');
   expect(timeline).not.toContain('↔');
 });
 it('Icon に link と fade-handle がある',()=>{
-  expect(icon).toMatch(/\|\s*'link'/);
-  expect(icon).toMatch(/\|\s*'fade-handle'/);
+  expect(ICON_NAMES).toContain('link');
+  expect(ICON_NAMES).toContain('fade-handle');
 });
 
 beforeEach(()=>{

@@ -11,6 +11,10 @@ describe('動画・サムネの画面の状況', () => {
   it('素材の要約', () => {
     expect(materialsSummary(document)).toBe('素材 3 件（映像・音声 2、画像 1）・クリップ 2 件');
   });
+  it('素材の要約は、作った時点で入るテロップスタイルの部品を数えない', () => {
+    const withStyles = { ...document, assets: [...document.assets, { id: 's1', kind: 'component' }, { id: 's2', kind: 'component' }] } as unknown as SequenceDocument;
+    expect(materialsSummary(withStyles)).toBe('素材 3 件（映像・音声 2、画像 1）・クリップ 2 件');
+  });
   it('動画: 編集画面の sessionId・再生位置（秒・小数 1 桁）・選択', () => {
     expect(nativeAiScreen(base)).toEqual({ projectId: 'lesson-1010', projectName: '10月の講義', mode: 'video',
       target: { kind: 'video', editorSessionId: 'window-1' }, playheadSec: 2.5, selection: ['c1'], materials: '素材 3 件（映像・音声 2、画像 1）・クリップ 2 件' });

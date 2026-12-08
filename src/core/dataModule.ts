@@ -43,7 +43,32 @@ export function evalDataModule(
   });
 
   vm.runInContext(js, context, { timeout: 1000 });
-  return moduleObj.exports;
+  return toHostRealm(moduleObj.exports) as Record<string, unknown>;
+}
+
+/**
+ * vm の中で作られた配列・オブジェクトは別レルムのもの（Array / Object.prototype が違う）。
+ * そのまま渡すと新形式の検査（sequence/validate.ts）が「通常のJSONオブジェクトではない」と弾き、
+ * 手で動かした字幕（position: {x, y}）を持つ旧案件を変換できなかった（2026-10-13）。
+ * こちら側の配列・素のオブジェクトへ写し直す。値（NaN・関数・穴・共有参照）は変えない。
+ */
+function toHostRealm(value: unknown, seen = new Map<object, unknown>()): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  if (Array.isArray(value)) {
+    const copy: unknown[] = new Array(value.length);
+    seen.set(value, copy);
+    for (const key of Object.keys(value)) copy[Number(key)] = toHostRealm(value[Number(key)], seen);
+    return copy;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  // 素のオブジェクトの prototype は（どのレルムでも）その Object.prototype で、その先は null。
+  if (prototype !== null && Object.getPrototypeOf(prototype) !== null) return value;
+  const copy: Record<string, unknown> = prototype === null ? Object.create(null) : {};
+  seen.set(value, copy);
+  // 代入ではなく定義する（`__proto__` という名前の項目で写しの prototype が変わらないように）。
+  for (const [key, child] of Object.entries(value)) Object.defineProperty(copy, key, { value: toHostRealm(child, seen), enumerable: true, writable: true, configurable: true });
+  return copy;
 }
 
 /**

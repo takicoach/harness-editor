@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import type { InstructionDelivery } from '../shared/instructionDelivery';
 import type {
   InstructionContext,
   InstructionInput,
@@ -19,57 +20,32 @@ export interface EnqueueInput {
   context: InstructionContext;
 }
 
-/** 専属在席（そのプロジェクト指定の poll/報告）の鮮度（ms）。既存 isAgentConnected の graceMs と同値。 */
-export const DEDICATED_GRACE_MS = 180_000;
-
-// The client abort and the matching Node socket close are not observed atomically. A short grace
-// before a signalled long-poll claims new work lets the close win without visible UI latency.
-const ABORT_PROPAGATION_GRACE_MS = 25;
-
-/** AI エージェント（MCP 消費者）の在席シグナル。 */
-export interface AgentStatus {
-  /** グローバル待機（フィルタなし takeOrWait）でブロック待機中の消費者数（従来通り）。 */
-  waiting: number;
-  /** 最後にグローバル poll（フィルタなし takeOrWait）が呼ばれた時刻（ms）。専属 poll は含めない。一度も無ければ null。 */
-  lastPollAt: number | null;
-  /** グローバル経由で processing のまま報告待ちのレコードがあるか（エージェントが編集作業中）。 */
-  processing: boolean;
-  /** agentStatus(projectId) 指定時のみ付与。その動画の専属在席（poll または報告）が新鮮か。 */
-  dedicated?: { connected: boolean };
-}
-
 /** 受け箱の公開 API。 */
 export interface InstructionInbox {
-  enqueue(input: EnqueueInput): InstructionRecord;
   /**
-   * 画面のボタンの依頼を「送信待ち」で記録する（AI タブの入力欄に貼る用・get_next_instruction では配らない）。
+   * 画面のボタンの依頼を「送信待ち」で記録する（AI タブの入力欄に貼る用）。
    * 同じ requestId は作り直さず created=false で返す（貼り直さないため）。
    */
-  enqueuePasted(input: EnqueueInput): { record: InstructionRecord; created: boolean };
+  enqueuePasted(input: EnqueueInput, opts?: { waiting?: boolean }): { record: InstructionRecord; created: boolean };
+  /**
+   * 届ける前に待っている（まだ入力欄に入れていない）ボタンの依頼を、古い順に返す（設計 3.3。opts.waiting で作った記録）。
+   * 待っている依頼は入力欄に無いので、送信待ちの貼り付け（pendingPasted）・Enter での作業中・取り下げの対象にしない。
+   */
+  waitingPasted(): InstructionRecord[];
+  /** 送信待ちの依頼の届け方の状態を変える（待っている理由・入力欄に入れた）。変わった時だけ知らせる。送信待ちでなければ null。 */
+  setDelivery(id: string, delivery: InstructionDelivery): InstructionRecord | null;
   /** 端末で送信（Enter）された。送信待ちの貼り付けの依頼を作業中にする。 */
   markPastedSubmitted(): InstructionRecord[];
   /** 送信待ち（貼ったまま）のボタンの依頼の案件。Enter がその依頼の送信かを見分けるのに使う。 */
   pendingPastedProjectIds(): string[];
   /** 送信待ちのボタンの依頼（番号・案件・本文の文字数）。貼った依頼を消してから打ったかを見分けるのに使う。 */
   pendingPasted(): Array<{ id: string; projectId: string; textLength: number }>;
+  /** 作業中（processing）の依頼の案件（編集指示の送り方の条件 4: ほかの案件の依頼が作業中でない）。 */
+  processingProjectIds(): string[];
   /** AI が終了した。貼り付けの依頼を失敗にする（送信待ちは「送られませんでした」・作業中は「結果不明」）。 */
   failPasted(): InstructionRecord[];
   /** 別の案件の画面で手で打った依頼が送られた。送信待ちの貼り付けの依頼を「送られなかった」扱いで失敗にする。 */
   supersedePasted(): InstructionRecord[];
-  /**
-   * pending を processing にして返す。無ければ null。
-   * filter.projectId 指定時はそのプロジェクトの pending のみ対象（専属モード）。
-   * 同一プロジェクトは processing が 1 件でもあれば以降の pending を配送しない（直列配送）。
-   * フィルタなし取得では、専属在席が新鮮なプロジェクトの pending をスキップし（専属優先）、
-   * グローバル経由の processing が maxGlobalParallel 以上なら null を返す（上限）。
-   */
-  takeNext(filter?: { projectId?: string }): InstructionRecord | null;
-  /**
-   * pending があれば即返す。無ければ waitMs まで待つ。
-   * projectId 指定時は専属モード（在席は専属としてのみ記録・専属 waker として起床）、
-   * 未指定はグローバルモード（従来通り・在席カウンタ waiting/lastPollAt を更新）。
-   */
-  takeOrWait(waitMs: number, projectId?: string, signal?: AbortSignal): Promise<InstructionRecord | null>;
   /** processing → done/failed のみ受理して更新する。それ以外の遷移は拒否して null。 */
   updateStatus(id: string, status: InstructionStatus, reply?: string | null): InstructionRecord | null;
   /** processing のレコードを手動で打ち切る（failed・reply「手動で打ち切られました」）。processing 以外は null。 */
@@ -86,16 +62,14 @@ export interface InstructionInbox {
   /**
    * そのプロジェクトの pending を一括で failed（`PROJECT_NOT_FOUND_REPLY`）にする。失効件数を返す。
    * プロジェクト削除が通った直後に呼ぶ: pending は「まだ誰も取っていない」ので削除は止めないが、
-   * 失効させずに残すと直後の poll が takeNext で processing にして消えたパスへ配送してしまう
-   * （エージェントが不在のディレクトリで作業を始める）。さらにその stale な processing は
-   * hasProcessing を真にし続けるため、復元後にもう一度削除しようとしても busy で弾かれる。
+   * 失効させずに残すと、貼ったままの依頼が後の Enter で作業中になり、消えたパスへの作業として
+   * 報告を待ち続ける。さらにその stale な processing は hasProcessing を真にし続けるため、
+   * 復元後にもう一度削除しようとしても busy で弾かれる。
    * 文言と規約は起動時復元（attachPersistence の projectDir 解決不能な pending）と同一。
    */
   failPendingFor(projectId: string): number;
-  /** レコード変化（enqueue / updateStatus）を購読する。SSE 用。解除関数を返す。 */
+  /** レコード変化（enqueuePasted / updateStatus）を購読する。SSE 用。解除関数を返す。 */
   subscribe(listener: (record: InstructionRecord) => void): () => void;
-  /** エージェント在席シグナルを返す（/api/agent-status 用）。projectId 指定時は dedicated も付与。 */
-  agentStatus(projectId?: string): AgentStatus;
   /**
    * 同期単一 writer による永続化を有効にする（`.sme-inbox.json` への保存/復元）。
    * pidfile ロックが取れなければ `{ persisted: false }` を返し、以降メモリのみで動作する
@@ -122,7 +96,7 @@ export const PASTE_UNSENT_REPLY = 'AI が終了したため、この依頼は送
 /** 貼ったまま、別の案件の画面で手で打った依頼が送られた時に、送信待ちの依頼へ付ける返答。 */
 export const PASTE_SUPERSEDED_REPLY = '別の案件の画面で依頼が送られたため、この依頼は送られなかった扱いにしました。必要ならもう一度押してください';
 export const PASTE_UNKNOWN_REPLY = '結果不明: 作業中に AI が終了しました。画面で結果を確かめてから、必要なら頼み直してください';
-/** report_instruction_status の id。依頼文の「（依頼 #12）」から返された #12・12 も inst-12 として扱う。 */
+/** harness-editor report の id。依頼文の「（依頼 #12）」から返された #12・12 も inst-12 として扱う。 */
 export function normalizeInstructionId(id: string): string {
   const number = /^#?(\d+)$/.exec(id.trim())?.[1];
   return number === undefined ? id.trim() : `inst-${number}`;
@@ -131,43 +105,15 @@ export function normalizeInstructionId(id: string): string {
 /** 対象プロジェクトが存在しない pending レコードへ付ける返答（起動時復元・削除直後で共通）。 */
 export const PROJECT_NOT_FOUND_REPLY = '対象プロジェクトが見つかりません';
 
-/**
- * 在席シグナルから「接続中」を判定する純関数。
- * - waiting > 0: ロングポーリングでブロック中＝確実に接続中。
- * - processing: 指示を取り出して編集作業中（この間はポーリングが止まる）。
- * - lastPollAt が graceMs 以内: ポーリングの谷間（done 報告→次の取得の間など）。
- */
-export function isAgentConnected(
-  status: AgentStatus,
-  now: number,
-  graceMs = 180_000,
-): boolean {
-  if (status.waiting > 0 || status.processing) return true;
-  return status.lastPollAt !== null && now - status.lastPollAt < graceMs;
-}
-
-export function createInstructionInbox(opts?: {
-  maxGlobalParallel?: number;
-  now?: () => number;
-}): InstructionInbox {
+export function createInstructionInbox(opts?: { now?: () => number }): InstructionInbox {
   const now = opts?.now ?? Date.now;
-  const maxGlobalParallel =
-    opts?.maxGlobalParallel ??
-    Math.max(1, Number.parseInt(process.env.SME_MAX_PARALLEL_INSTRUCTIONS ?? '', 10) || 3);
 
   // 挿入順を保つ Map（メモリ保持・再起動で消える）。
   const records = new Map<string, InstructionRecord>();
-  // 内部 claim 情報（公開レコードには載せない）。どちらの経路で取得されたか。
+  // 内部 claim 情報（公開レコードには載せない）。新しい記録はどれも貼り付け（paste）。古い保存の待機役の印は読み取りだけ残る。
   const claims = new Map<string, { takenVia: TakenVia }>();
-  // 専属在席: projectId → 最後の専属 poll / 専属レコード報告の時刻。
-  const dedicatedSeenAt = new Map<string, number>();
   const listeners = new Set<(record: InstructionRecord) => void>();
-  // takeOrWait の待機者。projectId 指定は専属 waker、未指定はグローバル waker。
-  const wakers = new Set<{ projectId?: string; fn: () => void }>();
   let seq = 0;
-  // グローバル在席シグナル（フィルタなし takeOrWait のみ更新。AI タブの接続表示用）。
-  let globalLastPollAt: number | null = null;
-  let globalWaiting = 0;
 
   function emit(record: InstructionRecord): void {
     for (const l of listeners) l(record);
@@ -189,7 +135,7 @@ export function createInstructionInbox(opts?: {
 
   // enqueue 経路: 保存失敗を呼び出し元へ伝える必要があるため throw させる。
   let persistOrThrow: () => void = () => {};
-  // takeNext/updateStatus 経路: 保存失敗があっても処理は止めない（警告ログのみ）。
+  // 状態の更新の経路: 保存失敗があっても処理は止めない（警告ログのみ）。
   let persistBestEffort: () => void = () => {};
 
   function processingProjects(): Set<string> {
@@ -198,34 +144,11 @@ export function createInstructionInbox(opts?: {
     return s;
   }
 
-  function dedicatedFresh(projectId: string): boolean {
-    const seen = dedicatedSeenAt.get(projectId);
-    if (seen !== undefined && now() - seen < DEDICATED_GRACE_MS) return true;
-    // 専属経由の processing が残っている間も在席扱い。
-    for (const r of records.values()) {
-      if (r.status === 'processing' && r.projectId === projectId && claims.get(r.id)?.takenVia === 'dedicated') {
-        return true;
-      }
-    }
-    return false;
-  }
+  /** 届ける前に受け箱で待っている（入力欄にはまだ無い）依頼か。 */
+  const isWaiting = (record: InstructionRecord): boolean => record.delivery?.state === 'waiting';
 
-  function globalInFlight(): number {
-    let n = 0;
-    for (const r of records.values()) {
-      if (r.status === 'processing' && claims.get(r.id)?.takenVia === 'global') n++;
-    }
-    return n;
-  }
-
-  function wake(projectId: string): void {
-    // 専属 waker（該当プロジェクト）→ グローバル waker の順で起こす。
-    for (const w of [...wakers]) if (w.projectId === projectId) w.fn();
-    for (const w of [...wakers]) if (w.projectId === undefined) w.fn();
-  }
-
-  /** enqueue と enqueuePasted の共通部分。takenVia を付けた依頼は、wake する前に claim を置く（配られないように）。 */
-  function add(input: EnqueueInput, takenVia?: TakenVia): { record: InstructionRecord; created: boolean } {
+  /** 貼り付けの依頼を記録する。同じ requestId は作り直さない（画面の再送で二重に貼らないため）。 */
+  function add(input: EnqueueInput, waiting: boolean): { record: InstructionRecord; created: boolean } {
     const timestamp = now();
     if (input.requestId !== undefined) {
       const existing = [...records.values()].find(record => record.requestId === input.requestId);
@@ -255,20 +178,20 @@ export function createInstructionInbox(opts?: {
       reply: null,
       createdAt: timestamp,
       updatedAt: timestamp,
+      ...(waiting ? { delivery: { state: 'waiting' as const, reason: null, submitted: false } } : {}),
     };
     records.set(id, record);
-    if (takenVia !== undefined) claims.set(id, { takenVia });
+    claims.set(id, { takenVia: 'paste' });
     try {
       persistOrThrow();
     } catch (err) {
-      // 保存に失敗した指示は受付自体を取り消す。メモリに残すと 500 を返したのに
-      // ポーリング中のエージェントが取得・実行してしまう（seq のギャップは無害）。
+      // 保存に失敗した指示は受付自体を取り消す。メモリに残すと失敗を返したのに
+      // 貼り付けの記録だけが残り、AI の報告を待ち続けてしまう（seq のギャップは無害）。
       records.delete(id);
       claims.delete(id);
       throw err;
     }
     emit(record);
-    wake(record.projectId);
     return { record, created: true };
   }
   /** 貼り付けの依頼を状態ごとに失敗・作業中へ移す共通部分。 */
@@ -287,117 +210,42 @@ export function createInstructionInbox(opts?: {
   }
 
   const inbox: InstructionInbox = {
-    enqueue(input) {
-      return add(input).record;
+    enqueuePasted(input, opts) {
+      return add(input, opts?.waiting === true);
     },
-    enqueuePasted(input) {
-      return add(input, 'paste');
+    waitingPasted() {
+      return [...records.values()].filter(r => r.status === 'pending' && claims.get(r.id)?.takenVia === 'paste' && isWaiting(r));
+    },
+    setDelivery(id, delivery) {
+      const record = records.get(id);
+      if (record === undefined || record.status !== 'pending') return null;
+      const before = record.delivery;
+      if (before && before.state === delivery.state && before.reason === delivery.reason && before.submitted === delivery.submitted) return record;
+      record.delivery = { ...delivery };
+      record.updatedAt = now();
+      persistBestEffort();
+      emit(record);
+      return record;
     },
     pendingPastedProjectIds() {
       return inbox.pendingPasted().map(r => r.projectId);
     },
     pendingPasted() {
-      return [...records.values()].filter(r => r.status === 'pending' && claims.get(r.id)?.takenVia === 'paste')
+      return [...records.values()].filter(r => r.status === 'pending' && claims.get(r.id)?.takenVia === 'paste' && !isWaiting(r))
         .map(r => ({ id: r.id, projectId: r.projectId, textLength: [...r.text].length }));
     },
+    processingProjectIds() {
+      return [...processingProjects()];
+    },
     markPastedSubmitted() {
-      return movePasted(record => record.status === 'pending' ? { status: 'processing' } : null);
+      return movePasted(record => record.status === 'pending' && !isWaiting(record) ? { status: 'processing' } : null);
     },
     failPasted() {
       return movePasted(record => record.status === 'pending' ? { status: 'failed', reply: PASTE_UNSENT_REPLY }
         : record.status === 'processing' ? { status: 'failed', reply: PASTE_UNKNOWN_REPLY } : null);
     },
     supersedePasted() {
-      return movePasted(record => record.status === 'pending' ? { status: 'failed', reply: PASTE_SUPERSEDED_REPLY } : null);
-    },
-
-    takeNext(filter) {
-      const busy = processingProjects();
-      if (filter?.projectId === undefined && globalInFlight() >= maxGlobalParallel) return null;
-      for (const record of records.values()) {
-        if (record.status !== 'pending') continue;
-        if (claims.get(record.id)?.takenVia === 'paste') continue; // ボタンの依頼は AI タブの入力欄へ貼る。待機役には配らない
-        if (busy.has(record.projectId)) continue; // 直列配送
-        if (filter?.projectId !== undefined) {
-          if (record.projectId !== filter.projectId) continue;
-        } else if (dedicatedFresh(record.projectId)) {
-          continue; // 専属優先
-        }
-        record.status = 'processing';
-        record.updatedAt = now();
-        claims.set(record.id, { takenVia: filter?.projectId !== undefined ? 'dedicated' : 'global' });
-        persistBestEffort();
-        emit(record);
-        return record;
-      }
-      return null;
-    },
-
-    async takeOrWait(waitMs, projectId, signal) {
-      // A request that is already gone must never claim an immediately available instruction.
-      if (signal?.aborted) return null;
-      if (projectId !== undefined) {
-        dedicatedSeenAt.set(projectId, now());
-      } else {
-        globalLastPollAt = now();
-      }
-      const immediate = inbox.takeNext(projectId !== undefined ? { projectId } : undefined);
-      if (immediate !== null) return immediate;
-      // waitMs 以下0は「待たない」即時ポーリング。在席記録だけ残し、待機者登録はしない
-      // （そうしないと後続の enqueue がこの poll を即座に消費してしまう）。
-      if (waitMs <= 0) return null;
-      if (projectId === undefined) globalWaiting++;
-      return new Promise<InstructionRecord | null>((resolve) => {
-        let settled = false;
-        let wakeScheduled = false;
-        let timedOut = false;
-        let claimTimer: ReturnType<typeof setTimeout> | null = null;
-        const finish = (value: InstructionRecord | null) => {
-          if (settled) return;
-          settled = true;
-          if (projectId === undefined) {
-            globalWaiting--;
-            globalLastPollAt = now();
-          } else {
-            dedicatedSeenAt.set(projectId, now());
-          }
-          wakers.delete(waker);
-          clearTimeout(timer);
-          if (claimTimer !== null) clearTimeout(claimTimer);
-          signal?.removeEventListener('abort', onAbort);
-          resolve(value);
-        };
-        const onAbort = () => finish(null);
-        // enqueue / updateStatus(done|failed) 時に呼ばれる。pending を取れたら resolve。
-        const waker: { projectId?: string; fn: () => void } = {
-          projectId,
-          fn: () => {
-            if (signal?.aborted) { finish(null); return; }
-            if (wakeScheduled) return;
-            wakeScheduled = true;
-            const claim = () => {
-              wakeScheduled = false;
-              if (settled) return;
-              if (signal?.aborted) { finish(null); return; }
-              const next = inbox.takeNext(projectId !== undefined ? { projectId } : undefined);
-              if (next !== null) finish(next);
-              else if (timedOut) finish(null);
-            };
-            if (signal === undefined) claim();
-            else claimTimer = setTimeout(claim, ABORT_PROPAGATION_GRACE_MS);
-          },
-        };
-        const timer = setTimeout(() => {
-          timedOut = true;
-          // An instruction arrived before the deadline. Let its disconnect-grace claim finish,
-          // even though that can extend the response by at most the short grace interval.
-          if (!wakeScheduled) finish(null);
-        }, waitMs);
-        wakers.add(waker);
-        signal?.addEventListener('abort', onAbort, { once: true });
-        // Abort may have happened between the initial check and listener registration.
-        if (signal?.aborted) onAbort();
-      });
+      return movePasted(record => record.status === 'pending' && !isWaiting(record) ? { status: 'failed', reply: PASTE_SUPERSEDED_REPLY } : null);
     },
 
     updateStatus(id, status, reply = null) {
@@ -411,10 +259,8 @@ export function createInstructionInbox(opts?: {
       record.reply = reply;
       record.updatedAt = now();
       claims.delete(id);
-      if (claim?.takenVia === 'dedicated') dedicatedSeenAt.set(record.projectId, now()); // 報告=在席
       persistBestEffort();
       emit(record);
-      wake(record.projectId); // 直列/上限で待たされていた取得を解放
       return record;
     },
 
@@ -430,7 +276,7 @@ export function createInstructionInbox(opts?: {
     },
 
     hasProcessing(projectId) {
-      // 経路（専属/グローバル）は問わない。どちらで取られていても実作業は同じプロジェクトへ及ぶ。
+      // 経路は問わない（古い保存の待機役が取った記録も、実作業は同じプロジェクトへ及ぶ）。
       for (const r of records.values()) {
         if (r.status === 'processing' && r.projectId === projectId) return true;
       }
@@ -458,19 +304,6 @@ export function createInstructionInbox(opts?: {
       return () => {
         listeners.delete(listener);
       };
-    },
-
-    agentStatus(projectId) {
-      let processing = false;
-      for (const r of records.values()) {
-        if (r.status === 'processing' && claims.get(r.id)?.takenVia === 'global') {
-          processing = true;
-          break;
-        }
-      }
-      const base: AgentStatus = { waiting: globalWaiting, lastPollAt: globalLastPollAt, processing };
-      if (projectId !== undefined) base.dedicated = { connected: dedicatedFresh(projectId) };
-      return base;
     },
 
     attachPersistence(filePath, deps) {
@@ -559,7 +392,7 @@ export function createInstructionInbox(opts?: {
   return inbox;
 }
 
-/** アプリ全体で共有する単一の受け箱（plugin.ts / mcp が参照）。 */
+/** アプリ全体で共有する単一の受け箱（plugin.ts・aiPlugin.ts・harness-editor コマンドが参照）。 */
 export const instructionInbox = createInstructionInbox();
 
 const SELECTION_KINDS = ['telop', 'image', 'videoInsert', 'bgm', 'se'] as const;
@@ -568,7 +401,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** POST /api/instructions の本文を構造検証する。クライアント由来の任意 JSON なので必ず通す。 */
+/** 画面のボタンの依頼（POST /api/ai/requests）の本文を構造検証する。クライアント由来の任意 JSON なので必ず通す。 */
 export function validateInstructionInput(body: unknown): InstructionInput {
   if (!isObject(body)) throw new HttpError(400, '指示リクエストの本文が不正です');
   if ((body.requestId !== undefined || body.requestCreatedAt !== undefined)

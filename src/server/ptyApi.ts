@@ -24,7 +24,8 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { isLocalHostHeader } from './localGuard';
 import { ptySessions } from './ptySession';
-import { handleTerminalInput } from './aiTerminalInput';
+import { handleTerminalInput, submitsInput } from './aiTerminalInput';
+import { buttonDelivery } from './aiDelivery';
 
 const TOKEN_TTL_MS = 30_000;
 const MAX_INPUT_CHARS = 8192;
@@ -148,6 +149,8 @@ function attachWriter(ws: WebSocket): void {
       ptySessions.write(msg.data);
       // AI タブの土台: 送信（Enter）の瞬間の主画面の状況を「依頼時点」として残す。
       handleTerminalInput(msg.data);
+      // 利用者の送信で書きかけが無くなる（Codex は端末の依頼が開く）ので、待っている画面のボタンの依頼の理由を確かめ直す（設計 3.3）。
+      if (submitsInput(msg.data)) buttonDelivery.pump();
     } else if (msg.type === 'resize' && typeof msg.cols === 'number' && typeof msg.rows === 'number') {
       ptySessions.resize(msg.cols, msg.rows);
     }

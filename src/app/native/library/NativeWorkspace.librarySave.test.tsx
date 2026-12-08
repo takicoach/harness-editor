@@ -46,7 +46,7 @@ it('shows the library save button only on image/se/bgm rows and saves an se row'
  fireEvent.click(view.getByRole('tab',{name:'素材'}));
  const label=(n:string)=>`${n}を素材置場に保存`;
  // 動画タブ（既定）: 映像付き media と lut には出ない
- await view.findByLabelText('movieを案件から外す');
+ await view.findByLabelText('movieのその他の操作');
  expect(view.queryByLabelText(label('movie'))).toBeNull();expect(view.queryByLabelText(label('grade'))).toBeNull();
  fireEvent.click(await view.findByRole('tab',{name:/画像/}));expect(await view.findByLabelText(label('pic'))).toBeTruthy();
  fireEvent.click(await view.findByRole('tab',{name:/BGM/}));expect(await view.findByLabelText(label('theme'))).toBeTruthy();

@@ -51,9 +51,9 @@ it('does not register a location resolved just after the project was retired',as
  await waitFor(()=>expect(state.resolve).toHaveBeenCalled());view.unmount();await act(async()=>{finish({path:'/old/source.mp4',expectedFingerprint:'a'.repeat(64)});});
  expect(state.reference).not.toHaveBeenCalled();expect(state.upload).not.toHaveBeenCalled();
 });
-// B: 「＋ BGM を追加」「＋ 効果音を追加」は、押したタブの role を取り込み API まで届けなければならない
+// B: 「BGM を追加」「効果音を追加」は、押したタブの role を取り込み API まで届けなければならない
 // （届かないと origin.role が残らず、次に開いた時この素材が分類規則 7 の当て推量へ落ちる）。
-it.each([['BGM','＋ BGM を追加','music'],['効果音','＋ 効果音を追加','effect']] as const)('passes the %s tab role through to the import',async(tab,button,role)=>{
+it.each([['BGM','BGM を追加','music'],['効果音','効果音を追加','effect']] as const)('passes the %s tab role through to the import',async(tab,button,role)=>{
  state.flush.mockResolvedValue(true);
  const view=render(<NativeWorkspace projectId="ownership"/>),file=new File(['media'],'theme.mp3');
  fireEvent.click(view.getByRole('tab',{name:'素材'}));

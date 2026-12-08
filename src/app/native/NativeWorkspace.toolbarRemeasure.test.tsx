@@ -19,7 +19,7 @@ vi.mock('./NativeInspector',()=>({NativeInspector:forwardRef((_props:any,ref)=>{
 // 「選択範囲を戻す」の出入りは本物のタイムライン（カット行）が決める。ここでは同じ通知だけを出す。
 vi.mock('./NativeTimeline',()=>({NativeTimeline:forwardRef(({onRestoreSelection}:any,ref)=>{
   // I-1: NativeTimelineHandle（NativeTimeline.tsx:75）と同形にする。
-  useImperativeHandle(ref,()=>({flush:async()=>true,restoreCut:async()=>true,fitZoom:()=>{}}));
+  useImperativeHandle(ref,()=>({flush:async()=>true,restoreCut:async()=>true,fitZoom:()=>{},revealClipRow:()=>{}}));
   return <button type="button" onClick={()=>onRestoreSelection?.(true)}>カットを選んだことにする</button>;
 })}));
 vi.mock('./NativeScriptPanel',()=>({NativeScriptPanel:forwardRef(()=>null)}));

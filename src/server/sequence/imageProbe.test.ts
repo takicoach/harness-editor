@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageDisplaySize, inspectImageStream, isAnimatedWebp, jpegExifOrientation, readImageHead } from './imageProbe';
+import { imageDisplaySize, inspectImageStream, isAnimatedWebp, jpegExifOrientation, jpegExifOrientationTag, readImageHead } from './imageProbe';
 import { animatedWebpHeader, makeMediaSamples, withExifOrientation, type MediaSamples } from './__fixtures__/mediaSamples';
 
 let samples: MediaSamples;
@@ -63,6 +63,28 @@ describe('JPEG の EXIF の向き（設計 M3c）', () => {
 
     const bytes = Buffer.concat([Buffer.from([0xff, 0xd8]), app0, xmpApp1, exifApp1]);
     expect(jpegExifOrientation(bytes)).toBe(3);
+  });
+});
+
+describe('JPEG の EXIF の向きのタグ（無かった・読めなかったを分ける）', () => {
+  const exifSegment = (tiff: Buffer) => { const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]), header = Buffer.alloc(4); header.writeUInt16BE(0xffe1, 0); header.writeUInt16BE(body.length + 2, 2); return Buffer.concat([header, body]); };
+  const SOS = Buffer.from([0xff, 0xda, 0x00, 0x02]);
+  it('向きを読み、最後まで見て向きのタグが無ければ null', async () => {
+    expect(jpegExifOrientationTag(await readImageHead(samples.exifRotatedJpg))).toBe(6);
+    expect(jpegExifOrientationTag(await readImageHead(samples.landscapeJpg))).toBeNull();
+    expect(jpegExifOrientationTag(withExifOrientation(readFileSync(samples.landscapeJpg), 1))).toBe(1);
+    // Exif はあるが IFD0 に向きのタグが無い（項目 0 個）
+    const noTag = Buffer.alloc(10); noTag.write('MM', 0, 'latin1'); noTag.writeUInt16BE(42, 2); noTag.writeUInt32BE(8, 4); noTag.writeUInt16BE(0, 8);
+    expect(jpegExifOrientationTag(Buffer.concat([Buffer.from([0xff, 0xd8]), exifSegment(noTag), SOS]))).toBeNull();
+  });
+  it('JPEG でない・壊れた見出し・範囲外の値・絵の手前で切れた頭は読めなかった（undefined）', async () => {
+    expect(jpegExifOrientationTag(await readImageHead(samples.landscapePng))).toBeUndefined();
+    expect(jpegExifOrientationTag(withExifOrientation(readFileSync(samples.landscapeJpg), 9))).toBeUndefined();
+    expect(jpegExifOrientationTag(Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00]))).toBeUndefined();
+    const badIfd = Buffer.alloc(8); badIfd.write('MM', 0, 'latin1'); badIfd.writeUInt16BE(42, 2); badIfd.writeUInt32BE(0xfffffff0, 4);
+    expect(jpegExifOrientationTag(Buffer.concat([Buffer.from([0xff, 0xd8]), exifSegment(badIfd), SOS]))).toBeUndefined();
+    const app0 = Buffer.from([0xff, 0xe0, 0x00, 0x04, 0x00, 0x00]);
+    expect(jpegExifOrientationTag(Buffer.concat([Buffer.from([0xff, 0xd8]), app0]))).toBeUndefined();   // 絵の始まり（SOS）まで届いていない
   });
 });
 

@@ -66,7 +66,8 @@ describe('native package boundary', () => {
     const requests = files.flatMap(file => moduleRequests(readFileSync(file, 'utf8'), file)
       .map(specifier => ({ file: relative(ROOT, file), specifier })));
     expect(requests).toEqual([]);
-  });
+  // 全ソースを読む検査。単独で約 3 秒かかり、他の試験と並ぶと既定の 5 秒を超える
+  }, 30_000);
 
   it('the scan catches executable and type requests but keeps compatibility strings', () => {
     const bad = `import {X} from 'remotion'; export {Y} from '@remotion/player';

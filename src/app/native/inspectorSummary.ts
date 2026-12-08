@@ -32,7 +32,7 @@ export function summarizeGroup(group:InspectorGroupId,doc:SequenceDocument,clip:
     }
     case 'motion':{
       if(!clip)return '';
-      const keys=clip.visual?.keyframes?.length??0;
+      const keys=(clip.visual?.keyframes.length??0)+Object.values(clip.visual?.propertyKeyframes??{}).reduce((sum,list)=>sum+(list?.length??0),0);
       return keys?`キーフレーム ${keys}`:'なし';
     }
     case 'time':return clip?`${clip.startFrame} fr · ${clip.durationFrames} fr`:'';

@@ -1,3 +1,4 @@
+import { trackCompatibility } from '../layout/trackCompatibility';
 /**
  * 新画面チュートリアルの DOM 観測。照らす対象が「見えて押せるか」と、ダイアログが開いているかを読む。
  * jsdom では getBoundingClientRect が 0・elementFromPoint が未実装なので、本物の判定は e2e で確かめる。
@@ -54,4 +55,9 @@ export function locateUsableTarget(selector: string, root: ParentNode = document
   const right = Math.max(...rects.map((r) => r.right));
   const bottom = Math.max(...rects.map((r) => r.bottom));
   return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+/** 「受け渡し先の編集ソフトから読み込む」の欄の今の状態（TrackImportSection が data-import-step に出す）。欄が無ければ null。 */
+export function readImportState(root: ParentNode = document): string | null {
+  return root.querySelector(trackCompatibility?.importSelector ?? '[data-tutorial="project-import"]')?.getAttribute('data-import-step') ?? null;
 }

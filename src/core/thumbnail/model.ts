@@ -1,4 +1,4 @@
-import type { ColorGrade } from '../colorGrade';
+import type { ColorGrade, ColorGradeField } from '../colorGrade';
 import { SequenceError } from '../sequence/errors';
 import type { SequenceAsset, ShapeFill, TextAppearance, VisualShadow } from '../sequence/model';
 import type { Rational } from '../sequence/time';
@@ -15,7 +15,7 @@ export const PAGE_NAMES = ['案A', '案B', '案C'] as const;
 
 export interface ThumbnailCanvas { width: number; height: number }
 /** 写真の色調整（-100..100）。ホイールは使わない。 */
-export type ThumbnailColorAdjust = Omit<ColorGrade, 'wheels'>;
+export type ThumbnailColorAdjust = Pick<ColorGrade, ColorGradeField>;
 /** 位置は中心原点の正規化（±1 でキャンバスの端）。scale・rotation・opacity は既存 ClipVisual と同じ意味。 */
 export interface ThumbnailVisual {
   position: { x: number; y: number }; scale: number; rotation: number; opacity: number;

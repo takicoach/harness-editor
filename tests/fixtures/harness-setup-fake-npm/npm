@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// 通し確認（scripts/harness-setup-server-check.ts）用の偽の npm。通信も本物の導入もしない。
+// HARNESS_FAKE_NPM_STATE（JSON のファイル）: { "version": "9.9.9", "help": "good" | "bad", "delayMs": 1500 }
+import { readFileSync, mkdirSync, writeFileSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+const state = JSON.parse(readFileSync(process.env.HARNESS_FAKE_NPM_STATE, 'utf8'));
+const args = process.argv.slice(2);
+const FLAGS = {
+  claude: ['--append-system-prompt', '--strict-mcp-config', '--settings', '--no-chrome'],
+  codex: ['--config'],
+};
+if (args[0] === 'view') { console.log(state.version); process.exit(0); }
+if (args[0] === 'install') {
+  const prefix = args[args.indexOf('--prefix') + 1];
+  const spec = args[args.length - 1];
+  const bin = spec.startsWith('@anthropic-ai/claude-code@') ? 'claude' : spec.startsWith('@openai/codex@') ? 'codex' : null;
+  if (bin === null) { console.error(`偽の npm: 知らないパッケージ ${spec}`); process.exit(1); }
+  const version = spec.slice(spec.lastIndexOf('@') + 1);
+  const flags = state.help === 'bad' ? FLAGS[bin].slice(1) : FLAGS[bin];
+  setTimeout(() => {
+    const dir = join(prefix, 'node_modules', '.bin');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, bin);
+    writeFileSync(file, `#!/bin/sh\ncase "$1" in\n  --version) echo "${version} (fake ${bin})";;\n  --help) echo "Options: ${flags.join(' ')}";;\n  *) echo "fake ${bin}";;\nesac\n`);
+    chmodSync(file, 0o755);
+    console.log(`added 1 package (${spec})`);
+    process.exit(0);
+  }, state.delayMs ?? 1500);
+} else { console.error(`偽の npm: 知らない命令 ${args.join(' ')}`); process.exit(1); }

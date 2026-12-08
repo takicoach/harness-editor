@@ -27,7 +27,7 @@ export async function handleProjectDocumentsApi(req:IncomingMessage,res:ServerRe
     // 受信の前に断れるものは断る（大きな本文を受け切ってから 400 にしない）。
     const rel=documentRelPath(param(url,'path')),dir=await projectDir(root,url);
     assertContentLengthWithin(req,MAX_DOCUMENT_BYTES);
-    const tmpPath=await streamBodyToTempFile(req,uploadDir,MAX_DOCUMENT_BYTES);
+    const tmpPath=await streamBodyToTempFile(req,uploadDir,MAX_DOCUMENT_BYTES,undefined,process.env.HARNESS_DESKTOP_MANAGES_PROJECT_ROOT!=='1');
     try{sendJson(res,200,await saveProjectDocument(dir,rel,tmpPath));}
     finally{await rm(tmpPath,{force:true});}
     return true;

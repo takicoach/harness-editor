@@ -5,7 +5,7 @@ import { join, delimiter } from 'node:path';
 import {
   browseRoots,
   assertPathResponds,
-  assertBrowsablePath,
+  resolveBrowsablePath,
   listDirectory,
   parentOf,
   isBrokenLink,
@@ -28,6 +28,40 @@ function makeTree(): { root: string; cleanup: () => void } {
 }
 
 describe('browseRoots', () => {
+  it('adds desktop-approved places after the fixed roots, without stat on those places', () => {
+    const roots = browseRoots({
+      HARNESS_DESKTOP_MEDIA_ROOTS: JSON.stringify(['/extra', '/home/u', '/', 'relative', '/projects', '/home/u/Movies']),
+      HARNESS_PROJECT_ROOT: '/projects',
+    }, '/home/u', path => {
+      expect(path).not.toBe('/extra');
+      return true;
+    });
+    expect(roots.map(root => root.path)).toEqual(['/Volumes', '/home/u/Desktop', '/home/u/Downloads', '/home/u/Movies', '/extra']);
+    expect(roots.at(-1)).toMatchObject({userAdded: true});
+  });
+
+  it('checks a user-added place without following an outward symlink or reopening a replaced root', async () => {
+    const {root, cleanup} = makeTree();
+    const added = join(root, 'inside'), file = join(added, 'a.mp4'), outside = join(root, 'outside');
+    const roots = browseRoots({HARNESS_DESKTOP_MEDIA_ROOTS: JSON.stringify([added])}, '/home/u', () => false);
+    try {
+      await expect(resolveBrowsablePath(file, roots)).resolves.toBe(file);
+      symlinkSync(join(outside, 'other.mp4'), join(added, 'escape.mp4'));
+      await expect(resolveBrowsablePath(join(added, 'escape.mp4'), roots)).rejects.toMatchObject({status:403});
+      const listed = await listDirectory(added, roots);
+      expect(listed.files.map(file => file.name)).toEqual(['a.mp4', 'b.MOV']);
+      const slow = join(added, 'slow.mp4');
+      await expect(assertPathResponds(slow, roots, {realpath:() => new Promise(() => {}), limitMs:15})).rejects.toMatchObject({status:503});
+      rmSync(added, {recursive:true});
+      symlinkSync(outside, added);
+      await expect(resolveBrowsablePath(join(added, 'other.mp4'), roots)).rejects.toMatchObject({status:403});
+    } finally { cleanup(); }
+  });
+
+  it('distinguishes macOS access denial from missing folders', async () => {
+    const readdir = () => { throw Object.assign(new Error('operation not permitted'), {code:'EPERM'}); };
+    await expect(listDirectory('/denied', [], {readdir})).rejects.toMatchObject({status:403, message:expect.stringContaining('macOS')});
+  });
   it('SME_BROWSE_ROOTS を path.delimiter で分割する（Windows のドライブ文字と衝突しない）', async () => {
     const roots = browseRoots({ SME_BROWSE_ROOTS: ['/a', '/b'].join(delimiter) } as NodeJS.ProcessEnv, '/home/u', () => true);
     expect(roots.map((r) => r.path)).toEqual(['/a', '/b']);
@@ -39,14 +73,14 @@ describe('browseRoots', () => {
   });
 });
 
-describe('assertBrowsablePath', () => {
+describe('resolveBrowsablePath', () => {
   it('起点配下は許可し realpath を返す', async () => {
     const { root, cleanup } = makeTree();
     try {
       const roots = [{ key: 'r', label: 'r', path: join(root, 'inside') }];
-      expect(assertBrowsablePath(join(root, 'inside', 'a.mp4'), roots)).toBe(join(root, 'inside', 'a.mp4'));
+      await expect(resolveBrowsablePath(join(root, 'inside', 'a.mp4'), roots)).resolves.toBe(join(root, 'inside', 'a.mp4'));
       // 起点そのものも許可（一覧を開くため）
-      expect(assertBrowsablePath(join(root, 'inside'), roots)).toBe(join(root, 'inside'));
+      await expect(resolveBrowsablePath(join(root, 'inside'), roots)).resolves.toBe(join(root, 'inside'));
     } finally {
       cleanup();
     }
@@ -56,8 +90,8 @@ describe('assertBrowsablePath', () => {
     const { root, cleanup } = makeTree();
     try {
       const roots = [{ key: 'r', label: 'r', path: join(root, 'inside') }];
-      expect(() => assertBrowsablePath(join(root, 'inside', '..', 'outside', 'other.mp4'), roots))
-        .toThrow(HttpError);
+      await expect(resolveBrowsablePath(join(root, 'inside', '..', 'outside', 'other.mp4'), roots))
+        .rejects.toMatchObject({status:403});
     } finally {
       cleanup();
     }
@@ -68,7 +102,7 @@ describe('assertBrowsablePath', () => {
     try {
       symlinkSync(join(root, 'outside', 'other.mp4'), join(root, 'inside', 'escape.mp4'));
       const roots = [{ key: 'r', label: 'r', path: join(root, 'inside') }];
-      expect(() => assertBrowsablePath(join(root, 'inside', 'escape.mp4'), roots)).toThrow(HttpError);
+      await expect(resolveBrowsablePath(join(root, 'inside', 'escape.mp4'), roots)).rejects.toMatchObject({status:403});
     } finally {
       cleanup();
     }
@@ -76,8 +110,8 @@ describe('assertBrowsablePath', () => {
 
   it('相対パスは 400・存在しないパスは 404', async () => {
     const roots = [{ key: 'r', label: 'r', path: '/tmp' }];
-    expect(() => assertBrowsablePath('relative/path.mp4', roots)).toThrow(/絶対パス/);
-    expect(() => assertBrowsablePath('/tmp/does-not-exist-xyz.mp4', roots)).toThrow(/見つかりません/);
+    await expect(resolveBrowsablePath('relative/path.mp4', roots)).rejects.toMatchObject({status:400, message:expect.stringContaining('絶対パス')});
+    await expect(resolveBrowsablePath('/tmp/does-not-exist-xyz.mp4', roots)).rejects.toMatchObject({status:404, message:expect.stringContaining('見つかりません')});
   });
 });
 

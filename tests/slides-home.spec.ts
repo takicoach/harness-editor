@@ -12,7 +12,7 @@ for (const theme of ['light', 'dark'] as const) {
       const section = page.getByRole('region', { name: 'スライド' });
       await expect(section.getByRole('button', { name: `${existing.id}を開く` })).toBeVisible();
       await slidesShot(page, `b2-home-${theme}`);
-      await section.getByRole('button', { name: '＋ スライドを作る' }).click();
+      await page.getByRole('button', { name: '＋ 新しく作る', exact: true }).click(); await page.getByRole('menuitem', { name: 'スライドを作る', exact: true }).click(); // 入口は 1 つのメニュー（添削 F6）
       await section.getByLabel('スライドの名前').fill(name);
       await section.getByRole('button', { name: '作る', exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`slides=${encodeURIComponent(name)}`));

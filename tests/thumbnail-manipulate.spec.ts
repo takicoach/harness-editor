@@ -26,6 +26,10 @@ test('クリックで選び、ドラッグで動かし（元に戻す 1 回）�
     await page.keyboard.press('ControlOrMeta+KeyZ');
     await expect.poll(async () => (await layers())[0]!.visual.position).toEqual({ x: 0, y: 0 });
     const corner = await canvasToScreen(page, 790, 460);
+    // サーバーが元に戻した直後でも、画面の選択枠はまだ動かした位置に残っていることがある。そこで四隅をつかむと空振りし、
+    // 大きさが 1 のまま残った（全件実行で 1 回。単独・CPU 全負荷 8 回では再現せず）。選択枠が元の位置へ戻ってからつかむ。
+    const outline = page.locator('.native-thumbnail-outline[data-layer-id="box"]');
+    await expect.poll(async () => { const box = await outline.boundingBox(); return box ? Math.max(Math.abs(box.x + box.width - corner.x), Math.abs(box.y + box.height - corner.y)) : Infinity; }).toBeLessThanOrEqual(3);
     await drag(page, corner, { x: corner.x + 150 * corner.scale, y: corner.y + 100 * corner.scale });
     await expect.poll(async () => (await layers())[0]!.visual.scale).toBeGreaterThan(1.5);
     // サーバーに反映された直後は、画面側の「保存中」がまだ残っていて矢印を受けない。応答が届くのを待つ。

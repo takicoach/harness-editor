@@ -1,7 +1,7 @@
 import { statfs } from 'node:fs/promises';
 import type { ScenePlan } from '../../core/sequence/scenePlan';
 import { divideTime, timeNumber } from '../../core/sequence/time';
-import { pcmKey, sequenceSampleCount } from '../../preview/native/audioMixer';
+import { pcmPreparationRate, pcmKey, sequenceSampleCount } from '../../preview/native/audioMixer';
 
 /** 書き出しの音声は 48kHz・2ch・float32（1サンプル 8 バイト）。media.ts の元音声の PCM と exportAudio.ts の混合後の一時ファイルが同じ形。 */
 const PCM_BYTES_PER_SAMPLE = 8;
@@ -18,11 +18,11 @@ export function exportFreeSpaceRequirement(plan: ScenePlan): number {
   for (const clip of plan.audibleClips) {
     const content = clip.content;
     if (content.kind !== 'audio') continue;
-    const key = pcmKey(content.assetId, content.streamIndex, content.rate);
+    const rateForPcm=pcmPreparationRate(content),key=pcmKey(content.assetId,content.streamIndex,rateForPcm);
     if (seen.has(key)) continue;
     seen.add(key);
     const stream = plan.document.assets.find(asset => asset.id === content.assetId)?.streams.find(item => item.kind === 'audio' && item.index === content.streamIndex);
-    if (stream) bytes += Math.ceil(timeNumber(divideTime(stream.duration, content.rate)) * 48000) * PCM_BYTES_PER_SAMPLE;
+    if (stream) bytes += Math.ceil(timeNumber(divideTime(stream.duration, rateForPcm)) * 48000) * PCM_BYTES_PER_SAMPLE;
   }
   return bytes;
 }

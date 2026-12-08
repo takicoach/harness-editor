@@ -4,6 +4,7 @@ import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {NativePreview,type NativePreviewHandle} from './NativePreview';
 import type {SequenceDocument} from '../../core/sequence/model';
+import type {NativeContextMenuItem} from './NativeContextMenu';
 import {rational as r} from '../../core/sequence/time';
 
 const draws=vi.hoisted(()=>({hold:false,frames:[] as number[],release:[] as Array<()=>void>,errors:new Map<number,Error>(),playing:false}));
@@ -25,6 +26,22 @@ vi.mock('../../preview/native/audioTransport',()=>({NativeAudioTransport:class {
 }}));
 const doc:SequenceDocument={schemaVersion:2,id:'frame-step',name:'検証',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:300,
   background:'#000000',assets:[],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};
+
+it('toggles both safe margins in the program monitor only',async()=>{
+  let items:readonly NativeContextMenuItem[]=[];
+  const view=render(<NativePreview projectId="frame-step" document={doc} onFrame={()=>{}} bypassLut={false}
+    programControls={{run:()=>{},keyLabel:()=>null,shortcut:()=>undefined,allowIn:false,allowOut:false,canRemove:false,blocked:false,
+      openContextMenu:(_event,next)=>{items=next;}}}/>);
+  const preview=view.container.querySelector('.native-preview-box')!;
+  const toggle=()=>{
+    fireEvent.contextMenu(preview);
+    act(()=>items.find(item=>item.label==='セーフマージンを表示')!.run());
+  };
+  toggle();
+  expect(view.container.querySelectorAll('.native-safe-area-frame')).toHaveLength(2);
+  toggle();
+  expect(view.container.querySelector('.native-safe-area')).toBeNull();
+});
 beforeEach(()=>{
   vi.stubGlobal('AudioContext',class {sampleRate=48000;async resume(){}async close(){}});
   vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});

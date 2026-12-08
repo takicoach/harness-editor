@@ -2,6 +2,8 @@ import {describe,expect,it} from 'vitest';
 import type {SequenceAsset,SequenceDocument,SequenceClip} from '../../../core/sequence/model';
 import {fixture} from '../../../core/sequence/fixtures';
 import {rational} from '../../../core/sequence/time';
+import {labDocument,withMusic,withV2,withBrollAudio,withoutMain,throughServer} from '../editing/__fixtures__/lab';
+import {checkLockedCommands,lockedSnapshot} from '../editing/trackLock';
 import type {LibraryCatalog,LibraryMedia,LibraryTemplate} from './libraryApi';
 import {buildLibraryPlacement,buildMediaPlacement,findLibraryTarget,MOTION_TRACK_NAME} from './placement';
 
@@ -44,6 +46,16 @@ describe('buildLibraryPlacement',()=>{
     const fadeDoc={...place(fixture(),[{id:'m1',name:MOTION_TRACK_NAME}]),clips:[...fixture().clips,{...clipOn('m1',500,10),content:{kind:'scene-fade'}} as unknown as SequenceClip]};
     expect(addTrack(buildLibraryPlacement(fadeDoc,component,target,10,undefined,ids()))).toBeDefined();
   });
+  it('preserves the name used for motion placement and refuses to give that name to another track',()=>{
+    const doc=place(fixture(),[{id:'motion',name:MOTION_TRACK_NAME},{id:'other',name:'別の段'}]);
+    expect(()=>throughServer(doc,{type:'rename-track',trackId:'motion',name:'自分の名前'})).toThrow(/自動配置/);
+    expect(()=>throughServer(doc,{type:'rename-track',trackId:'other',name:` ${MOTION_TRACK_NAME} `})).toThrow(/予約/);
+    expect(()=>throughServer(doc,{type:'batch',commands:[{type:'add-track',track:{id:'spoof',kind:'visual',name:MOTION_TRACK_NAME,enabled:true}}]})).toThrow(/予約/);
+    const {after}=throughServer(doc,{type:'rename-track',trackId:'other',name:'予備'});
+    const result=buildLibraryPlacement(after,component,{kind:'template',item:tpl},10,undefined,ids());
+    expect(addTrack(result)).toBeUndefined();
+    expect(inserted(result)[0]?.trackId).toBe('motion');
+  });
   it('refuses a template that the component catalog does not list',()=>{
     expect(buildLibraryPlacement(fixture(),component,{kind:'template',item:{...tpl,template:99}},0)).toEqual({error:'このモーションは部品の一覧にありません'});
     expect(buildLibraryPlacement(fixture(),audioAsset(),{kind:'template',item:tpl},0)).toHaveProperty('error');
@@ -74,6 +86,16 @@ describe('buildLibraryPlacement',()=>{
     const doc={...place(fixture(),[{id:'sf',name:'フェード'}]),clips:[...fixture().clips,{...clipOn('sf',0,10),content:{kind:'scene-fade'}} as unknown as SequenceClip]};
     expect(buildLibraryPlacement(doc,imageAsset,{kind:'media',item:media('image')},0,'sf')).toEqual({error:'場面フェードのトラックです。映像または音声のトラックを選んでください。'});
   });
+  it('ロック中の段は使わない: 落とした段がロック中なら別の段、素材の段もロック中を飛ばす（第 3 段 c・U23）。鍵が無ければ今どおり',()=>{
+    const target={kind:'template' as const,item:tpl},doc=place(fixture(),[{id:'free',name:'自分の段'}]);
+    expect(addTrack(buildLibraryPlacement(doc,component,target,10,'free',ids(),new Set(['free'])))?.track.name).toBe(MOTION_TRACK_NAME);
+    expect(inserted(buildLibraryPlacement(doc,component,target,10,'free',ids()))[0]!.trackId).toBe('free');
+    expect(inserted(buildLibraryPlacement(fixture(),audioAsset(),{kind:'media',item:media('se')},0,'a2',ids(),new Set(['a2'])))[0]!.trackId).not.toBe('a2');
+    const free=buildMediaPlacement(fixture(),audioAsset(),400,undefined,{},ids()),skipped=buildMediaPlacement(fixture(),audioAsset(),400,undefined,{locked:new Set([inserted(free)[0]!.trackId])},ids());
+    expect(inserted(free)[0]!.trackId).toBe('a1');
+    expect(inserted(skipped)[0]!.trackId).toBe('a2');
+    expect(inserted(skipped)[0]!.trackId).not.toBe(inserted(free)[0]!.trackId);
+  });
 });
 
 describe('buildMediaPlacement (insertAsset の既存規則)',()=>{
@@ -92,6 +114,46 @@ describe('buildMediaPlacement (insertAsset の既存規則)',()=>{
     expect(at('music')).toMatchObject({role:'music',loop:true,settings:{gainDb:-18}});
     expect(at('effect')).toMatchObject({role:'effect',loop:false,settings:{gainDb:0}});
     expect(at(undefined)).toMatchObject({role:'music',loop:true,settings:{gainDb:0}});
+  });
+});
+
+describe('ロック中の段を使わない配置は共通の検査も通る',()=>{
+  it.each(['media','library'] as const)('%s: 候補段なしでも元の音声段の意図を保ち、未ロック音声段だけを再利用または作成する',source=>{
+    for(const reuse of [false,true]){
+      const doc=withoutMain(labDocument()),locks=new Set(['a1']);
+      if(reuse)doc.tracks.splice(1,0,{id:'a0',kind:'audio',name:'空き音声',enabled:true});
+      const result=source==='media'?buildMediaPlacement(doc,doc.assets[0]!,400,undefined,{locked:locks,targetKind:'audio'},ids())
+        :buildLibraryPlacement(doc,doc.assets[0]!,{kind:'media',item:media('se')},400,undefined,ids(),locks,'audio');
+      const clips=inserted(result);expect(clips).toHaveLength(1);
+      expect(clips[0]!.content.kind).toBe('audio');expect(clips[0]!.linkGroupId).toBeUndefined();
+      if(reuse){expect(clips[0]!.trackId).toBe('a0');expect(addTrack(result)).toBeUndefined();}
+      else expect(addTrack(result)?.track).toMatchObject({id:clips[0]!.trackId,kind:'audio'});
+      if('error' in result)throw new Error(result.error);
+      const command={type:'batch' as const,commands:result.commands};expect(checkLockedCommands(doc,[command],locks)).toBeNull();
+      const applied=throughServer(doc,command);expect(applied.restoredByOneUndo).toBe(true);
+      expect(lockedSnapshot(applied.after,locks)).toEqual(lockedSnapshot(doc,locks));
+      expect(applied.after.tracks.filter(t=>t.kind==='visual')).toEqual(doc.tracks.filter(t=>t.kind==='visual'));
+    }
+  });
+
+  it('音付き映像の原音は既存のロック中の音声段を全て避け、新しい段へリンクして置く',()=>{
+    const doc=withBrollAudio(withoutMain(withV2(withMusic(labDocument())))),locks=new Set(['a1','a2','a3']);
+    const result=buildMediaPlacement(doc,doc.assets[0]!,2500,'v2',{locked:locks},ids());
+    if('error' in result)throw new Error(result.error);
+    const clips=inserted(result),audio=clips.find(c=>c.content.kind==='audio')!;
+    expect(clips[0]!.trackId).toBe('v2');expect(audio.trackId).not.toMatch(/^a[123]$/);
+    expect(addTrack(result)?.track).toMatchObject({id:audio.trackId,kind:'audio'});
+    expect(audio.linkGroupId).toBe(clips[0]!.linkGroupId);
+    const command={type:'batch' as const,commands:result.commands};expect(checkLockedCommands(doc,[command],locks)).toBeNull();
+    const after=throughServer(doc,command);expect(after.restoredByOneUndo).toBe(true);
+    expect(lockedSnapshot(after.after,locks)).toEqual(lockedSnapshot(doc,locks));
+  });
+  it('ロック中のモーション段は再利用しない。既存の開いたモーション段があればそこへ、全てロック中なら新しい段へ',()=>{
+    const target={kind:'template' as const,item:tpl},doc=place(fixture(),[{id:'m1',name:MOTION_TRACK_NAME},{id:'m2',name:MOTION_TRACK_NAME}]);
+    const skipped=buildLibraryPlacement(doc,component,target,10,undefined,ids(),new Set(['m1']));
+    expect(inserted(skipped)[0]!.trackId).toBe('m2');expect(addTrack(skipped)).toBeUndefined();
+    const all=buildLibraryPlacement(doc,component,target,10,undefined,ids(),new Set(['m1','m2']));
+    expect(inserted(all)[0]!.trackId).toBe(addTrack(all)!.track.id);expect(addTrack(all)!.track.name).toBe(MOTION_TRACK_NAME);
   });
 });
 

@@ -15,6 +15,9 @@ import {sequenceContentBytes} from '../../core/sequence/validate';
 import {SequenceError} from '../../core/sequence/errors';
 import {serializeTelopData} from '../../core/telopData';
 import {makeMediaSamples} from './__fixtures__/mediaSamples';
+import {randomUUID} from 'node:crypto';
+import {moveSequenceAssetToTrash,restoreSequenceAssetFromTrash} from './assetTrash';
+import {listTrash} from '../trashStore';
 let mediaRoot:string,coverMp3:string,root:string,project:string,sessions:SequenceService,backfills:LegacyCutBackfills,server:Server|undefined;
 beforeAll(async()=>{mediaRoot=await mkdtemp(join(tmpdir(),'backfill-media-'));const ff=resolveFfmpegBin();if(!ff.ok)throw new Error(ff.message);execFileSync(ff.bin,['-hide_banner','-loglevel','error','-f','lavfi','-i','color=size=32x32:rate=30','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','2','-c:v','libx264','-c:a','aac',join(mediaRoot,'main.mp4')]);coverMp3=makeMediaSamples(mediaRoot).coverMp3;},30_000);
 afterAll(async()=>{await rm(mediaRoot,{recursive:true,force:true});});
@@ -40,6 +43,12 @@ beforeEach(async({task})=>{
   await writeFile(join(project,'src/テロップテンプレート/telopData.ts'),'export const telopData=[];');
   await mkdir(join(project,'public/BGM'));await cp(coverMp3,join(project,'public/BGM/music.mp3'));
   await writeFile(join(project,'src/Bgm/bgmData.ts'),"export const bgmData=[{id:1,file:'music.mp3',startFrame:0,endFrame:45,volume:1,fadeInFrames:0,fadeOutFrames:0}];");
+ }
+ if(task.name.includes('trashed and restored')){
+  // 字幕（旧テロップの部品）があり、旧素材の名前の対応表を持つ移行。効果音は主映像と別の中身にする（同じ中身だと同じ素材になる）。
+  const ff=resolveFfmpegBin();if(!ff.ok)throw new Error(ff.message);await mkdir(join(project,'public/se'));
+  execFileSync(ff.bin,['-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=880:sample_rate=48000','-t','2',join(project,'public/se/effect.wav')]);
+  await writeFile(join(project,'src/SoundEffects/seData.ts'),"export const seData=[{id:2,file:'effect.wav',startFrame:0,endFrame:45,volume:1}];");
  }
  const old=await prepareLegacySequenceSnapshot(project);
  if(task.name.includes('cover-art legacy bindings')){
@@ -167,3 +176,26 @@ it('exposes prepare/adopt through actual HTTP, but never accepts caller supplied
 it('rejects another project, retired sessions and restart-lost plans without saving',async()=>{const o=owner(),plan=await backfills.prepare(project,o),request={...o,executionId:'adopt',planId:plan.planId,planDigest:plan.planDigest};const other=join(root,'other');await mkdir(other);await expect(backfills.adopt(other,request)).rejects.toThrow(/別の編集状態/);await expect(new LegacyCutBackfills(sessions).adopt(project,request)).rejects.toThrow(/期限切れ/);sessions.discard(project,o.sessionId,o.expectedRevision);await expect(backfills.adopt(project,request)).rejects.toThrow(/編集内容/);expect(new SequenceStore(project).load()!.document.cutArchive).toBeUndefined();});
 it('allows fresh preparation after adoption Undo and never reapplies a replayed old plan',async()=>{const o=owner(),plan=await backfills.prepare(project,o),request={...o,executionId:'adopt',planId:plan.planId,planDigest:plan.planDigest};await backfills.adopt(project,request);sessions.execute(project,{...owner(),executionId:'undo',command:{type:'undo'}});const again=await backfills.prepare(project,owner());expect(again.planId).not.toBe(plan.planId);expect((await backfills.adopt(project,request)).replayed).toBe(true);expect(sessions.open(project).document.cutArchive).toBeUndefined();});
 it('does not apply legacy data to native imports or changed source fingerprints',async()=>{const store=new SequenceStore(project),saved=store.load()!;delete saved.document.legacy;saved.document.revision++;store.save({expectedSavedRevision:0,executionId:'native',document:saved.document});await expect(backfills.prepare(project,owner())).rejects.toThrow(/移行元/);});
+it('a migrated SE that was removed, trashed and restored is found again by its content when the old cut history is imported',async()=>{
+ // 移行した効果音を、タイムラインから消して案件から外し（対応表の項目も外れる）、ゴミ箱へ移して戻して登録し直す。
+ // 旧カットの履歴の取り込みは、名前が対応表に無ければ public/ の元ファイルの中身で文書の素材を 1 つ探す（退避路）。
+ const before=sessions.open(project).document,assetId=before.rendering?.staticFiles?.['se/effect.wav'];
+ expect(assetId,'移行した効果音が対応表にある').toBeDefined();
+ const clipIds=before.clips.filter(c=>c.content.kind==='audio'&&c.content.assetId===assetId).map(c=>c.id);
+ expect(clipIds.length).toBeGreaterThan(0);
+ const run=(command:Parameters<SequenceService['execute']>[1]['command'])=>{const s=sessions.open(project);return sessions.execute(project,{sessionId:s.sessionId,expectedRevision:s.document.revision,executionId:randomUUID(),command});};
+ const save=()=>{const s=sessions.open(project);return sessions.save(project,{sessionId:s.sessionId,executionId:randomUUID(),expectedRevision:s.document.revision,expectedSavedRevision:s.savedRevision});};
+ run({type:'delete',clipIds});run({type:'remove-asset',assetId:assetId!});
+ expect(sessions.open(project).document.rendering?.staticFiles?.['se/effect.wav']).toBeUndefined();
+ save();
+ await moveSequenceAssetToTrash(project,sessions,{sessionId:sessions.open(project).sessionId,assetId:assetId!});
+ const [entry]=listTrash(project);expect(entry).toMatchObject({kind:'asset',assetId});
+ const current=sessions.open(project);
+ const {assetId:restored}=await restoreSequenceAssetFromTrash(project,sessions,{sessionId:current.sessionId,expectedRevision:current.document.revision,executionId:randomUUID(),entryId:entry!.id});
+ expect(restored).toBe(assetId);
+ expect(sessions.open(project).document.assets.some(a=>a.id===restored)).toBe(true);save();
+ const o=owner(),plan=await backfills.prepare(project,o);
+ expect(plan.entries.length,'旧カットの区間がある').toBeGreaterThan(0);
+ const state=await backfills.adopt(project,{...o,executionId:'after-trash',planId:plan.planId,planDigest:plan.planDigest});
+ expect(state.document.cutArchive!.entries.flatMap(e=>e.clips).some(c=>c.content.kind==='audio'&&c.content.assetId===assetId),'カットした区間の効果音は戻した素材を指す').toBe(true);
+});

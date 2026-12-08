@@ -21,7 +21,7 @@ export async function matchSequenceReference(input:unknown,roots:BrowseRoot[],pr
  const request=parsed.data;signal?.throwIfAborted();
  const excluded=await realpath(projectRoot).catch(()=>resolve(projectRoot)),allowed:BrowseRoot[]=[];
  let unanswered=false;
- for(const root of roots){signal?.throwIfAborted();try{const path=await watchedFs('realpath',root.path,()=>realpath(root.path),{limitMs:DEFAULT_SCAN_MILLIS});if(!isContained(path,excluded))allowed.push({...root,path});}catch(error){/* disconnected roots cannot yield a candidate; one that does not answer might */if(error instanceof UnresponsiveFileError)unanswered=true;}}
+ for(const root of roots){signal?.throwIfAborted();try{const path=await watchedFs('realpath',root.path,()=>realpath(root.path),{limitMs:DEFAULT_SCAN_MILLIS});if((!root.userAdded||path===root.path)&&!isContained(path,excluded))allowed.push({...root,path});}catch(error){/* disconnected roots cannot yield a candidate; one that does not answer might */if(error instanceof UnresponsiveFileError)unanswered=true;}}
  const found=await findSizeMatches(allowed,request,{...options,exclude:[excluded],extensions:BROWSE_MEDIA_EXTENSIONS,strictPaths:true,signal});
  signal?.throwIfAborted();
  if(found.candidates.length>1)return {matched:false,reason:'ambiguous'};

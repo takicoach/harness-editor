@@ -23,6 +23,16 @@ function pushable():SequenceDocument{
     content:{kind:'video',assetId:'other',streamIndex:0,sourceIn:r(0),rate:r(1)}});
   return doc;
 }
+/** 副映像 [30,270) に、実際に描画できる片側フェードを置く。 */
+function pushableWithFade(startFrame:number):SequenceDocument{
+  const doc=pushable();
+  doc.clips=doc.clips.filter(c=>c.id!=='telop');
+  doc.clips.push({id:'cutaway',name:'副映像',trackId:'v2',startFrame:30,durationFrames:240,
+    clock:{offset:r(0),rate:r(1),duration:r(240)},
+    content:{kind:'video',assetId:'other',streamIndex:0,sourceIn:r(0),rate:r(1)}});
+  doc.transitions=[{id:'t',trackId:'v2',outClipId:'cutaway',kind:'fadeBlack',startFrame,durationFrames:20,edge:'out'}];
+  return doc;
+}
 /** 速度登録のある案件。a2 の music の右に無リンクの尻尾を置く（登録クリップ自身は触らない）。 */
 function speedPushable():SequenceDocument{
   const doc=applySequenceCommand(fixture(),{type:'register-native-speed',groupId:'g1',
@@ -88,18 +98,15 @@ describe('trim の ripple: 押し出し',()=>{
     expect(next.cutArchive).toBeUndefined();
   });
   it('at より後ろの転換は +delta で動く',()=>{
-    const before=pushable();
-    // telop は 30..270。フェードは [240,260) で telop の中に収まる（validate.ts:289）。
-    before.transitions=[{id:'t',trackId:'v2',outClipId:'telop',kind:'fadeBlack',startFrame:240,durationFrames:20,edge:'out'}];
+    const before=pushableWithFade(240);
     const next=applySequenceCommand(before,{type:'trim',clipId:'video',edge:'end',frame:200,ripple:true});
     expect(next.transitions[0]!.startFrame).toBe(290);   // 240 + 50
-    // 導出: 追従先は telop の右片 [200,320)。290..310 はその中に収まる。
+    // 追従先は副映像の右片 [200,320)。移動後のフェード [290,310) はその中に収まる。
     const outClip=next.clips.find(c=>c.id===next.transitions[0]!.outClipId)!;
     expect([outClip.startFrame,clipEnd(outClip)]).toEqual([200,320]);
   });
   it('at をまたぐ転換は TRANSITION_INTERSECTION で文書不変',()=>{
-    const before=pushable();
-    before.transitions=[{id:'t',trackId:'v2',outClipId:'telop',kind:'fadeBlack',startFrame:140,durationFrames:20,edge:'out'}];
+    const before=pushableWithFade(140);
     const snapshot=structuredClone(before);
     expect(()=>applySequenceCommand(before,{type:'trim',clipId:'video',edge:'end',frame:200,ripple:true})).toThrow(/転換/);
     expect(before).toEqual(snapshot);
@@ -303,5 +310,18 @@ describe('固定挿入がある案件の押し出し（§5 v2.4・Codex P2 2 巡
     expect(next.sequenceEndFrame).toBe(17);
     expect(next.insertOwnSpeed).toMatchObject({endFloor:17});
     expect(on(next,'v').map(c=>[c.startFrame,clipEnd(c)])).toEqual([[0,5],[5,12],[12,17]]);
+  });
+});
+describe('scoped push retains existing non-support',()=>{
+  it('unprotected linked overhang still clamps when unrelated BGM is protected',()=>{
+    const before=applySequenceCommand(fixture(),{type:'split',clipIds:['video'],frame:150,linked:false});
+    const command={type:'trim' as const,clipId:'video',edge:'end' as const,frame:200,ripple:true,preserveTrackIds:['a2']};
+    expect(rippleTrimPlan(before,command)).toEqual({kind:'clamp',frame:150,reason:'linked-overhang'});expect(applySequenceCommand(before,command)).toBe(before);
+  });
+  it('protecting unrelated BGM does not bypass fixed-insert-length clamp',()=>{
+    const before=fixedInsertPushable(30);before.tracks.push({id:'bgm',kind:'audio',name:'音楽',enabled:true});
+    const command={type:'trim' as const,clipId:'ov1',edge:'end' as const,frame:12,ripple:true,preserveTrackIds:['bgm']};
+    expect(rippleTrimPlan(before,command)).toEqual({kind:'clamp',frame:10,reason:'fixed-insert-length'});
+    expect(applySequenceCommand(before,command)).toBe(before);
   });
 });

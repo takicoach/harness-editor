@@ -2,7 +2,7 @@ import {describe,expect,it} from 'vitest';
 import {applySequenceCommand} from './commands';
 import type {SequenceDocument,SequenceClip} from './model';
 import {inspectNativeSourceGaps} from './sourceGapRecovery';
-import {rational as r,type Rational} from './time';
+import {compareTime,rational as r,type Rational} from './time';
 import {parseSequence,serializeSequence} from './validate';
 
 function base():SequenceDocument {
@@ -142,5 +142,118 @@ describe('declared native source gaps (not historical cut attribution)',()=>{
  });
  it('requires explicit owner choice if the adjacent surviving material was moved to another track',()=>{
   const d=middle();d.clips.find(c=>c.id==='video-1')!.trackId='other-video';expect(inspect(d).candidates[0]!.requiresOwnerChoice).toBe(true);
+ });
+ it('keeps only the part of a tail that no other flow of the same source uses (§3.3)',()=>{
+  const d=keepVideo(pieces([[0,0,90]]));d.clips[0]!.continuationGroupId='flow-a';
+  // 流れ B は素材 5-6 秒だけを窓に持つ差し込み（頭・尻なし）
+  d.clips.push({...structuredClone(d.clips[0]!),id:'inserted',continuationGroupId:'flow-b',startFrame:90,durationFrames:30,clock:{offset:r(0),rate:r(1),duration:r(30)},content:{kind:'video',assetId:'media',streamIndex:0,sourceIn:r(5),rate:r(1)}});
+  d.sequenceEndFrame=120;
+  const found=inspect(d);expect(found.issues).toEqual([]);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source])).toEqual([['flow-a',{start:r(3),end:r(5)}],['flow-a',{start:r(6),end:r(10)}]]);
+ });
+ it('drops a head or tail range that two flows both claim as unused (§3.3)',()=>{
+  // 流れ A は素材 0-3 秒（尻 3-10）、流れ B は素材 6-10 秒（頭 0-6）。差し引いても 3-6 秒を両方が持つ
+  const d=keepVideo(pieces([[0,0,90],[180,90,120]]));d.clips[0]!.continuationGroupId='flow-a';d.clips[1]!.continuationGroupId='flow-b';
+  const found=inspect(d);
+  expect(found.candidates).toEqual([]);
+  expect(found.issues).toEqual([{continuationGroupId:'flow-a',reason:'overlapping-other-use'},{continuationGroupId:'flow-b',reason:'overlapping-other-use'}]);
+ });
+ it('does not offer a head or tail when another use of the same source has registered timing',()=>{
+  const d=keepVideo(pieces([[0,0,90]]));d.clips[0]!.continuationGroupId='flow-a';
+  const other={...structuredClone(d.clips[0]!),id:'timed',continuationGroupId:'flow-b',startFrame:90,durationFrames:30,clock:{offset:r(0),rate:r(1),duration:r(30)},content:{kind:'video' as const,assetId:'media',streamIndex:0,sourceIn:r(5),rate:r(1)}};
+  d.clips.push(Object.assign(other,{speed:{}} as Partial<SequenceClip>));d.sequenceEndFrame=120;
+  const found=inspect(d);
+  expect(found.candidates.filter(c=>c.continuationGroupId==='flow-a')).toEqual([]);
+  expect(found.issues).toContainEqual({continuationGroupId:'flow-a',reason:'other-use-timing-unknown'});
+ });
+ // 同じ素材の音声を効果音・BGM として置いた使用（流れにはならない、名前の無い原音でない音声）
+ function soundFromSameSource(d:SequenceDocument,loop:boolean){
+  d.tracks.push({id:'sfx',kind:'audio',name:'効果音',enabled:true});
+  d.clips.push({id:'clap',trackId:'sfx',name:'拍手',startFrame:90,durationFrames:30,clock:{offset:r(0),rate:r(1),duration:r(30)},
+   content:{kind:'audio',assetId:'media',streamIndex:1,sourceIn:r(5),rate:r(1),role:loop?'music':'effect',loop,settings:{gainDb:0,muted:false,fadeInFrames:0,fadeOutFrames:0}}});
+  d.sequenceEndFrame=120;return d;
+ }
+ it('subtracts a non-looping effect that reuses the same source from the tail (§3.3: role is not a condition)',()=>{
+  const found=inspect(soundFromSameSource(pieces([[0,0,90]]),false));expect(found.issues).toEqual([]);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source])).toEqual([['video-use',{start:r(3),end:r(5)}],['video-use',{start:r(6),end:r(10)}]]);
+ });
+ it('does not offer a head or tail when looping audio reuses the same source, because its used range is unknown',()=>{
+  const found=inspect(soundFromSameSource(pieces([[0,0,90]]),true));
+  expect(found.candidates).toEqual([]);
+  expect(found.issues).toContainEqual({continuationGroupId:'video-use',reason:'other-use-timing-unknown'});
+ });
+ it('subtracts an archived use of another flow from the tail (§3.3)',()=>{
+  const d=keepVideo(pieces([[0,0,90]]));d.clips[0]!.continuationGroupId='flow-a';
+  archive(d,150,180);// 別の流れ（video-use）の素材 5-6 秒を記録済みにする
+  expect(d.cutArchive!.entries.flatMap(e=>e.clips).every(c=>(c.continuationGroupId??c.id)!=='flow-a')).toBe(true);
+  const found=inspect(d);expect(found.issues).toEqual([]);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source])).toEqual([['flow-a',{start:r(3),end:r(5)}],['flow-a',{start:r(6),end:r(10)}]]);
+ });
+ it('drops a head that shares time with the inner cut of another flow, keeping the inner cut (§3.3)',()=>{
+  // 流れ A は素材 0-4 秒と 5-10 秒（内側の赤 4-5 秒、記録なし）。同じ素材を入れ直した B は 6-8 秒に短くした（頭 0-6 から A の使用を引くと 4-5 秒）
+  const d=keepVideo(pieces([[0,0,120],[150,120,150]]));for(const c of d.clips)c.continuationGroupId='flow-a';
+  const b=structuredClone(d.clips[0]!);delete b.continuationGroupId;
+  d.clips.push({...b,id:'reinserted',startFrame:270,durationFrames:60,clock:{offset:r(180),rate:r(1),duration:r(300)},content:{kind:'video',assetId:'media',streamIndex:0,sourceIn:r(6),rate:r(1)}});
+  d.sequenceEndFrame=330;
+  const found=inspect(d);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source])).toEqual([['flow-a',{start:r(4),end:r(5)}]]);
+  expect(found.issues).toEqual([{continuationGroupId:'reinserted',reason:'overlapping-other-use'}]);
+ });
+ it('does not offer an inner cut that was restored elsewhere and lives on as another flow (§3.3)',()=>{
+  // カット欄の「別の場所へ戻す」: 90-150（素材 3-5 秒）を詰めて記録し、末尾へ戻す。戻したクリップは新しい名前の流れになる
+  const cut=applySequenceCommand(base(),{type:'ripple-delete',startFrame:90,endFrame:150});
+  const moved=applySequenceCommand(cut,{type:'restore-cut',entryId:cut.cutArchive!.entries[0]!.id,atFrame:cut.sequenceEndFrame});
+  const restored=moved.clips.filter(c=>c.startFrame===240);
+  expect(restored.map(c=>[c.content.kind,(c.content as {sourceIn:Rational}).sourceIn])).toEqual([['video',r(3)],['audio',r(3)]]);
+  expect(restored.every(c=>c.continuationGroupId!=='video-use'&&c.continuationGroupId!=='audio-use')).toBe(true);
+  expect(moved.cutArchive?.entries??[]).toEqual([]);
+  const found=inspect(moved);
+  expect(found.candidates.filter(c=>compareTime(c.source.start,r(5))<0&&compareTime(c.source.end,r(3))>0)).toEqual([]);
+  // 同じ場所に戻した時も、戻したクリップ（新しい名前の流れ）が使う時間は候補にならない
+  const back=applySequenceCommand(cut,{type:'restore-cut',entryId:cut.cutArchive!.entries[0]!.id});
+  expect(inspect(back)).toMatchObject({candidates:[],issues:[]});
+ });
+ it('subtracts a live use of another flow from an inner cut, and adopting the rest leaves nothing (§3.3)',()=>{
+  // 流れ A は素材 0-3 秒と 5-10 秒（内側 3-5 秒、記録なし）。同じ素材を入れ直したクリップ（自分の流れ）を後ろに置く
+  const d=keepVideo(pieces([[0,0,90],[150,90,150]]));for(const c of d.clips)c.continuationGroupId='flow-a';
+  const b=structuredClone(d.clips[0]!);delete b.continuationGroupId;
+  const withReinserted=(sourceFrame:number,duration:number)=>{const e=structuredClone(d);e.clips.push({...structuredClone(b),id:'reinserted',startFrame:240,durationFrames:duration,
+   clock:{offset:r(sourceFrame),rate:r(1),duration:r(300)},content:{kind:'video',assetId:'media',streamIndex:0,sourceIn:r(sourceFrame,30),rate:r(1)}});e.sequenceEndFrame=240+duration;return e;};
+  // 内側を丸ごと使う（素材 3-5 秒）→ A の内側は出ない
+  expect(inspect(withReinserted(90,60))).toMatchObject({candidates:[],issues:[]});
+  // 一部だけ使う（素材 4-5 秒）→ A の内側は 3-4 秒だけ。入れ直した側の頭（差し引いて 3-4 秒）は A の内側と重なるので落ちる
+  const some=withReinserted(120,30),found=inspect(some);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source,c.placement])).toEqual([['flow-a',{start:r(3),end:r(4)},{frame:null,reason:'archived-boundary'}]]);
+  expect(found.issues).toEqual([{continuationGroupId:'reinserted',reason:'overlapping-other-use'}]);
+  const adopted=applySequenceCommand(some,{type:'adopt-source-gap',candidateId:found.candidates[0]!.id,ownerClipId:'video-0',atFrame:90});
+  expect(adopted.cutArchive!.entries[0]!.sourceRecovery!.sources).toEqual([{assetId:'media',streamIndex:0,start:r(3),end:r(4)}]);
+  expect(inspect(adopted)).toMatchObject({candidates:[],issues:[]});
+ });
+ it('offers neither inner cuts nor heads and tails when a live use of the same source loops, with one reason (§3.3)',()=>{
+  const found=inspect(soundFromSameSource(middle(),true));
+  expect(found.candidates).toEqual([]);
+  expect(found.issues).toEqual([{continuationGroupId:'video-use',reason:'other-use-timing-unknown'}]);
+ });
+ it('keeps the inner cut but not the head or tail when only an archived use of another flow has unknown timing (§3.3)',()=>{
+  // 流れ A は素材 1-3 秒と 5-9 秒（頭 0-1・内側 3-5・尻 9-10）。別の流れの記録（素材 5-6 秒）に速度がある
+  const d=keepVideo(pieces([[30,0,60],[150,60,120]]));for(const c of d.clips)c.continuationGroupId='flow-a';
+  archive(d,150,180);for(const c of d.cutArchive!.entries.flatMap(e=>e.clips))Object.assign(c,{speed:{}});
+  const found=inspect(d);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source])).toEqual([['flow-a',{start:r(3),end:r(5)}]]);
+  expect(found.issues).toEqual([{continuationGroupId:'flow-a',reason:'archived-other-use-timing-unknown'},{continuationGroupId:'flow-a',reason:'archived-other-use-timing-unknown'}]);
+ });
+ it('treats an unsplit clip as its own flow, so a plain trim exposes the tail it no longer uses (§3.3)',()=>{
+  const d=base();for(const c of d.clips)delete c.continuationGroupId;
+  const trimmed=applySequenceCommand(d,{type:'trim',clipId:'video-use',edge:'end',frame:240});
+  const found=inspect(trimmed);expect(found.issues).toEqual([]);
+  expect(found.candidates.map(c=>[c.continuationGroupId,c.source,c.placement.reason,c.leftOwnerIds,c.media.map(m=>m.continuationGroupId)])).toEqual([
+   ['video-use',{start:r(8),end:r(10)},'outer-edge',['video-use','audio-use'],['video-use','audio-use']]]);
+ });
+ it('does not report unsplit music or loop audio as a missing source',()=>{
+  const d=base();for(const c of d.clips){delete c.continuationGroupId;delete c.linkGroupId;}
+  const a=d.clips[1]!;if(a.content.kind==='audio')a.content.role='music';
+  expect(inspect(d)).toMatchObject({candidates:[],issues:[]});
+  if(a.content.kind==='audio'){a.content.role='speech';a.content.loop=true;}
+  expect(inspect(d)).toMatchObject({candidates:[],issues:[]});
  });
 });

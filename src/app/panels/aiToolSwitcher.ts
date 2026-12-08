@@ -7,7 +7,10 @@
 // ブラウザのバンドルに載せられない）。
 import { isAiToolId, type AiToolId } from '../../shared/aiToolId';
 
-export type ToolSource = 'test-override' | 'path' | 'known-dir' | 'managed' | 'login-shell';
+/** AI タブで選んだ AI の保存先（AiTerminal と編集指示の依頼が同じ値を読む）。 */
+export const AI_TOOL_STORAGE_KEY = 'sme.aiTool';
+
+export type ToolSource = 'test-override' | 'path' | 'known-dir' | 'managed' | 'managed-legacy' | 'login-shell';
 export type ToolStatus = 'ready' | 'outdated' | 'missing' | 'unverified';
 
 export interface ToolInfo {
@@ -24,8 +27,18 @@ export interface ToolInfo {
 
 export type AiToolButtonState = 'ready' | 'outdated' | 'installable' | 'manual' | 'unverified';
 
-/** 自動導入できないツール（codex）の公式導入手順。 */
+/**
+ * 自動導入できないツールの公式導入手順の URL（利用者が押した時だけ開くリンク）。
+ * Codex は今は自動導入できるが、版の確かめに落ちた時などのために残す。
+ * Antigravity は確かめた URL が無いので載せない（リンクを出さず、文で案内する。外部のページを勝手に開かない）。
+ */
 export const CODEX_INSTALL_URL = 'https://developers.openai.com/codex/cli/';
+export const MANUAL_INSTALL_URLS: Partial<Record<AiToolId, string>> = { codex: CODEX_INSTALL_URL };
+
+/** 自動導入できず、URL も無いツールの案内（manual の時のヒント）。 */
+export function manualInstallText(tool: Pick<ToolInfo, 'label'>): string {
+  return `未導入です。${tool.label} の公式の手順で入れてください`;
+}
 
 /** 実際に起動できるツール（導入済みかつ版 OK）。切替 UI の表示条件には使わない。 */
 export function usableTools(tools: ToolInfo[]): ToolInfo[] {
@@ -55,7 +68,7 @@ export function toolButtonHint(tool: ToolInfo): string {
     case 'ready': return `見つかった場所: ${tool.path ?? '不明'}`;
     case 'outdated': return `版が古いです（${tool.path ?? '場所不明'}）`;
     case 'installable': return 'まだ入っていません。ボタン 1 つで導入できます';
-    case 'manual': return '未導入です。導入手順を見る';
+    case 'manual': return MANUAL_INSTALL_URLS[tool.id] !== undefined ? '未導入です。導入手順を見る' : manualInstallText(tool);
     default: return '見つかりません（再確認）';
   }
 }

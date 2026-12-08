@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { SequenceDocument } from '../../core/sequence/model';
+import { enabledClipFilter } from '../../core/sequence/clipEnabled';
 import { sequenceContentBytes } from '../../core/sequence/validate';
 import { findPage, thumbnailMainPageId } from '../../core/thumbnail/model';
 import { pageToSequence } from '../../core/thumbnail/pageToSequence';
@@ -125,10 +126,10 @@ export class ThumbnailExports {
     const { status, controller } = job, signal = controller.signal;
     try {
       this.emit(job);
-      const enabled = new Set(job.document.tracks.filter(track => track.enabled).map(track => track.id));
+      const enabled=enabledClipFilter(job.document.tracks);
       for (const clip of job.document.clips) {
         const content = clip.content;
-        if (!enabled.has(clip.trackId) || (content.kind !== 'image' && content.kind !== 'video')) continue;
+        if (!enabled(clip) || (content.kind !== 'image' && content.kind !== 'video')) continue;
         const asset = job.document.assets.find(item => item.id === content.assetId);
         try { if (!asset) throw new Error('素材がありません'); await verifiedSequenceAssetPath(job.directory, asset, signal); }
         catch {

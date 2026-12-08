@@ -1,4 +1,5 @@
 import {describe,expect,it} from 'vitest';
+import {F6} from './rippleScope.fixture';
 import {applySequenceCommand} from './commands';
 import {losslessJoin,rippleTrimPlan} from './rippleTrim';
 import {clipEnd,type SequenceDocument} from './model';
@@ -258,5 +259,13 @@ describe('カットを戻した片の結合（試し差し替えの続き番号�
     const doc=restored(),left=at(doc,'v1',0);
     expect(left.durationFrames).toBe(100);
     expect(rippleTrimPlan(doc,{type:'trim',clipId:left.id,edge:'end',frame:110,ripple:true}).kind).not.toBe('join');
+  });
+});
+describe('scoped join retains transition constraints',()=>{
+  it('an active transition blocks a crossing close and can be removed before a scoped join',()=>{
+    const before=F6(),command={type:'trim' as const,clipId:'v1',edge:'end' as const,frame:70,ripple:true,preserveTrackIds:['bgm']};
+    const bytes=sequenceContentBytes(before);expect(()=>applySequenceCommand(before,{...command,frame:50})).toThrow(expect.objectContaining({code:'TRANSITION_INTERSECTION'}));expect(sequenceContentBytes(before)).toBe(bytes);
+    const cleared=applySequenceCommand(before,{type:'set-transition',joinKey:before.transitions[0]!.joinKey!,transition:null});
+    expect(cleared.transitions).toEqual([]);expect(()=>applySequenceCommand(cleared,command)).not.toThrow();
   });
 });

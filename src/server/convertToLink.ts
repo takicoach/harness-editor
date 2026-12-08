@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import { lstatSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { parseVideoConfigStatic } from '../core';
 import { HttpError } from './http';
-import { assertBrowsablePath, browseRoots, canCreateSymlink, type BrowseRoot } from './browsePaths';
+import { resolveBrowsablePath, browseRoots, canCreateSymlink, type BrowseRoot } from './browsePaths';
 import { probeSymlinkSupport } from './symlinkProbe';
 import { findLinkTarget, type MatchOutcome } from './matchVideoSource';
 import { linkVideoIntoPlace, projectVideoFile, readVideoLink, writeVideoLink } from './videoLink';
@@ -117,7 +117,7 @@ export function describeLinkMissReason(reason: Extract<MatchOutcome, { matched: 
       return 'フォルダが大きすぎて探索を途中で打ち切りました（登録フォルダを絞ると見つかることがあります）';
     case 'no-candidate':
     default:
-      return '同じ動画が、登録済みのフォルダ（外付け・デスクトップ・ダウンロード・ムービー）に見つかりませんでした';
+      return '同じ動画が、登録済みの場所に見つかりませんでした';
   }
 }
 
@@ -136,7 +136,7 @@ export async function convertProjectToLink(
     throw new HttpError(409, describeLinkMissReason(outcome.reason));
   }
   // 探索結果でも取り込みの入口の封じ込め（起点配下のみ・realpath 解決）を必ず通す。
-  const target = assertBrowsablePath(outcome.target, deps.roots ?? browseRoots());
+  const target = await resolveBrowsablePath(outcome.target, deps.roots ?? browseRoots());
 
   const symlinkOk =
     deps.symlinkOk ?? (() => canCreateSymlink(() => probeSymlinkSupport(join(dir, '.sme'))).ok);

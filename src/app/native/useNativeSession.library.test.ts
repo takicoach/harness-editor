@@ -6,7 +6,7 @@ import type {NativeSession} from './api';
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 type Reply={status:number;json:unknown}|(()=>never);
 const ASSET={id:'asset-1',kind:'media'} as never;
-function setup(opts:{place:Reply[];status?:(revision:number)=>NativeSession;prepareGate?:Promise<void>}){
+function setup(opts:{place:Reply[];status?:(revision:number)=>NativeSession;prepareGate?:Promise<void>;noDocument?:boolean}){
  const doc=(revision:number)=>({schemaVersion:2,id:'a',name:'x',revision,fps:{num:30,den:1},resolution:{width:640,height:360},sequenceEndFrame:0,background:'#000',clips:[],tracks:[],assets:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}});
  const session=(revision:number)=>({sessionId:'session-a',document:doc(revision),savedRevision:revision,savedContentHash:'h',dirty:false,canUndo:true,canRedo:false}) as unknown as NativeSession;
  const places:any[]=[],routes:string[]=[],queue=[...opts.place];
@@ -15,6 +15,8 @@ function setup(opts:{place:Reply[];status?:(revision:number)=>NativeSession;prep
   if(route==='/library/prepare'){await opts.prepareGate;return {ok:true,status:200,json:async()=>({asset:ASSET})};}
   if(route==='/library/place'){places.push(JSON.parse(String(options?.body)));const r=queue.shift()!;if(typeof r==='function')r();const x=r as {status:number;json:unknown};return {ok:x.status<400,status:x.status,json:async()=>x.json};}
   if(route==='/session/status')return {ok:true,status:200,json:async()=>session(12)};
+  // 新形式の文書が無い案件: 画面が開く時の /session（missingOk 付き）は { document: null } を返す（server/sequence/api.ts）。
+  if(opts.noDocument&&route==='/session')return {ok:true,status:200,json:async()=>({document:null})};
   return {ok:true,status:200,json:async()=>session(9)};
  }));
  return {places,routes,session,view:renderHook((props:{id:string})=>useNativeSession(props.id),{initialProps:{id:'p'}})};
@@ -71,7 +73,8 @@ it('aborts without placing when the project changes while preparing',async()=>{
  expect(r).toEqual({ok:false,message:'案件が切り替わったため配置を中止しました'});expect(h.places).toHaveLength(0);
 });
 it('reports a reason when there is no edit data',async()=>{
- const h=setup({place:[]});
+ const h=setup({place:[],noDocument:true});
+ await waitFor(()=>expect(h.view.result.current.loading).toBe(false));expect(h.view.result.current.state).toBeNull();
  let r;await act(async()=>{r=await h.view.result.current.placeFromLibrary('k',((d:{revision:number})=>built(d)) as never);});
  expect(r).toMatchObject({ok:false});expect((r as unknown as {message:string}).message).not.toBe('');expect(h.places).toHaveLength(0);
 });

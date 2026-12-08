@@ -53,7 +53,8 @@ export function rebindSpeedProperty(before: SequenceDocument, next: SequenceDocu
   if (!before.speed) return next;
   const original = before.clips.find(c => c.id === id)!, edited = next.clips.find(c => c.id === id)!;
   // Do not validate an intermediate document while its presentation ledger is stale.
-  if (equal([original.name, original.content, original.visual], [edited.name, edited.content, edited.visual])) return next;
+  const attributes = (clip: typeof original) => [clip.editGroupId, clip.labelColor, clip.enabled];
+  if (equal([original.name, original.content, original.visual, ...attributes(original)], [edited.name, edited.content, edited.visual, ...attributes(edited)])) return next;
   if (original.speed) {
     const a = original.content, b = edited.content;
     if (!isMediaContent(a) || !isMediaContent(b) || a.kind !== b.kind || a.assetId !== b.assetId || a.streamIndex !== b.streamIndex || !equalTime(a.sourceIn, b.sourceIn) || !equalTime(a.rate, b.rate)) {
@@ -80,6 +81,11 @@ export function rebindSpeedProperty(before: SequenceDocument, next: SequenceDocu
     template.visual = structuredClone(edited.visual);
     delete template.visual.keyframeClock;
   } else delete template.visual;
+  // 編集の組・ラベル色・有効の切も記録へ移す（表示は記録から作り直すので、クリップにだけ書くと合わずに断られる）。
+  for (const key of ['editGroupId', 'labelColor', 'enabled'] as const) {
+    if (edited[key] === undefined) delete template[key];
+    else (template as Record<string, unknown>)[key] = edited[key];
+  }
   part.presentation = {template};
   return next;
 }

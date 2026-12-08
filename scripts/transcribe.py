@@ -183,6 +183,81 @@ def write_transcript(out_path: str, result: dict, engine: str) -> None:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
 
+VOICE_MLX_MODEL = "mlx-community/whisper-large-v3-turbo"
+
+
+def voice_model(backend: str, params: dict) -> str:
+    """音声での指示は速い turbo を使う。手元に無ければ取りに行かず、動画と同じモデルにする。"""
+    if backend == "mlx-whisper":
+        try:
+            from huggingface_hub import snapshot_download
+            snapshot_download(repo_id=VOICE_MLX_MODEL, local_files_only=True)
+            return VOICE_MLX_MODEL
+        except Exception:
+            return params.get("model") or "mlx-community/whisper-large-v3-mlx"
+    cached = os.path.join(os.path.expanduser("~"), ".cache", "whisper", "large-v3-turbo.pt")
+    return "turbo" if os.path.exists(cached) else (params.get("model") or "large-v3")
+
+
+def serve(mock: bool, params_path: str | None = None) -> int:
+    """音声での指示用の常駐モード。モデルを 1 回だけ読み込み、stdin の 1 行 = 1 依頼
+    {"id", "wav", "params"} を順に文字にして {"id", "text", "prompt"}（失敗は {"id", "error"}）を返す。
+    読み込みが終わったら {"phase": "ready"} を出す。stdin が閉じたら終わる。
+    params_path は文字起こし設定。turbo が手元に無い時に、そこで指定したモデルを使う（無ければ既定）。"""
+    if mock:
+        emit({"phase": "ready", "model": "mock"})
+        transcribe_one = lambda wav, params: {"text": "ゆる素振り"}
+    else:
+        backend = detect_backend()
+        if backend is None:
+            emit({"phase": "failed",
+                  "error": {"code": "no-whisper-backend",
+                            "message": "mlx-whisper も openai-whisper も import できません"}})
+            return 1
+        try:
+            settings = load_params(params_path if params_path and os.path.exists(params_path) else None)
+            model = voice_model(backend, settings)
+            if backend == "mlx-whisper":
+                import mlx_whisper
+                import numpy as np
+                # 1 秒の無音で読み込みと初回の準備を済ませる（mlx-whisper はモデルをプロセス内に保持する）
+                mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo=model, language="ja")
+                transcribe_one = lambda wav, params: mlx_whisper.transcribe(wav, path_or_hf_repo=model, **params)
+            else:
+                import whisper
+                loaded = whisper.load_model(model)
+                transcribe_one = lambda wav, params: loaded.transcribe(wav, **params)
+        except Exception as e:
+            emit({"phase": "failed", "error": {"code": "unknown", "message": f"{type(e).__name__}: {e}"}})
+            return 1
+        emit({"phase": "ready", "model": model})
+
+    delay_ms = int(os.environ.get("SME_TRANSCRIBE_MOCK_DELAY_MS", "0")) if mock else 0
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+        except Exception:
+            continue
+        request_id = request.get("id")
+        try:
+            user = request.get("params") or {}
+            if not isinstance(user, dict):
+                raise ValueError("params は object である必要があります")
+            params = {**DEFAULT_PARAMS, **user, "word_timestamps": False}
+            params.pop("model", None)
+            if not os.path.isfile(request.get("wav") or ""):
+                raise FileNotFoundError(f"録音が見つかりません: {request.get('wav')}")
+            if delay_ms:
+                time.sleep(delay_ms / 1000)
+            result = transcribe_one(request["wav"], params)
+            text = (result.get("text") or "").strip() or "".join(
+                (s.get("text") or "").strip() for s in result.get("segments", []) or [])
+            emit({"id": request_id, "text": text, "prompt": params.get("initial_prompt") or ""})
+        except Exception as e:
+            emit({"id": request_id, "error": {"code": "unknown", "message": f"{type(e).__name__}: {e}"}})
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--video", required=False)
@@ -191,7 +266,12 @@ def main() -> int:
     ap.add_argument("--mock-backend", action="store_true")
     ap.add_argument("--detect-backend", action="store_true",
                     help="利用可能 backend を 1 行出力して exit する（テスト・診断用）")
+    ap.add_argument("--serve", action="store_true",
+                    help="音声での指示用に常駐し、stdin の依頼を順に文字にする")
     args = ap.parse_args()
+
+    if args.serve:
+        return serve(args.mock_backend, args.params)
 
     if args.detect_backend:
         backend = detect_backend()

@@ -29,5 +29,10 @@ it('keeps exact source fractions and discriminates archived-local from live-comp
 });
 it('exports the actual unique schema operation names for capabilities',()=>{
  expect(new Set(NATIVE_EDITOR_COMMAND_TYPES).size).toBe(NATIVE_EDITOR_COMMAND_TYPES.length);
- expect(NATIVE_EDITOR_COMMAND_TYPES).toEqual(['ripple-delete','restore-cut','resize-cut-boundary','move','trim','split','delete','unlink','fill-cut-captions','split-caption','merge-captions','set-caption-text','set-track-enabled','move-track','add-track','remove-track','insert-media','insert-caption','update-clip-visual','update-clip-audio']);
+ expect(NATIVE_EDITOR_COMMAND_TYPES).toEqual(['ripple-delete','restore-cut','resize-cut-boundary','move','trim','split','delete','unlink','fill-cut-captions','split-caption','merge-captions','set-caption-text','set-track-enabled','move-track','add-track','remove-track','insert-media','insert-caption','restyle-captions','update-clip-visual','update-clip-audio','set-edit-note-status']);
+});
+
+it('rejects UI-only ripple scope in the strict AI schema',()=>{
+ for(const command of [{type:'ripple-delete',startFrame:30,endFrame:60},{type:'trim',clipId:'clip',edge:'end',frame:30}])
+  for(const preserveTrackIds of [[],['bgm']])expect(()=>nativeEditorEditSchema.parse(request({...command,preserveTrackIds}))).toThrow();
 });

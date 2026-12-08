@@ -7,7 +7,7 @@ import type { ScenePlan } from '../../core/sequence/scenePlan';
 import { resolveNativeChromiumBin } from '../resolveNativeChromium';
 import { resolveFfmpegBin, resolveFfprobeBin } from '../resolveFfmpeg';
 import type { NativeExportStatus } from '../../shared/nativeExport';
-import {nativeExportSettings,type NativeExportSettings} from '../../shared/nativeExport';
+import {nativeExportOutputName,nativeExportSettings,type NativeExportSettings} from '../../shared/nativeExport';
 import {targetResolution,renderQualityCrf} from '../../shared/renderPreset';
 import { writeSequenceAudio } from './exportAudio';
 import { verifiedSequenceAssetPath,openSequenceAsset,type SequenceAssetLease } from './assets';
@@ -19,7 +19,9 @@ import { renderCanvasExport } from './exportCanvas';
 import { exportScratchFiles } from './exportRecords';
 import { assertExportFreeSpace } from './exportSpace';
 import { exportTraceSink, type ExportTraceSink } from './exportTrace';
+import { emitDiagnostic, recordExportDiagnostic, waitForExportFinish, type ExportDiagnostic } from './exportDiagnostic';
 import { EXPORT_RETAIN_FRAMES } from '../../preview/native/exportSourceRelease';
+import { PREVIEW_WEBGL2_UNAVAILABLE } from '../../preview/native/previewError';
 import { exportParallelSettings, renderExportFrames, type ExportWorker } from './exportParallel';
 import { launchExportBrowser, type ExportBrowserLaunch } from './exportBrowser';
 
@@ -45,45 +47,65 @@ export function captureFrameFormat(mode: 'reference' | 'fast'): ExportFrameForma
  * colours by 10-20 (exportColor.e2e.test.ts). */
 const JPEG_TO_RGB = 'scale=in_color_matrix=bt601:in_range=pc,format=rgb24';
 /** FFmpeg arguments for intermediate frames (`input`) on stdin plus the prepared PCM file. `filter` takes RGB. */
-export function encoderArguments({ fps, audioFile, filter, crf, output, input }: { fps: { num: number; den: number }; audioFile: string; filter: string; crf: number; output: string; input: ExportFrameFormat }): string[] {
+export function encoderArguments({ fps, audioFile, filter, crf, output, input, container, bitrateMbps }: { fps: { num: number; den: number }; audioFile: string; filter: string; crf: number; output: string; input: ExportFrameFormat; container?:NativeExportSettings['container']; bitrateMbps?:NativeExportSettings['bitrateMbps'] }): string[] {
   return ['-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-vcodec', input === 'jpeg' ? 'mjpeg' : 'png', '-framerate', `${fps.num}/${fps.den}`, '-i', 'pipe:0',
     // Both inputs are finite. A -frames:v output cap can terminate muxing
     // before AAC drains (even omit audio entirely for a one-frame export).
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', audioFile, '-map', '0:v:0', '-map', '1:a:0',
-    '-vf', input === 'jpeg' ? `${JPEG_TO_RGB},${filter}` : filter, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf),
+    '-vf', input === 'jpeg' ? `${JPEG_TO_RGB},${filter}` : filter, '-c:v', 'libx264', '-preset', 'veryfast', ...(bitrateMbps ? ['-b:v', `${bitrateMbps}M`] : ['-crf', String(crf)]),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-color_range', 'tv',
     // MP4's default 1000-tick movie clock rounds the AAC edit duration to milliseconds.
     // Match the PCM clock so, for example, 16000 samples stay 16000 rather than 15984.
-    '-c:a', 'aac', '-b:a', '192k', '-movie_timescale', '48000', '-movflags', '+faststart', '-y', output];
+    '-c:a', 'aac', '-b:a', '192k', '-movie_timescale', '48000', '-movflags', '+faststart', ...(container ? ['-f', container] : []), '-y', output];
 }
 /** 撮影の形式（サムネ・スライド）。省いた時の既定は描画先で決まる: 書き出しのジョブは書き出しの中間（captureFrameFormat）、{src} の描画先は PNG・等倍。 */
 export interface CaptureShot { format?: 'png' | 'jpeg'; quality?: number; scale?: number }
 export interface RenderSurface { capture(frame: number, shot?: CaptureShot): Promise<Buffer>;
   /** Decoder counters of the drawing page (export-speed measurement only). */
   decodeStats?(): Promise<unknown>;
+  trackMatteSkipped?():Promise<boolean>;
   /** The source samples of the last captured frame (measurement only: RenderLimits.recordSamples). */
   samples?(): unknown;
   /** Close this surface's page (export workers close their whole browser instead). */
-  close?(): Promise<void> }
+  close?(): Promise<void>;
+  /** A script error the renderer raised since it was opened (the target editor overlay checks it between frames). */
+  readonly error?: Error }
 /** How long a renderer may take before it counts as stuck. A frame normally takes well under a
  * second, and MP4 decoding already gives up after 10 seconds without progress. */
 export interface RenderLimits { readyMs?: number; frameMs?: number; captureMode?: 'reference' | 'fast'; onFrameTiming?: (timing:{frame:number;drawMs:number;captureMs:number;rafMs?:number;shotMs?:number;phases?:Record<string,number>|null})=>void;
+  diagnostic?: (entry: ExportDiagnostic) => void;
   /** Decoded frames kept at least per source (stage 2 of the export-speed design). 0 or absent: byte budget only, sources never released. */
   retainFrames?: number;
   /** Measurement only: read which source sample each video layer used with every frame. */
-  recordSamples?: boolean }
+  recordSamples?: boolean;
+  /** the target editor overlay only: capture with alpha. Clears every background between the page and the scene and
+   * captures PNG through page.screenshot (omitBackground), whatever captureMode says. */
+  transparent?: boolean }
 /** The product's value; the measuring tool may override it (exportTrace.ts). */
 export function exportRetainFrames(trace: Pick<ExportTraceSink, 'retainFrames'> | undefined): number {
   return trace?.retainFrames ?? EXPORT_RETAIN_FRAMES;
 }
+/** Which export renders: the job, plus renderer parameters such as the target editor overlay's graphics-only layer set. */
+export interface RenderTarget { projectId: string; jobId: string; params?: Record<string, string> }
 /** The drawing page of an export job. retain=N is how the export, and only the export, asks for its retention.
  * canvas=1 installs the canvas engine's half of the page (preview/native/exportCanvasPage.ts). */
-export function exportRenderPageUrl(origin: string, target: { projectId: string; jobId: string }, retainFrames = 0, canvas = false): string {
-  return `${origin}/native-render.html?${new URLSearchParams({ id: target.projectId, job: target.jobId, ...(retainFrames > 0 ? { retain: String(retainFrames) } : {}), ...(canvas ? { canvas: '1' } : {}) })}`;
+export function exportRenderPageUrl(origin: string, target: RenderTarget, retainFrames = 0, canvas = false): string {
+  return `${origin}/native-render.html?${new URLSearchParams({ id: target.projectId, job: target.jobId, ...target.params, ...(retainFrames > 0 ? { retain: String(retainFrames) } : {}), ...(canvas ? { canvas: '1' } : {}) })}`;
 }
 /** A page at the export size holding the drawing page `src` in an iframe, once that page can draw frames.
- * failure() is the page's uncaught error so far. Both engines draw through this (exportCanvas.ts). */
-export async function openDrawingFrame(browser: Browser, origin: string, src: string, resolution: { width: number; height: number }, readyMs: number): Promise<{ page: Page; drawing: Frame; failure(): Error | undefined }> {
+ * failure() is the page's uncaught error so far. Both engines draw through this (exportCanvas.ts).
+ * transparent leaves every background above the drawing page unpainted (RenderLimits.transparent). */
+export async function openDrawingFrame(browser: Browser, origin: string, src: string, resolution: { width: number; height: number }, readyMs: number, transparent = false, diagnostic?: RenderLimits['diagnostic']): Promise<{ page: Page; drawing: Frame; failure(): Error | undefined }> {
+  let readinessTimeout = false;
+  try {
+    return await prepareDrawingFrame(browser, origin, src, resolution, readyMs, transparent, () => { readinessTimeout = true; });
+  } catch (error) {
+    emitDiagnostic(diagnostic, {stage:'prepare',outcome:readinessTimeout || (error instanceof Error && error.name === 'TimeoutError') ? 'timeout' : 'failed'});
+    throw error;
+  }
+}
+
+async function prepareDrawingFrame(browser: Browser, origin: string, src: string, resolution: {width:number;height:number}, readyMs: number, transparent: boolean, onTimeout: () => void) {
   const page = await browser.newPage({ viewport: { ...resolution }, deviceScaleFactor: 1 });
   page.setDefaultTimeout(30000);
   let pageError: Error | undefined;
@@ -92,36 +114,64 @@ export async function openDrawingFrame(browser: Browser, origin: string, src: st
   if (response && response.status() >= 400) throw new Error(`書き出し用の描画画面を読み込めませんでした（HTTP ${response.status()}）`);
   // Match preview's iframe boundary: Chromium clips transformed translucent layers
   // differently in a top-level page, even with identical DOM and viewport sizes.
-  await page.evaluate(({src,width,height}) => {
-    const frame = document.createElement('iframe');
+  await page.evaluate(({src,width,height,transparent}) => {
+    const frame = document.createElement('iframe'), stage = document.getElementById('stage')!;
     frame.dataset.nativeExport = 'true'; frame.width = String(width); frame.height = String(height);
     frame.style.cssText = 'border:0;display:block;pointer-events:none'; frame.src = src;
-    document.getElementById('stage')!.appendChild(frame);
-  }, { src, ...resolution });
+    // omitBackground only yields alpha when nothing above the scene paints a background.
+    if (transparent) { frame.style.background = 'transparent'; document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent'; stage.style.background = 'transparent'; }
+    stage.appendChild(frame);
+  }, { src, ...resolution, transparent });
   const surface = await page.locator('iframe[data-native-export]').elementHandle(), drawing = await surface?.contentFrame();
   if (!drawing) throw new Error('書き出しの描画画面を開けませんでした');
   try { await drawing.waitForFunction(() => window.harnessNativeReady || window.harnessNativeError, undefined, { timeout: readyMs }); }
   catch (error) {
     // A script error explains a renderer that never became ready better than the wait itself.
     if (pageError) throw new Error(`書き出し用の描画画面でエラーが起きました: ${pageError.message}`, { cause: pageError });
-    if (error instanceof Error && error.name === 'TimeoutError') throw new Error(`書き出し用の描画画面の準備が ${readyMs / 1000} 秒以内に終わりませんでした`, { cause: error });
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      onTimeout();
+      throw new Error(`書き出し用の描画画面の準備が ${readyMs / 1000} 秒以内に終わりませんでした`, { cause: error });
+    }
     throw error;
   }
-  const initError = await drawing.evaluate(() => window.harnessNativeError); if (initError) throw new Error(initError);
+  const initError = await drawing.evaluate(() => window.harnessNativeError);
+  if (initError === PREVIEW_WEBGL2_UNAVAILABLE) throw new ExportWebglPreparationError(initError);
+  if (initError) throw new Error(initError);
   return { page, drawing, failure: () => pageError };
 }
+
+class ExportWebglPreparationError extends Error {}
 /** Load the export renderer and wait until it can draw frames. */
-export async function openRenderSurface(browser: Browser, origin: string, target: { projectId: string; jobId: string } | { src: string }, resolution: { width: number; height: number }, { readyMs = 30000, frameMs = 120000, captureMode = 'fast', onFrameTiming, retainFrames, recordSamples }: RenderLimits = {}): Promise<RenderSurface> {
-  const { page, drawing, failure } = await openDrawingFrame(browser, origin, 'src' in target ? target.src : exportRenderPageUrl(origin, target, retainFrames), resolution, readyMs);
+export async function openRenderSurface(browser: Browser, origin: string, target: RenderTarget | { src: string }, resolution: { width: number; height: number }, { readyMs = 30000, frameMs = 120000, captureMode = 'fast', onFrameTiming, retainFrames, recordSamples, transparent = false, diagnostic }: RenderLimits = {}): Promise<RenderSurface> {
+  const renderUrl = 'src' in target ? target.src : exportRenderPageUrl(origin, target, retainFrames);
+  const { page, drawing, failure } = await openDrawingFrame(browser, origin, diagnostic && !('src' in target) ? renderUrl + '&diagnostic=1' : renderUrl, resolution, readyMs, transparent, diagnostic);
+  let activeFrame: number | undefined;
+  let stage: ExportDiagnostic['stage'] = 'draw';
+  let rendererCrashed = false, gpuContextLost = false;
+  if (diagnostic) {
+    page.on('crash', () => { rendererCrashed = true; });
+    page.on('console', message => {
+      const marker = message.text();
+      if (activeFrame === undefined) return;
+      if (marker === `[sme-export-stage] ${activeFrame} gpu-context-lost`) gpuContextLost = true;
+      if (stage !== 'draw' && stage !== 'decode' && stage !== 'compose') return;
+      if (marker === `[sme-export-stage] ${activeFrame} decode`) stage = 'decode';
+      if (marker === `[sme-export-stage] ${activeFrame} compose`) stage = 'compose';
+    });
+  }
   // Full Chrome needs an explicit inner composition surface for backdrop-filter.
   // An iframe/outer transform alone leaves blurred caption pixels different from
   // preview; this identity transform preserves layout and the filter itself.
-  await drawing.evaluate(() => { document.body.style.transform = 'translateZ(0)'; });
+  await drawing.evaluate(transparent => {
+    document.body.style.transform = 'translateZ(0)';
+    if (transparent) { document.body.style.background = 'transparent'; document.documentElement.style.background = 'transparent'; }
+  }, transparent);
   // The renderer already waits for fonts/images and commits the React frame.
   // Capture the same outer viewport/iframe surface, avoiding Playwright's general
   // screenshot preparation on every frame. 'fast' is the product's JPEG (captureFrameFormat).
-  const captureSession=captureMode==='fast'?await page.context().newCDPSession(page):undefined;
-  const fallback:CaptureShot='src' in target?{format:'png'}:captureFrameFormat(captureMode)==='jpeg'?{format:'jpeg',quality:EXPORT_JPEG_QUALITY}:{format:'png'};
+  // A transparent capture is PNG through page.screenshot, the one path here that keeps alpha (omitBackground).
+  const captureSession=captureMode==='fast'&&!transparent?await page.context().newCDPSession(page):undefined;
+  const fallback:CaptureShot='src' in target||transparent?{format:'png'}:captureFrameFormat(captureMode)==='jpeg'?{format:'jpeg',quality:EXPORT_JPEG_QUALITY}:{format:'png'};
   // The hidden browser window can shrink midway (seen 2026-10-08 in a long export, cause unknown).
   // The fixed-size iframe still draws correctly, but the capture is white beyond the window,
   // so put the window back (its frame adds to the page size) or stop rather than finish a cut-off video.
@@ -154,20 +204,47 @@ export async function openRenderSurface(browser: Browser, origin: string, target
   }
   let samples: unknown = null;
   return {
+    get error() { return failure(); },
     async capture(frame, shot) {
-      const pageError = failure(); if (pageError) throw pageError;
       samples = null;
+      activeFrame = frame; stage = 'draw';
+      gpuContextLost = false;
+      const browserState = () => ({
+        rendererCrashed, ...(gpuContextLost ? {gpuContextLost:true as const} : {}),
+        browserDisconnected: !browser.isConnected(),
+      });
+      let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stalled = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`${frame + 1} コマ目の描画が ${frameMs / 1000} 秒以内に終わりませんでした`)), frameMs);
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error(`${frame + 1} コマ目の描画が ${frameMs / 1000} 秒以内に終わりませんでした`));
+        }, frameMs);
       });
       try {
+        const pageError = failure();
+        if (pageError) { stage = 'page'; throw pageError; }
         // The losing draw settles when the runner closes the browser; race() has already handled it.
         return await Promise.race([(async()=>{
           const start=performance.now();
           let phases: Record<string, number> | null = null;
-          if (recordSamples) ({ samples, phases } = await drawing.evaluate(async value => { await window.harnessNativeFrame!(value); return { samples: window.harnessNativeFrameSamples?.() ?? null, phases: window.harnessNativeFrameTiming?.() ?? null }; }, frame));
-          else await drawing.evaluate(async value => { await window.harnessNativeFrame!(value); }, frame);
+          const result = await drawing.evaluate(async ({frame: value, collect, diagnose}) => {
+            try { await window.harnessNativeFrame!(value); }
+            catch (error) {
+              if (diagnose) {
+                try {
+                  // Report the observed state before Playwright delivers the original rejection.
+                  if (window.harnessNativeGpuContextLost?.() === true) console.info(`[sme-export-stage] ${value} gpu-context-lost`);
+                } catch { /* Keep the render error. */ }
+              }
+              throw error;
+            }
+            return collect ? { samples: window.harnessNativeFrameSamples?.() ?? null,
+              phases: window.harnessNativeFrameTiming?.() ?? null } : {};
+          }, {frame, collect: Boolean(recordSamples), diagnose: Boolean(diagnostic)});
+          samples = result.samples ?? null;
+          phases = result.phases ?? null;
+          stage = 'present';
           const drawn=performance.now();
           // Let the compositor present the iframe before reading its surface.
           // Without this, translucent animated captions can differ by 1 RGB step
@@ -176,16 +253,22 @@ export async function openRenderSurface(browser: Browser, origin: string, target
             requestAnimationFrame(()=>requestAnimationFrame(()=>resolve([innerWidth,innerHeight])));
           })):await page.evaluate(()=>[innerWidth,innerHeight] as [number,number]));
           const presented=performance.now();
+          stage = 'capture';
           const chosen=shot??fallback,format=chosen.format??'png',quality=format==='jpeg'?chosen.quality??90:undefined;
           const image=captureSession?Buffer.from((await captureSession.send('Page.captureScreenshot',{
             format,...(quality===undefined?{}:{quality}),fromSurface:true,captureBeyondViewport:false,optimizeForSpeed:true,
             clip:{x:0,y:0,width:resolution.width,height:resolution.height,scale:chosen.scale??1},
-          })).data,'base64'):await page.screenshot(format==='jpeg'?{type:'jpeg',quality}:{type:'png'});
+          })).data,'base64'):await page.screenshot(format==='jpeg'?{type:'jpeg',quality}:transparent?{type:'png',omitBackground:true}:{type:'png'});
           onFrameTiming?.({frame,drawMs:drawn-start,captureMs:performance.now()-drawn,rafMs:presented-drawn,shotMs:performance.now()-presented,phases});
           return image;
         })(), stalled]);
-      } finally { clearTimeout(timer); }
+      } catch (error) {
+        if (diagnostic) emitDiagnostic(diagnostic, { ...(stage === 'page' ? {} : {frame: frame + 1}),
+          stage, outcome: timedOut ? 'timeout' : 'failed', ...browserState() });
+        throw error;
+      } finally { activeFrame = undefined; clearTimeout(timer); }
     },
+    trackMatteSkipped:()=>drawing.evaluate(()=>window.harnessNativeTrackMatteSkipped?.()===true),
     decodeStats: () => drawing.evaluate(() => window.harnessNativeDecodeStats?.() ?? null),
     ...(recordSamples ? { samples: () => samples } : {}),
     close: () => page.close(),
@@ -193,10 +276,18 @@ export async function openRenderSurface(browser: Browser, origin: string, target
 }
 /** Bounded: a browser that does not close in time is left to Playwright's own exit handling, with a warning. */
 export async function closeBrowser(browser: Browser, ms: number): Promise<void> {
+  await closeBrowserConfirmed(browser, ms);
+}
+
+async function closeBrowserConfirmed(browser: Browser, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const closed = await Promise.race([browser.close().then(() => true, () => true), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); })]);
+  const closed = await Promise.race([
+    browser.close().then(() => true, () => false),
+    new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms); }),
+  ]);
   clearTimeout(timer);
-  if (!closed) console.warn(`[sme] 書き出し用のブラウザが ${ms / 1000} 秒以内に終了しませんでした`);
+  if (closed === undefined) console.warn(`[sme] 書き出し用のブラウザが ${ms / 1000} 秒以内に終了しませんでした`);
+  return closed === true && !browser.isConnected();
 }
 /** Export workers (exportParallel.ts): each its own Chromium and drawing surface. Closing a worker closes its
  * browser, which also ends a draw in progress. The launch is bounded and retried (exportBrowser.ts); a stop during
@@ -210,19 +301,57 @@ export function chromiumExportWorker({ executablePath, origin, target, resolutio
 }): { open(worker: number, signal: AbortSignal): Promise<ExportWorker>; versions: string[] } {
   const versions: string[] = [];
   return { versions, async open(worker, signal) {
-    const browser = await launchExportBrowser({ executablePath, signal, ...launch });
-    let closing: Promise<void> | undefined;
-    const close = () => (closing ??= closeBrowser(browser, closeMs));
-    const onStop = () => { void close(); };
-    signal.addEventListener('abort', onStop, { once: true });
+    const captureLimits = typeof limits === 'function' ? limits(worker) : limits;
+    const report = captureLimits?.diagnostic;
+    let preparationFailure: ExportDiagnostic | undefined;
+    let closedBeforeRetry = false;
+    const reportFailure = (entry: ExportDiagnostic | undefined) => {
+      if (entry && !signal.aborted) emitDiagnostic(report, entry);
+    };
+    const openAttempt = async (browserLaunch: typeof launch) => {
+      preparationFailure = undefined;
+      const browser = await launchExportBrowser({ executablePath, signal, ...browserLaunch });
+      let ready = false;
+      let closing: Promise<boolean> | undefined;
+      const close = () => (closing ??= closeBrowserConfirmed(browser, closeMs));
+      const onStop = () => { void close(); };
+      signal.addEventListener('abort', onStop, { once: true });
+      try {
+        signal.throwIfAborted();
+        const surface = await openRenderSurface(browser, origin, target, resolution, report ? {
+          ...captureLimits,
+          diagnostic: entry => {
+            if (ready) reportFailure(entry);
+            else preparationFailure = entry;
+          },
+        } : captureLimits);
+        signal.throwIfAborted();
+        ready = true;
+        versions[worker] = browser.version();
+        return { surface, close: async () => { await close(); } };
+      } catch (error) { closedBeforeRetry = await close(); throw error; }
+      finally { signal.removeEventListener('abort', onStop); }
+    };
     try {
+      return await openAttempt(launch);
+    } catch (error) {
+      if (!(error instanceof ExportWebglPreparationError)) {
+        reportFailure(preparationFailure);
+        throw error;
+      }
       signal.throwIfAborted();
-      versions[worker] = browser.version();
-      const surface = await openRenderSurface(browser, origin, target, resolution, typeof limits === 'function' ? limits(worker) : limits);
-      signal.throwIfAborted();
-      return { surface, close };
-    } catch (error) { await close(); throw error; }
-    finally { signal.removeEventListener('abort', onStop); }
+      if (!closedBeforeRetry) {
+        reportFailure(preparationFailure);
+        throw error;
+      }
+      // No frames have been handed to the encoder yet. Try one fresh browser with identical settings.
+      try { return await openAttempt({ ...launch, attempts: 1 }); }
+      catch (retryError) {
+        signal.throwIfAborted();
+        reportFailure(preparationFailure ?? {stage:'prepare',outcome:'failed'});
+        throw retryError instanceof ExportWebglPreparationError ? error : retryError;
+      }
+    }
   } };
 }
 export interface FrameEncoder {
@@ -236,13 +365,13 @@ export interface FrameEncoder {
   stop(): Promise<void>;
 }
 /** FFmpeg reading intermediate frames on stdin. Its exit status and stderr tail decide success. */
-export function startFrameEncoder(bin: string, args: string[], signal: AbortSignal): FrameEncoder {
+export function startFrameEncoder(bin: string, args: string[], signal: AbortSignal, failure = '動画の符号化に失敗しました'): FrameEncoder {
   const encoder = spawn(bin, args, { stdio: ['pipe', 'ignore', 'pipe'], signal });
   let stderr = '';
   encoder.stderr!.on('data', data => { stderr = (stderr + String(data)).slice(-16000); });
   encoder.stdin!.on('error', () => undefined);
   const done = new Promise<void>((resolve, reject) => {
-    encoder.once('error', reject); encoder.once('close', code => code === 0 ? resolve() : reject(new Error(`動画の符号化に失敗しました: ${stderr || code}`)));
+    encoder.once('error', reject); encoder.once('close', code => code === 0 ? resolve() : reject(new Error(`${failure}: ${stderr || code}`)));
   });
   void done.catch(() => undefined);
   return {
@@ -274,6 +403,12 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
   const {settings,outputResolution,crf,filter}=nativeExportVideoSettings(doc.resolution,requestedSettings);
   // N drawing workers and block length L (exportParallel.ts). Read before any work so a bad value fails at once.
   const parallel = exportParallelSettings(doc.resolution);
+  let diagnosticBudget = 2;
+  const diagnostic = (entry: ExportDiagnostic) => {
+    if (diagnosticBudget <= 0 || signal.aborted) return;
+    diagnosticBudget--;
+    recordExportDiagnostic(entry);
+  };
   let encoder: FrameEncoder | undefined;
   const referenceLeases:SequenceAssetLease[]=[];
   // The drawing workers are closed by renderExportFrames on the same abort.
@@ -293,7 +428,9 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
     /** Both engines end here: FFmpeg finishes, the file is checked, the proof is written (`video` = what the drawing
      * produced, in the proof's order), the admitted sources are confirmed, and the output is published. */
     const publish = async (finishing: FrameEncoder, video: object, check?: (probe: unknown) => void) => {
-      status.phase = 'finalizing'; await finishing.finish(); encoder = undefined;
+      status.phase = 'finalizing';
+      await waitForExportFinish(finishing.finish(), diagnostic);
+      encoder = undefined;
       signal.throwIfAborted();
       const probe = await probeExportFile(ffprobe.bin, partial, { signal, maxBuffer: 1024 * 1024 });verifyExportProbe(doc,probe,audio.sampleCount,outputResolution);check?.(probe);
       const handle = await open(partial, 'r+'); try { await handle.sync(); } finally { await handle.close(); }
@@ -304,7 +441,7 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
       // before encoding finishes. Keep the admitted reference generation through
       // the final publication check, even when no further HTTP reads are needed.
       for(const reference of referenceLeases)await reference.verify();
-      signal.throwIfAborted(); await rename(partial, join(directory, 'output.mp4'));
+      signal.throwIfAborted(); await rename(partial, join(directory, nativeExportOutputName(settings)));
     };
     if (settings.engine === 'canvas') {
       // HTML in Canvas + VideoEncoder (exportCanvas.ts): FFmpeg takes the browser's H.264 as it is, with the audio.
@@ -312,7 +449,7 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
       status.phase = 'rendering';
       const frameEncoder = encoder, references: Array<{ frame: number; sha256: string }> = [];
       const drawn = await renderCanvasExport({ executablePath: chromiumBin.bin, origin, target: { projectId: status.projectId, jobId: status.id }, resolution: doc.resolution, fps: doc.fps,
-        frames: doc.sequenceEndFrame, quality: settings.quality, signal, write: bytes => frameEncoder.write(bytes), encoderClosed: frameEncoder.closed,
+        frames: doc.sequenceEndFrame, quality: settings.quality, signal, diagnostic, write: bytes => frameEncoder.write(bytes), encoderClosed: frameEncoder.closed,
         referenceFrames: new Set([0, Math.floor(doc.sequenceEndFrame / 2), doc.sequenceEndFrame - 1]),
         async reference(frame, png) {
           await writeFile(join(directory, `frame-${frame}.png`), png, { flag: 'wx' });
@@ -320,7 +457,8 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
         },
         progress(completed) { status.completedFrames = completed; progress?.(); } });
       await publish(frameEncoder, { browser: drawn.browser, engine: 'canvas', parallel: { workers: 1, blockFrames: CANVAS_KEY_FRAME_INTERVAL }, intermediate: { format: 'h264' },
-        encoder: drawn.encoder, framesSha256: drawn.streamSha256, references }, verifyNoFrameReordering);
+        encoder: drawn.encoder, framesSha256: drawn.streamSha256, references,
+        ...(drawn.trackMatteSkipped?{trackMatteSkipped:true}:{}) }, verifyNoFrameReordering);
       return;
     }
     // Measurement only (scripts/export-baseline.ts); unset in the product.
@@ -329,12 +467,12 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
     const captureMode = 'fast', intermediate = captureFrameFormat(captureMode);
     const workers = chromiumExportWorker({ executablePath: chromiumBin.bin, origin, target: { projectId: status.projectId, jobId: status.id }, resolution: doc.resolution,
       limits: () => {
-        const limits: RenderLimits = { captureMode, retainFrames: exportRetainFrames(trace) };
+        const limits: RenderLimits = { captureMode, retainFrames: exportRetainFrames(trace), diagnostic };
         return trace ? { ...limits, recordSamples: true, onFrameTiming: ({ frame, ...value }) => { timings.set(frame, value); } } : limits;
       } });
     // The renderer produces sRGB RGB. Matrix/range conversion (of the JPEG intermediate too) and compression are
     // explicit; FFmpeg adds no layout, transitions, or creative color processing.
-    encoder = startFrameEncoder(ffmpeg.bin, encoderArguments({ fps: doc.fps, audioFile, filter, crf, output: partial, input: intermediate }), signal);
+    encoder = startFrameEncoder(ffmpeg.bin, encoderArguments({ fps: doc.fps, audioFile, filter, crf, output: partial, input: intermediate, container:settings.container, bitrateMbps:settings.bitrateMbps }), signal);
     status.phase = 'rendering';
     const framesDigest = createHash('sha256'), references: Array<{ frame: number; sha256: string }> = [];
     const referenceFrames = new Set([0, Math.floor(doc.sequenceEndFrame / 2), doc.sequenceEndFrame - 1]);
@@ -360,7 +498,8 @@ export async function runSequenceExport({ plan, projectDirectory, directory, ori
     trace?.rendered?.({ jobId: status.id, parallel, stats: rendered,
       decode: rendered.workers.length === 1 ? rendered.workers[0]!.decode : rendered.workers.map(worker => worker.decode) });
     await publish(frameEncoder, { browser: workers.versions[0], parallel,
-      intermediate: intermediate === 'jpeg' ? { format: intermediate, quality: EXPORT_JPEG_QUALITY } : { format: intermediate }, framesSha256: framesDigest.digest('hex'), references });
+      intermediate: intermediate === 'jpeg' ? { format: intermediate, quality: EXPORT_JPEG_QUALITY } : { format: intermediate }, framesSha256: framesDigest.digest('hex'), references,
+      ...(rendered.trackMatteSkipped?{trackMatteSkipped:true}:{}) });
   } finally {
     signal.removeEventListener('abort', abort);
     if (encoder) await encoder.stop();

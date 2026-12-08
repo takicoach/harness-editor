@@ -1,10 +1,10 @@
-import {applySequenceCommand,type SequenceCommand} from './commands';
+import {rememberOwnershipCaptionPart,rememberOwnershipFragments,rememberOwnershipMerge} from './rippleOwnershipContext';
 import {SequenceError} from './errors';
 import {clipEnd,type SequenceClip,type SequenceDocument,type SpeedCaptionLedger,type SpeedCaptionPart} from './model';
-import {addTime,compareTime,divideTime} from './time';
+import {addTime,compareTime,divideTime,rational} from './time';
 import {captionLedgers,captionPartWindow,materializeSpeedCaptions,refreshCaptionBaselines,speedProjectionForDocument,speedReservedIds,upgradeNativeSpeedMetadata} from './speedCaptionLedger';
 import {independentAudioMap} from './speedTopologyProjection';
-import {rebindCutArchiveFragments,type CutFragment} from './cutArchive';
+import {rebindCutArchiveFragments,type CutFragment,type CutSlice} from './cutArchive';
 
 export type CaptionCommand=
   |{type:'split-caption';clipId:string;frame:number;leftText:string;rightText:string}
@@ -15,9 +15,9 @@ function textClip(document:SequenceDocument,id:string){
   if(!clip||(clip.content.kind!=='telop'&&clip.content.kind!=='title'))return fail('対象の字幕がありません');
   return clip;
 }
-function textCommand(clip:SequenceClip,text:string):SequenceCommand{
+function setText(clip:SequenceClip,text:string):void{
   if(clip.content.kind!=='telop'&&clip.content.kind!=='title')return fail('本文を編集できない素材です');
-  return {type:'update-clip',clipId:clip.id,patch:{name:text,content:{...clip.content,data:{...clip.content.data,text}}}};
+  clip.name=text;clip.content={...clip.content,data:{...clip.content.data,text}};
 }
 function presentation(ledger:SpeedCaptionLedger,part:SpeedCaptionPart,text:string){
   const template=structuredClone(part.presentation?.template??ledger.template);
@@ -38,7 +38,7 @@ function materialize(document:SequenceDocument,insertAfter?:{left:string;right:s
 }
 
 /** A caption's own split edits its source intent, without splitting the AV provider. */
-export function applyCaptionCommand(document:SequenceDocument,command:CaptionCommand,fresh:(prefix:string)=>string):SequenceDocument{
+export function applyCaptionCommand(document:SequenceDocument,command:CaptionCommand,fresh:(prefix:string)=>string,rebuild:(document:SequenceDocument,recipes:Map<string,CutSlice[]>)=>SequenceDocument):SequenceDocument{
   if(command.type==='split-caption'){
     const clip=textClip(document,command.clipId);
     if(!Number.isSafeInteger(command.frame)||command.frame<=clip.startFrame||command.frame>=clipEnd(clip))return fail('字幕の途中へ再生位置を移動してください');
@@ -68,12 +68,17 @@ export function applyCaptionCommand(document:SequenceDocument,command:CaptionCom
         {original:clip,slice:{from:command.frame,to:clipEnd(clip),start:command.frame},clip:result.clips.find(c=>c.id===right.reservedRenderId)!},
       ];
       rebindCutArchiveFragments(document,result,new Map([[clip.id,fragments]]));
+      rememberOwnershipCaptionPart(result,ledger.captionId,part.partId,ledger.captionId,part);
+      rememberOwnershipCaptionPart(result,ledger.captionId,part.partId,ledger.captionId,right);
+      // One pass over the result: look clips up by ID instead of scanning per original clip.
+      const resultClips=new Map(result.clips.map(c=>[c.id,c]));
+      rememberOwnershipFragments(result,new Map(document.clips.map(original=>[original.id,original.id===clip.id?fragments:[{original,clip:resultClips.get(original.id)!,slice:{from:original.startFrame,to:clipEnd(original),start:original.startFrame}}]])));
       return result;
     }
-    const split:SequenceCommand={type:'split',clipIds:[clip.id],frame:command.frame,linked:false},candidate=applySequenceCommand(document,split);
+    const candidate=rebuild(next??document,new Map([[clip.id,[{from:clip.startFrame,to:command.frame,start:clip.startFrame},{from:command.frame,to:clipEnd(clip),start:command.frame}]]]));
     const oldIds=new Set(document.clips.map(c=>c.id)),right=candidate.clips.find(c=>!oldIds.has(c.id)&&c.trackId===clip.trackId&&c.startFrame===command.frame);
     if(!right)return fail('字幕の分割先がありません');
-    return applySequenceCommand(candidate,{type:'batch',commands:[textCommand(candidate.clips.find(c=>c.id===clip.id)!,command.leftText),textCommand(right,command.rightText)]});
+    setText(candidate.clips.find(c=>c.id===clip.id)!,command.leftText);setText(right,command.rightText);return candidate;
   }
   const first=textClip(document,command.firstClipId),second=textClip(document,command.secondClipId);
   if(first.id===second.id||first.trackId!==second.trackId||first.content.kind!==second.content.kind||second.startFrame<clipEnd(first))return fail('同じトラックの後に続く字幕を選択してください');
@@ -95,7 +100,19 @@ export function applyCaptionCommand(document:SequenceDocument,command:CaptionCom
     next.clips=next.clips.filter(c=>c.id!==second.id);
     const merged=captionPartWindow(next,one.part);
     if(merged.startFrame!==beforeWindow.startFrame||merged.endFrame!==afterWindow.endFrame)return fail('字幕の表示範囲を保って結合できません');
-    return materialize(next);
+    const result=materialize(next);
+    rememberOwnershipMerge(result,{binding:{kind:'caption-part',captionId:one.ledger.captionId,partId:one.part.partId},sources:[first,second].map(clip=>{
+      const previous=registeredPart(document,clip.id);
+      return previous?{binding:{kind:'caption-part' as const,captionId:previous.ledger.captionId,partId:previous.part.partId},sourceStart:previous.part.intentStart,sourceEnd:previous.part.intentEnd}
+        :{binding:{kind:'clip' as const,clipId:clip.id},sourceStart:rational(clip.startFrame),sourceEnd:rational(clipEnd(clip))};
+    })});
+    const resultClips=new Map(result.clips.map(c=>[c.id,c]));
+    rememberOwnershipFragments(result,new Map(document.clips.map(original=>{const clip=resultClips.get(original.id);return [original.id,clip?[{original,clip,slice:{from:original.startFrame,to:clipEnd(original),start:clip.startFrame}}]:[]];})));
+    return result;
   }
-  return applySequenceCommand(document,{type:'batch',commands:[{type:'delete',clipIds:[second.id],linked:false},{type:'trim',clipId:first.id,edge:'end',frame:clipEnd(second),linked:false},textCommand(first,text)]});
+  const result=rebuild(next??document,new Map([[first.id,[{from:first.startFrame,to:clipEnd(second),start:first.startFrame}]],[second.id,[]]]));
+  setText(result.clips.find(c=>c.id===first.id)!,text);
+  result.sequenceEndFrame=Math.max(document.sequenceEndFrame,clipEnd(second));
+  rememberOwnershipMerge(result,{binding:{kind:'clip',clipId:first.id},sources:[first,second].map(clip=>({binding:{kind:'clip' as const,clipId:clip.id},sourceStart:rational(clip.startFrame),sourceEnd:rational(clipEnd(clip))}))});
+  return result;
 }

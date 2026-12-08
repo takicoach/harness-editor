@@ -117,6 +117,10 @@ export interface RestoreResult {
 }
 export interface EmptyResult {
   removed: number;
+  /** 全件削除で消さずに残した数（新しい編集画面の素材の組と、使われている旧画面の素材。案件のゴミ箱だけ。無ければ 0）。 */
+  left: number;
+  /** 全件削除で何をなぜ残したかの文（サーバーが返した時だけ）。 */
+  notice?: string;
   libraries: LibrariesPatch | null;
 }
 
@@ -136,7 +140,9 @@ export async function emptyTrashRequest(id: string | null, entryId?: string): Pr
     ...(entryId === undefined ? { all: true } : { entryId }),
   });
   if (typeof b['removed'] !== 'number') throw malformed();
-  return { removed: b['removed'], libraries: readLibraries(b) };
+  const left = b['left'], notice = b['notice'];
+  return { removed: b['removed'], left: typeof left === 'number' && left > 0 ? left : 0,
+    ...(typeof notice === 'string' && notice !== '' ? { notice } : {}), libraries: readLibraries(b) };
 }
 
 /** プロジェクト本体をルートのゴミ箱へ移動する。 */

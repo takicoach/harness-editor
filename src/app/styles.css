@@ -108,7 +108,6 @@
   --dur-panel: 260ms;
   --ease-settle: cubic-bezier(0.3, 0.9, 0.3, 1);
   --ease-spring: cubic-bezier(0.3, 1.49, 0.3, 1);
-  --dur-ai-cycle: 2.4s;
 
   --topbar-h: 52px;
   --folder-w: 244px;
@@ -381,7 +380,10 @@ select {
   padding: 4px 6px;
 }
 select option { background: var(--bg-2); color: var(--fg-0); }
-::selection { background: var(--accent-soft); }
+/* タイムライン（.native-timeline は user-select:none で文字を選べない）には当てない。var() を使う ::selection が当たる要素は、
+   カスタムプロパティを 1 つ書き換えるだけで子孫全部の見た目の計算がやり直しになる（Chrome の選択色の受け継ぎ。スクロールの
+   たびに書く値が全要素に響いていた。タイムラインを滑らかにする 段階 1-1、.sdd/tl-gpu/AUDIT.md §3）。中の入力欄は今の色。 */
+:not(.native-timeline, .native-timeline *)::selection, .native-timeline :is(input, textarea)::selection { background: var(--accent-soft); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -508,7 +510,7 @@ select option { background: var(--bg-2); color: var(--fg-0); }
   transition: color .12s, border-color .12s;
 }
 .rightdock-tab:hover { color: var(--fg-0); }
-.rightdock-tab.active { color: var(--fg-0); border-bottom-color: var(--accent); }
+.rightdock-tab.active { background: var(--accent-tint); color: var(--accent-strong); }
 .rightdock-collapse, .rightdock-expand {
   margin-left: auto; background: none; border: none; color: var(--fg-3);
   cursor: pointer; font-size: 14px; padding: 6px; line-height: 1;
@@ -582,7 +584,7 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .workspace-mode-button small { margin-top: 2px; font-size: 11px; color: var(--fg-1); white-space: nowrap; }
 .workspace-mode-button:hover { color: var(--accent-strong); }
 .workspace-mode-button.active {
-  color: var(--accent-strong); border-bottom-color: var(--accent);
+  background: var(--accent-tint); color: var(--accent-strong);
 }
 .workspace-mode-button.active small { color: var(--fg-1); }
 .workspace-mode-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
@@ -724,7 +726,7 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .ml-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; flex: 0 0 auto; }
 .ml-tab { padding: 4px 10px; font-size: 11px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--fg-2); cursor: pointer; }
 .ml-tab:hover { background: var(--bg-2); }
-.ml-tab.active { background: var(--accent-soft); color: var(--fg-0); border-color: var(--accent); }
+.ml-tab.active { background: var(--accent-tint); color: var(--accent-strong); }
 /* 空状態は「次にやること」を教える（見出し＋ヒント＋フォルダを開く）。 */
 .ml-empty { padding: 20px 16px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .ml-import { margin: 0 8px 8px; min-height: 34px; flex: 0 0 auto; padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--bg-1); color: var(--accent); font-weight: 600; }
@@ -744,7 +746,8 @@ select option { background: var(--bg-2); color: var(--fg-0); }
    波形の列に上限を与え、canvas は CSS で列幅へ縮める（描画解像度は 120px のまま）。 */
 .ml-row { display: grid; grid-template-columns: minmax(0, 84px) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px; border-radius: 6px; cursor: grab; }
 .ml-row:hover { background: var(--bg-2); }
-.ml-row.selected { box-shadow: 0 0 0 2px var(--fg-0); }
+.ml-row.selected { background: var(--accent-tint); }
+.ml-row.selected .ml-row-name { color: var(--accent-strong); }
 .ml-row.playing { background: var(--bg-3, rgba(255,255,255,0.06)); }
 .ml-row-wave-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .ml-row-wave { opacity: 0.7; width: 100%; }
@@ -758,12 +761,13 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .ml-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 8px; overflow-y: auto; min-height: 0; }
 .ml-cell { display: flex; flex-direction: column; gap: 4px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-1); cursor: grab; overflow: hidden; text-align: left; position: relative; }
 .ml-cell:hover { border-color: var(--fg-3); }
-.ml-cell.selected { box-shadow: 0 0 0 2px var(--fg-0); }
+.ml-cell.selected { background: var(--accent-tint); color: var(--accent-strong); }
 .ml-thumb { aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; background: var(--bg-2); overflow: hidden; }
 .ml-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .ml-thumb-video { font-size: 12px; color: var(--fg-3); }
 .ml-thumb-video-el { width: 100%; height: 100%; object-fit: cover; display: block; background: var(--bg-1); }
 .ml-cell-name { font-size: 11px; padding: 0 6px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
+.ml-cell.selected .ml-cell-name { color: inherit; }
 .ml-cell-insert { cursor: pointer; font-size: 11px; padding: 2px 8px; border-radius: var(--radius, 6px); background: var(--bg-2); color: var(--fg-1); border: 1px solid var(--border); position: absolute; right: 6px; bottom: 6px; opacity: 0; }
 .ml-cell:hover .ml-cell-insert, .ml-cell.selected .ml-cell-insert { opacity: 1; }
 .ml-cell-insert:hover { background: var(--bg-3, rgba(255,255,255,0.06)); }
@@ -791,10 +795,10 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .fb-list { flex: 1; overflow-y: auto; padding-bottom: 12px; }
 .fb-section-title {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 14px 6px; font-size: 10.5px;
+  padding: 14px 14px 6px; font-size: 11px;
   letter-spacing: 0.08em; color: var(--fg-3); font-weight: 600;
 }
-.fb-counts { font-family: var(--font-mono); font-size: 10px; color: var(--fg-3); text-transform: none; }
+.fb-counts { font-family: var(--font-mono); font-size: 11px; color: var(--fg-3); text-transform: none; }
 .fb-item {
   display: grid; grid-template-columns: 42px 1fr auto;
   align-items: center; gap: 8px;
@@ -802,7 +806,7 @@ select option { background: var(--bg-2); color: var(--fg-0); }
   cursor: pointer; transition: background .1s;
 }
 .fb-item:hover { background: var(--bg-2); }
-.fb-item.active { background: var(--accent-tint); border-left-color: var(--accent); }
+.fb-item.active { background: var(--accent-tint); grid-template-columns: 42px 1fr 6px; }
 .fb-item.active .fb-item-name { color: var(--fg-0); }
 .fb-thumb {
   width: 42px; height: 42px; background: #000; border-radius: 4px;
@@ -818,50 +822,35 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 }
 .fb-item-meta {
   display: flex; align-items: center; gap: 5px;
-  font-family: var(--font-mono); font-size: 10px; color: var(--fg-3);
+  font-family: var(--font-mono); font-size: 11px; color: var(--fg-3);
 }
 .fb-item-meta .sep { opacity: 0.5; }
 .fb-orientation {
   display: inline-flex; align-items: center; gap: 3px;
   padding: 1px 5px 1px 4px; background: var(--bg-3); border-radius: 3px;
-  font-size: 9.5px; font-family: var(--font-mono); color: var(--fg-1);
+  font-size: 11px; font-family: var(--font-mono); color: var(--fg-1);
 }
 .fb-orientation.v { color: #88C5FF; }
 .fb-orientation.h { color: #FFB95E; }
 .fb-orientation.sq { color: #B98AFF; }
-.fb-active-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
-/* AI 作業中（.sme/status.json の activity あり）の行強調。
-   作業中=アクセント色リング＋淡いシャドウでゆっくり明滅、stale（中断?）=グレーで静止。 */
-.fb-item.fb-working {
-  border-left-color: var(--accent);
-  border-radius: 4px;
-  animation: fb-working-pulse 2.2s ease-in-out infinite;
-}
-.fb-item.fb-working.stale {
-  border-left-color: var(--fg-3);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-  animation: none;
-}
+/* AI 作業中（.sme/status.json の activity あり）の行。光る輪や明滅はやめ、「作業中」の小さな文字で示す（2026-11-30 の添削 F14）。
+   stale（中断?）は「作業中」を出さず、灰色の文字だけ。 */
 .fb-activity {
-  display: flex; align-items: center; gap: 5px;
-  font-size: 10.5px; font-weight: 700; color: var(--accent);
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11.5px; font-weight: 500; color: var(--fg-2);
   white-space: nowrap; overflow: hidden;
 }
-.fb-activity .status-spinner { width: 8px; height: 8px; }
-.fb-activity.stale { color: var(--fg-3); font-weight: 500; }
+.fb-activity-tag { flex: none; font-weight: 700; color: var(--fg-0); }
+.fb-activity.stale { color: var(--fg-3); }
 .fb-activity-label { overflow: hidden; text-overflow: ellipsis; }
-@keyframes fb-working-pulse {
-  0%, 100% { box-shadow: inset 0 0 0 1px var(--accent), 0 0 10px color-mix(in srgb, var(--accent) 35%, transparent); }
-  50% { box-shadow: inset 0 0 0 1px var(--accent), 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
-}
 
 .fb-mini { display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 6px; }
 .fb-mini-item {
   width: 28px; height: 28px; border-radius: var(--radius-sm);
   display: grid; place-items: center; background: var(--bg-2); cursor: pointer;
 }
-.fb-mini-item.active { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .fb-mini-item:hover { background: var(--bg-3); }
+.fb-mini-item.active { background: var(--accent-tint); color: var(--accent-strong); }
 .fb-mini-item.fb-working {
   box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
   animation: fb-working-pulse 2.2s ease-in-out infinite;
@@ -945,7 +934,7 @@ select option { background: var(--bg-2); color: var(--fg-0); }
   cursor: pointer; transition: background .12s;
 }
 .tx-row:hover { background: var(--bg-2); }
-.tx-row.selected { background: var(--accent-tint); border-left-color: var(--accent); }
+.tx-row.selected { background: var(--accent-tint); }
 .tx-time { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg-2); padding-top: 4px; }
 .tx-row.selected .tx-time { color: var(--accent-strong); }
 .tx-text { font-size: 15px; line-height: 1.75; color: var(--fg-0); white-space: pre-line; }
@@ -970,7 +959,7 @@ select option { background: var(--bg-2); color: var(--fg-0); }
   border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap;
 }
 .ins-tab:hover { color: var(--fg-0); }
-.ins-tab.active { color: var(--fg-0); border-bottom-color: var(--accent); }
+.ins-tab.active { background: var(--accent-tint); color: var(--accent-strong); }
 .ins-body { flex: 1; overflow-y: auto; position: relative; }
 
 /* ===== Timeline ===== */
@@ -1388,8 +1377,9 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .tl-sequence-asset-handle { position: absolute; top: 0; bottom: 0; width: min(9px, 25%); min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ew-resize; touch-action: none; }
 .tl-sequence-asset-handle.start { left: 0; }
 .tl-sequence-asset-handle.end { right: 0; }
-.tl-sequence-asset:hover .tl-sequence-asset-handle.start, .tl-sequence-asset.selected .tl-sequence-asset-handle.start { box-shadow: inset 2px 0 currentColor; }
-.tl-sequence-asset:hover .tl-sequence-asset-handle.end, .tl-sequence-asset.selected .tl-sequence-asset-handle.end { box-shadow: inset -2px 0 currentColor; }
+.tl-sequence-asset:is(:hover,.selected) .tl-sequence-asset-handle::after { content:''; position:absolute; inset-block:3px; width:2px; background:currentColor; pointer-events:none; }
+.tl-sequence-asset-handle.start::after { left:0; }
+.tl-sequence-asset-handle.end::after { right:0; }
 .tl-sequence-asset:hover .tl-sequence-asset-handle, .tl-sequence-asset.selected .tl-sequence-asset-handle { border-color: currentColor; background: color-mix(in srgb, var(--fg-0) 10%, transparent); }
 .tl.is-cut-sequence .tl-head { flex-wrap: wrap; height: auto; min-height: 38px; flex: 0 0 auto; padding-block: 6px; gap: 8px; }
 .tl.is-cut-sequence .tl-overview { display: none; }
@@ -2818,6 +2808,12 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 }
 .mp-root:hover { border-color: var(--border-strong); color: var(--fg-0); }
 .mp-root.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.mp-place-action {
+  padding: 4px 6px; border: 0; background: none; color: var(--fg-1);
+  font-size: 11.5px; cursor: pointer;
+}
+.mp-place-action:hover { color: var(--fg-0); text-decoration: underline; }
+.mp-place-action:disabled { opacity: .5; cursor: default; }
 .mp-path {
   font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left;
@@ -2908,6 +2904,12 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 }
 .vl-warn-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--fg-1); }
 
+.home-project-root {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  padding: 4px 12px; color: var(--fg-1); font-size: 12px; overflow-wrap: anywhere;
+}
+.home-project-root p { flex-basis: 100%; margin: 0; }
+.home-project-root select { min-width: 0; max-width: min(100%, 16rem); text-overflow: ellipsis; }
 .home-create-file-note { font-size: 11.5px; color: var(--fg-2); word-break: break-all; }
 .home-create-large-note {
   font-size: 11.5px;
@@ -2942,7 +2944,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
   transition: background var(--btn-dur) var(--btn-ease), color var(--btn-dur) var(--btn-ease);
 }
 .home-view-btn:hover { color: var(--fg-0); background: var(--bg-3); }
-.home-view-btn.active { background: var(--accent-soft); color: var(--accent-strong); box-shadow: var(--shadow-chip); }
+.home-view-btn.active { background: var(--accent-soft); color: var(--accent-strong); }
 .home-view-btn.active:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 
 /* パネルビュー: Notion 風ギャラリー。カードが横並びで折り返す。 */
@@ -3074,7 +3076,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 }
 .home-card-meta {
   display: flex; align-items: center; gap: 5px;
-  font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-3);
+  font-family: var(--font-mono); font-size: 11px; color: var(--fg-3);
 }
 .home-card-meta .sep { opacity: 0.5; }
 .home-badge-menu { top: calc(100% + 4px); left: 0; }
@@ -3083,7 +3085,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .status-badge {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 2px 8px; border-radius: 999px;
-  font-size: 10.5px; font-weight: 600; line-height: 1.5;
+  font-size: 11px; font-weight: 600; line-height: 1.5;
   border: 1px solid transparent; cursor: pointer;
   color: var(--status-fg, var(--fg-1));
   background: var(--status-bg, var(--bg-3));
@@ -3155,7 +3157,8 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
   border: 1px solid var(--border); background: var(--bg-2);
 }
 .export-preset:hover { border-color: var(--border-strong); }
-.export-preset.is-active { border-color: var(--accent); background: var(--accent-dim, var(--bg-3)); }
+.export-preset.is-active { background: var(--accent-tint); color: var(--accent-strong); }
+.export-preset.is-active .export-preset-label { color: inherit; }
 .export-preset-label { flex: 1; font-size: 12.5px; color: var(--fg-0); }
 .export-preset-meta { font-size: 11px; color: var(--fg-2); }
 .export-custom-note { font-size: 11.5px; color: var(--fg-2); padding: 2px 4px; }
@@ -3171,6 +3174,15 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 /* ダイアログのフッタ。確定を右端に置き、キャンセルをその左へ（macOS の並び）。
    ボタン意匠は「ボタン共通系統」（export-cancel=secondary / export-start=primary）。 */
 .export-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* 読み込み報告（TrackImportSection）。間延びの原因は、ダイアログの縦の gap に <p>・<h3>・<ul> 既定の上下 margin が重なること（flex では margin が相殺されない）。
+   報告が長い時は一覧（.track-report-body）だけをスクロールさせ、見出しとボタンの行は固定する（ダイアログ全体をスクロールさせると「閉じる」「案件を開く」が画面の外へ流れる）。 */
+.export-dialog.track-report { gap: 6px; font-size: 12.5px; overflow: hidden; }
+.track-report-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.track-report p, .track-report h3, .track-report ul { margin: 0; }
+.track-report h3 { margin-top: 6px; font-size: 12.5px; font-weight: 700; color: var(--fg-0); }
+.track-report ul { display: grid; gap: 2px; padding-left: 18px; }
+.track-report .export-head, .track-report .export-actions { flex: none; }
+.track-report .export-actions { margin-top: 8px; }
 
 /* ─── 重ジョブ負荷確認ダイアログ（HeavyJobConfirmDialog） ─── */
 .hjc-overlay {
@@ -3300,7 +3312,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 /* 新機能ステップの目印。図鑑側の .help-new-badge と同じ意匠（アクセント色の小型ピル）。 */
 .tut-new-badge {
   align-self: flex-start; margin-bottom: -4px;
-  font-size: 9px; font-weight: 700; letter-spacing: 0.06em;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
   padding: 1px 5px; border-radius: 8px;
   background: var(--accent); color: var(--accent-on);
 }
@@ -3320,7 +3332,9 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .tut-mcp-ok { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--accent-4); }
 
 .tut-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.tut-progress { font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-3); }
+/* 入口が複数ある手順（welcome）: ボタンを縦に並べる。 */
+.tut-choices { display: grid; gap: 8px; width: 100%; }
+.tut-progress { font-family: var(--font-mono); font-size: 11px; color: var(--fg-3); }
 .tut-actions { display: flex; gap: 8px; }
 /* 吹き出しのフッタ。あとで＝ghost / はじめる・次へ＝primary（「ボタン共通系統」）。 */
 .tut-skip { min-height: var(--btn-h-sm); padding: 4px 12px; font-size: 11.5px; }
@@ -3373,7 +3387,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
   background: var(--bg-2); border-bottom: 1px solid var(--border); flex: none;
 }
 .help-title { font-size: 13px; font-weight: 700; color: var(--fg-0); }
-.help-count { font-size: 10.5px; color: var(--fg-3); }
+.help-count { font-size: 11px; color: var(--fg-3); }
 .help-replay-btn {
   margin-left: auto;
   background: var(--accent-soft); color: var(--accent-strong);
@@ -3410,7 +3424,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 }
 .help-chips { display: flex; gap: 4px; flex-wrap: wrap; padding: 2px 0 4px; }
 .help-chip {
-  font-size: 10px; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; padding: 3px 9px; border-radius: 999px;
   background: var(--bg-2); border: 1px solid var(--border); color: var(--fg-2);
   cursor: pointer;
 }
@@ -3421,7 +3435,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .help-group { display: flex; flex-direction: column; }
 .help-item-wrap { display: flex; flex-direction: column; }
 .help-cat-heading {
-  font-size: 9.5px; color: var(--fg-3); letter-spacing: 0.08em;
+  font-size: 11px; color: var(--fg-3); letter-spacing: 0.08em;
   padding: 6px 9px 2px;
 }
 .help-item {
@@ -3433,7 +3447,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .help-item.active { background: var(--bg-3); border-color: var(--border-strong); color: var(--fg-0); }
 .help-item-no {
   width: 18px; height: 18px; border-radius: 50%; background: var(--bg-4); color: var(--fg-2);
-  font-size: 9.5px; display: flex; align-items: center; justify-content: center; flex: none;
+  font-size: 11px; display: flex; align-items: center; justify-content: center; flex: none;
 }
 .help-item.active .help-item-no { background: var(--accent); color: var(--accent-on); font-weight: 700; }
 .help-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3441,7 +3455,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
    （項目を開くと消えるので、居座って邪魔にはならない）。 */
 .help-new-badge {
   margin-left: auto; flex: none;
-  font-size: 9px; font-weight: 700; letter-spacing: 0.06em;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
   padding: 1px 5px; border-radius: 8px;
   background: var(--accent); color: var(--accent-on);
 }
@@ -3459,10 +3473,20 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .help-cap-row { display: flex; align-items: center; gap: 8px; }
 .help-cap { font-size: 13px; font-weight: 700; color: var(--fg-0); }
 .help-detail-chip {
-  font-size: 10px; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; padding: 3px 9px; border-radius: 999px;
   background: var(--bg-2); border: 1px solid var(--border); color: var(--fg-2);
 }
 .help-desc { font-size: 11.5px; line-height: 1.7; color: var(--fg-1); margin: 0; }
+.help-instruction { flex: none; }
+.help-instruction h3 { margin: 0 0 3px; font-size: 12px; color: var(--fg-0); }
+.help-handoff-tables { display: grid; gap: 12px; min-width: 0; }
+.help-handoff-tables table { width: 100%; border-collapse: collapse; font-size: 11.5px; color: var(--fg-1); }
+.help-handoff-tables caption { margin-bottom: 4px; text-align: left; font-weight: 700; color: var(--fg-0); }
+.help-handoff-tables th, .help-handoff-tables td {
+  padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top;
+}
+.help-handoff-tables tbody th { font-weight: 400; }
+.help-handoff-tables td { white-space: nowrap; }
 .help-nav { display: flex; justify-content: space-between; align-items: center; margin-top: auto; }
 /* 前へ／次へ＝secondary（意匠は「ボタン共通系統」）。ナビなので寸法だけ 1 段小さく。 */
 .help-nav-btn { min-height: var(--btn-h-sm); padding: 4px 14px; font-size: 11.5px; }
@@ -3471,7 +3495,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .help-next:hover:not(:disabled) {
   background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong);
 }
-.help-nav-count { color: var(--fg-3); font-size: 10px; }
+.help-nav-count { color: var(--fg-3); font-size: 11px; }
 
 /* 狭幅（目安 640px 未満）: 1カラム・リスト全幅＋選択項目直下にアコーディオン展開。 */
 .help-accordion {
@@ -3503,30 +3527,34 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .clt-term-frame { position: relative; flex: 1; min-height: 220px; display: flex; flex-direction: column; border-radius: var(--radius-md); }
 /* 狭い右の列（1280×720 で高さ 300px ほど）では、上の表示の下に端末が押し出されないよう最低の高さを下げる。 */
 .native-ai-panel .clt-term, .native-ai-panel .clt-term-frame { min-height: 140px; }
-/* 同じ列では、使える AI の「見つかった場所」（導入先のパス）を出さない。未導入の案内は残す。 */
-.native-ai-panel .clt-tool[data-state="ready"] + .clt-tool-hint { display: none; }
 .native-ai-panel .clt-tools { padding: 4px 8px; }
+/* 声で入力（VoiceNoteButton）。狭い列でも端末の行を空けるため 1 行に収め、説明は折り返す。 */
+.clt-voice { flex: none; }
+.native-ai-panel .clt-voice { padding: 0 8px; }
 .clt-term-frame.is-drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .clt-drop-hint {
   position: absolute; inset: auto 12px 12px; padding: 8px 12px; border-radius: var(--radius-md);
   background: var(--accent); color: var(--accent-on); font-size: 12px; font-weight: 600; text-align: center; pointer-events: none;
 }
-/* AI タブのツール切替。導入状況にかかわらず常に 2 ボタン出す（設計 E・2026-09-16）。 */
-.clt-tools { display: flex; gap: 12px; flex-wrap: wrap; padding: 8px; }
-.clt-tool-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 0; }
+/* AI タブのツール切替（束 A O6）。導入状況にかかわらず全部の道具（Claude / Codex / Antigravity）を AI の印だけの 24px の切替で出す。
+   選んでいる物は一段明るい面（色の塗り・丸すぎる形は使わない）。名前と見つかった場所はツールチップ。説明の行は使えない物にだけ 1 行。 */
+.clt-tools { display: flex; align-items: center; gap: 2px; padding: 6px 8px; }
 .clt-tool {
-  padding: 2px 10px; font-size: 11px; border-radius: 999px;
-  border: 1px solid var(--border); background: transparent; color: var(--fg-2); cursor: pointer;
+  display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; min-height: 24px; padding: 0;
+  border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--fg-1); cursor: pointer;
 }
-.clt-tool:hover:not(:disabled) { color: var(--fg-1); border-color: var(--border-strong); }
-.clt-tool-on { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
-.clt-tool:disabled { opacity: 0.5; cursor: progress; }
-.clt-tool[data-state="ready"] { font-weight: 600; }
-.clt-tool[data-state="missing"], .clt-tool[data-state="unverified"] { opacity: .6; }
-.clt-tool-hint { color: var(--fg-2); font-size: var(--native-font-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.clt-tool:hover:not(:disabled) { background: var(--bg-2); border-color: var(--border); }
+.clt-tool-on { background: var(--sel-bg, var(--bg-3)); border-color: var(--border); color: var(--fg-0); }
+.clt-tool:disabled { cursor: default; }
+.clt-tool:disabled:not([data-state="ready"]) { opacity: .45; }
+.clt-tool-notes { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 6px; }
+.clt-tool-note { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); }
+.clt-tool-hint { min-width: 0; color: var(--fg-2); font-size: var(--native-font-sub, 11.5px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 「導入手順を見る」のリンクは省略で切らずに折り返す（実機確認 14・狭い右の列で「導入手…」になった）。 */
 .clt-tool-hint:has(a) { white-space: normal; overflow: visible; }
-.clt-tool-cell .clt-install-btn { padding: 2px 10px; font-size: 11px; align-self: flex-start; }
+/* 小さな文字のリンクも押せる範囲は高さ 24px（見た目と行の高さは変えない。添削 F16）。 */
+.clt-tool-hint a { display: inline-block; padding-block: 6px; margin-block: -6px; }
+.clt-tool-note .clt-install-btn { flex: none; padding: 2px 10px; font-size: 11.5px; }
 .clt-install-progress {
   display: flex; align-items: center; gap: 4px; align-self: flex-start;
   font-size: 11px; color: var(--fg-2);
@@ -3569,7 +3597,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--fg-2, #888);
 }
 .home-step-dot {
@@ -3608,7 +3636,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 /* 手動 stage 固定バッジ */
 .home-card-manual {
   margin-left: 4px;
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 5px;
   border-radius: 8px;
   border: 1px solid var(--border, #ccc);
@@ -3629,7 +3657,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .home-drop-hint {
   position: absolute;
   inset: 8px;
-  border: 2px dashed var(--accent);
+  border: 2px solid var(--accent);
   border-radius: var(--radius-md);
   display: flex;
   align-items: center;
@@ -3720,7 +3748,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 /* ─── 選択モード（複数選択 → 一括ゴミ箱移動） ─── */
 /* 選択モードのトグル。ghost が既定・オンの間はアクセントの面を張って「今この状態」を示す。 */
 .home-select-toggle.active {
-  background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent);
+  background: var(--accent-soft); color: var(--accent-strong);
 }
 .home-select-toggle.active:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--accent-strong);
@@ -3747,7 +3775,9 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 .home-card.select-mode .home-card-badge-wrap { left: 38px; }
 /* 素の青いチェックはテーマから浮くのでアクセント色に揃える。 */
 .home-card-check input { accent-color: var(--accent); cursor: pointer; }
-.home-card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.home-card.selected { background: var(--accent-tint); color: var(--accent-strong); }
+.home-grid .home-card.selected { background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); }
+.home-card.selected .home-card-name { color: inherit; }
 .home-bulk-notice {
   display: flex; align-items: center; gap: 10px; flex-shrink: 0;
   margin: 0 22px 8px; padding: 8px 12px;
@@ -3778,7 +3808,7 @@ button, [role="tab"], .tl-head h2, .tx-head h2, .fb-section-title {
 /* カードの保存先・リンク先の実体パス（非エンジニア向けに日本語ラベル＋等幅パス）。 */
 .home-card-path,
 .home-card-link {
-  font-size: 10.5px; color: var(--fg-3); font-family: var(--font-mono);
+  font-size: 11px; color: var(--fg-3); font-family: var(--font-mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   /* direction:rtl で末尾を残す小技は使わない — 日本語ラベルと混在すると
      「保存先:」が行末へ回り込んで読めなくなる。全文は title（tooltip）で出す。 */

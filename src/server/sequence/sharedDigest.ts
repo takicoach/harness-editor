@@ -4,11 +4,19 @@ import {open} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {SharedPreparations} from './sharedPreparation';
 import {mediaCopyFakeActive} from './mediaCopy/io';
-import {UnresponsiveFileError,watchedFs} from './fsWatch';
+import {UnresponsiveFileError,volumeOf,watchedFs} from './fsWatch';
 
 /** dev・ino・size・mtime・ctime。照合の記憶はこの識別情報ごと（設計 §2-3。参照素材はディスクにも残す）。 */
 export const fileIdentity=(s:Pick<Stats,'dev'|'ino'|'size'|'mtimeMs'|'ctimeMs'>)=>JSON.stringify([s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs]);
 export class FileChangedError extends Error{constructor(){super('読み取り中に素材が変更されました');this.name='FileChangedError';}}
+/** The current file cannot stand in for the originally registered content. */
+const ASSET_CONTENT_MISMATCH = 'ASSET_CONTENT_MISMATCH';
+// Reference status and preflight reserve `code` for filesystem failures.
+export class AssetContentMismatchError extends Error { readonly assetErrorCode = ASSET_CONTENT_MISMATCH; }
+/** The export runner and its host can load independent copies of this module. */
+export function isAssetContentMismatchError(error: unknown): error is AssetContentMismatchError {
+  return error instanceof Error && 'assetErrorCode' in error && error.assetErrorCode === ASSET_CONTENT_MISMATCH;
+}
 const digests=new SharedPreparations<string>();
 /**
  * SD カードの遅い読みの再現専用（1MiB ごとの待ち）。試験の実行中（vitest が VITEST を立てる）と、確かめ終えた実ブラウザ監査の偽装が有効な間（mediaCopyFakeActive）だけ読み、
@@ -17,7 +25,7 @@ const digests=new SharedPreparations<string>();
 const testDelayMs=()=>process.env.VITEST||mediaCopyFakeActive()?Number(process.env.HARNESS_TEST_DIGEST_DELAY_MS??0):0;
 /** 読み終わっていない全体読み（組ごと）。work はその読みの中止の合図、lastProgress は最後に 1MiB 読めた時刻（始めた時刻）。
  * 中止された読みも、OS の読み待ちから戻るまで残る。 */
-interface Read {work:AbortSignal;lastProgress:number}
+interface Read {work:AbortSignal;lastProgress:number;volume:string}
 const reading=new Map<string,Set<Read>>(),listeners=new Map<string,Set<(bytes:number)=>void>>();
 /** 中止されてからこの長さ読み進んでいない読みは「止まった読み」。待ち手が去っただけの読みは次の 1MiB で終わるので数えない。 */
 const STUCK_IDLE_MS=10_000;
@@ -29,6 +37,11 @@ export function stuckDigestRead(path:string,identity:string):boolean{
   for(const read of reading.get(JSON.stringify([path,identity]))??[])if(read.work.aborted&&Date.now()-read.lastProgress>=STUCK_IDLE_MS)return true;
   return false;
 }
+/** 中止の合図を受けた指紋の読みが、この置き場からまだ戻っていないか。 */
+export function hasUnreturnedDigestWork(volume:string):boolean{
+  for(const reads of reading.values())for(const read of reads)if(read.volume===volume&&read.work.aborted)return true;
+  return false;
+}
 /** 同じファイル（同じ識別情報）の SHA-256 は同時に1本だけ。持ち主は共有の待ち合わせで、最初の要求が取り消されても待っている要求のために続ける。
  * onProgress は、この呼び手が待っている間、同じ組の読みが 1MiB 進むごとに、その回に実際に読めたバイト数（最後は 1MiB 未満のことがある）を渡して呼ぶ
  * （合流した呼び手にも。参照素材の照合の見張りと読みの速さの計測が使う）。 */
@@ -38,7 +51,7 @@ export function sharedFileDigest(path:string,identity:string,signal?:AbortSignal
     // 前の待ち手が見限った読みがまだ戻っていなければ、開き直さずに同じ失敗にする（止まった読みを積み重ねて作業用スレッドを使い切らない。
     // 参照素材の裏の照合は呼ぶ前に同じ確かめをする。管理素材の書き出し前の確認はここで止まる）。
     if(stuckDigestRead(path,identity))throw new UnresponsiveFileError('read',path,STUCK_IDLE_MS);
-    const read:Read={work,lastProgress:Date.now()};let reads=reading.get(key);if(!reads)reading.set(key,reads=new Set());reads.add(read);
+    const read:Read={work,lastProgress:Date.now(),volume:volumeOf(path)};let reads=reading.get(key);if(!reads)reading.set(key,reads=new Set());reads.add(read);
     try{
       const handle=await watchedFs('open',path,()=>open(path,constants.O_RDONLY|constants.O_NOFOLLOW));
       try{

@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import {createRef} from 'react';
+import {LOCK_FIELD_NOTICE} from './editing/trackLock';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
@@ -10,6 +11,7 @@ import {rational as r} from '../../core/sequence/time';
 import {MAX_SEQUENCE_COMMAND_LEAVES} from '../../core/sequence/commandTypes';
 import {DEFAULT_MAIN_LAYOUT} from '../../core/mainLayout';
 import type {RenderedSceneGeometry} from '../../preview/native/renderGeometry';
+import {derivedScaleBoxes,withDerivedScaleBoxes} from './previewScaleBox';
 const resizeCallbacks=new Set<()=>void>();
 beforeEach(()=>vi.stubGlobal('ResizeObserver',class {
   constructor(readonly callback:()=>void){resizeCallbacks.add(callback);}
@@ -20,7 +22,7 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();resizeCallbacks.clear();});
 const deferred=()=>{let resolve!:(ok:boolean)=>void;const promise=new Promise<boolean>(done=>{resolve=done;});return {promise,resolve};};
 const pointer=(target:EventTarget,type:string,x:number,y:number)=>{const event=new MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y});Object.defineProperty(event,'pointerId',{value:1});target.dispatchEvent(event);};
 function fixture(prepare:()=>Promise<boolean>=async()=>true,commit:()=>Promise<boolean>=async()=>true,
-  options:{image?:boolean;element?:'text'|'title'|'rect'|'ellipse'|'triangle'|'line'|'arrow'|'angle';selected?:string[];snapEnabled?:boolean;configure?:(document:SequenceDocument,geometry:RenderedSceneGeometry)=>void;draw?:(document:SequenceDocument|null)=>Promise<void>}={}){
+  options:{image?:boolean;element?:'text'|'title'|'rect'|'ellipse'|'triangle'|'line'|'arrow'|'angle';selected?:string[];snapEnabled?:boolean;configure?:(document:SequenceDocument,geometry:RenderedSceneGeometry)=>void;draw?:(document:SequenceDocument|null)=>Promise<void>;lockStopped?:()=>boolean}={}){
   let document:SequenceDocument={schemaVersion:2,id:'doc',name:'test',revision:1,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:100,background:'#000000',assets:[],tracks:[{id:'v',name:'映像',kind:'visual',enabled:true}],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'},clips:[{id:'video',name:'映像',trackId:'v',startFrame:0,durationFrames:100,clock:{offset:r(0),rate:r(1),duration:r(100)},content:{kind:'video',assetId:'media',streamIndex:0,sourceIn:r(0),rate:r(1)},visual:{layout:structuredClone(DEFAULT_MAIN_LAYOUT),opacity:1,keyframes:[]}}]};
   const geometry:RenderedSceneGeometry={documentId:'doc',revision:1,frame:10,resolution:document.resolution,videos:[{clipId:'video',source:{displayWidth:320,displayHeight:180,sampleAspectRatio:1,rotation:0},fittedSize:{width:320,height:180},transform:{x:0,y:0,scale:1,rotation:0,flipH:false,flipV:false,opacity:1},bounds:{x:0,y:0,width:320,height:180,rotation:0},transition:false,animated:false}]};
   if(options.image){
@@ -39,7 +41,7 @@ function fixture(prepare:()=>Promise<boolean>=async()=>true,commit:()=>Promise<b
   let width=320,height=180,left=0;
   const stage=window.document.createElement('div');stage.getBoundingClientRect=()=>({x:left,y:0,left,top:0,right:left+width,bottom:height,width,height,toJSON(){return {};}});
   const ref=createRef<NativeManipulationHandle>(),commands:PreviewPlacementCommit[]=[],shapeCommands:PreviewShapeCommit[]=[],frames:Array<SequenceDocument|null>=[],busy:boolean[]=[];
-  const props={document,frame:10,geometry,stage:{current:stage},selected:options.selected??['video'],snapEnabled:options.snapEnabled,disabled:false,externalBusy:false,readDocument:()=>document,prepare,pause:vi.fn(),onBusy:(value:boolean)=>busy.push(value),
+  const props={document,frame:10,geometry,stage:{current:stage},selected:options.selected??['video'],snapEnabled:options.snapEnabled,disabled:false,externalBusy:false,readDocument:()=>document,lockStopped:options.lockStopped,prepare,pause:vi.fn(),onBusy:(value:boolean)=>busy.push(value),
     render:async(value:SequenceDocument|null)=>{frames.push(value);await options.draw?.(value);return geometry;},commit:async(change:PreviewPlacementCommit)=>{commands.push(change);return commit();},
     commitShape:async(change:PreviewShapeCommit)=>{shapeCommands.push(change);return commit();}};
   const view=render(<NativePreviewManipulation ref={ref} {...props}/>),handle=view.queryByLabelText(`選択した${options.element==='text'?'テキスト':options.element==='title'?'タイトル':options.element?'図形':options.image?'画像':'映像'}を移動`)!;
@@ -282,17 +284,44 @@ it('keeps an inactive component binding while manipulating active free text at t
   const content=test.frames.find(value=>value)?.clips[0]!.content;expect(content?.kind==='telop'&&content.componentAssetId).toBe('inactive');
 });
 
-it.each(['component','animation','motion','enter'] as const)('does not guess text geometry with inner %s',issue=>{
+it.each(['animation','motion','enter'] as const)('explains that moving text %s cannot be grabbed on the preview',issue=>{
   const test=fixture(undefined,undefined,{element:'text',configure:doc=>{
     const clip=doc.clips[0]!,content=clip.content;if(content.kind!=='telop')throw new Error('fixture');
-    if(issue==='component')content.textMode='component';
-    else if(issue==='animation')content.data.animation='charByChar';
+    content.textMode='component';
+    if(issue==='animation')content.data.animation='charByChar';
     else if(issue==='motion')content.data.motion={preset:'custom',from:{x:0},to:{x:1}};
     else clip.visual!.enter={kind:'slideIn',frames:10,direction:'left'};
   }});
-  expect(test.handle).toBeNull();expect(test.view.container.textContent).toMatch(issue==='component'?/部品/:issue==='enter'?/登場/:/内側/);
+  expect(test.handle).toBeNull();expect(test.view.container.textContent).toContain('動きのある字幕は');
+  expect(test.view.container.textContent).not.toContain('部品の字幕');
 });
-
+/** 毎コマの実測を消し、描いた箱 (20,110) 100×40 の当たり判定から逆算した箱だけを枠の層へ渡す。 */
+function derive(document:SequenceDocument,geometry:RenderedSceneGeometry,kind:'telop'|'image'){
+  geometry.elements=[];geometry.images=[];
+  const box={x:20,y:110,width:100,height:40},hits={documentId:'doc',revision:1,frame:10,drawSerial:1,resolution:document.resolution,viewport:{left:0,top:0,width:320,height:180},
+    items:[{clipId:'video',kind,hit:box,scaleBox:box}]};
+  const boxes=derivedScaleBoxes({document,frame:10,geometry,hits,selected:['video']});
+  Object.assign(geometry,withDerivedScaleBoxes({document,frame:10,geometry,derived:boxes,selected:['video']}));
+  expect(kind==='image'?geometry.images:geometry.elements).toEqual([expect.objectContaining({clipId:'video',bounds:{...box,rotation:0}})]);
+}
+it('gives still component text the outer placement box and resizes only the layer scale',async()=>{
+  // 固定の箱は使わず、当たり判定の箱（描いた文字 (20,110) 100×40）から逆算の関数で箱を作る（NativePreview と同じ経路）。
+  const test=fixture(undefined,undefined,{element:'text',configure:(doc,geometry)=>{const content=doc.clips[0]!.content;if(content.kind==='telop'){content.textMode='component';content.componentAssetId='pack';}
+    derive(doc,geometry,'telop');}});
+  expect(test.handle).not.toBeNull();expect(test.view.container.textContent).not.toContain('部品の字幕');
+  const corner=test.grab('テキストの右下を拡縮');
+  await act(async()=>pointer(corner,'pointerdown',120,150));await act(async()=>pointer(window,'pointerup',170,175));
+  expect(test.commands).toHaveLength(1);
+  expect(test.commands[0]!.changes[0]!.visual.layout.scale).toBeGreaterThan(1);
+});
+it('refuses a rotated still component text with the rotation notice',()=>{
+  const test=fixture(undefined,undefined,{element:'text',configure:doc=>{const clip=doc.clips[0]!;if(clip.content.kind==='telop')clip.content.textMode='component';clip.visual!.layout.rotation=12;}});
+  expect(test.handle).toBeNull();expect(test.view.container.textContent).toContain('回転・反転を設定した物は');
+});
+it('gives a component (InsertImage) image the box when its drawn box is known',()=>{
+  const test=fixture(undefined,undefined,{image:true,configure:(doc,geometry)=>{doc.rendering={imageComponentAssetId:'insert',telopBottomOffset:null,telopFontSize:null};derive(doc,geometry,'image');}});
+  expect(test.handle).not.toBeNull();expect(test.view.container.textContent).not.toContain('持ち込み部品');
+});
 it.each([undefined,.6,1e-7,20])('preserves native added text inner position and scale %s when moving its outer placement',async scale=>{
   const test=fixture(undefined,undefined,{element:'text',configure:doc=>{
     const content=doc.clips[0]!.content;if(content.kind!=='telop')throw new Error('fixture');
@@ -464,6 +493,14 @@ it('accepts injected empty-title band geometry and restores canonical drawing on
   expect(test.view.getByRole('status').textContent).toContain('保存できません');expect(test.busy.at(-1)).toBe(false);
 });
 
+it('段のロックで止められた時は、欄の中の文を「鍵を外すと反映できます」にそろえ、元へ戻す（配置・図形とも）',async()=>{
+  for(const element of [undefined,'rect'] as const){
+    const test=fixture(undefined,async()=>false,{element,lockStopped:()=>true});
+    await act(async()=>pointer(test.handle,'pointerdown',50,125));await act(async()=>pointer(window,'pointermove',80,125));await act(async()=>pointer(window,'pointerup',80,125));
+    const text=test.view.getByRole('status').textContent??'';expect([text.includes(LOCK_FIELD_NOTICE),text.includes('もう一度'),test.frames.at(-1)]).toEqual([true,false,null]);
+    test.view.unmount();
+  }
+});
 it.each(['text','title','rect','ellipse'] as const)('cancels an external revision during %s manipulation',async element=>{
   const test=fixture(undefined,undefined,{element});await act(async()=>pointer(test.handle,'pointerdown',50,125));
   await act(async()=>pointer(window,'pointermove',80,125));await act(async()=>test.external());
@@ -612,14 +649,13 @@ it('reports failed image decoding and permits a later successful gesture',async(
   await act(async()=>pointer(test.handle,'pointerdown',160,90));
   await act(async()=>pointer(window,'pointerup',192,90));expect(test.commands).toHaveLength(1);
 });
-it.each(['photo','infographic','overlay','component','flipH','flipV'] as const)('does not offer image gestures for unsupported %s',kind=>{
+it.each(['photo','infographic','overlay','flipH','flipV'] as const)('does not offer image gestures for unsupported %s',kind=>{
   const test=fixture(undefined,undefined,{image:true,configure:doc=>{
-    if(kind==='component')doc.rendering={imageComponentAssetId:'custom',telopBottomOffset:null,telopFontSize:null};
-    else if(kind==='flipH'||kind==='flipV')doc.clips[0]!.visual!.layout[kind]=true;
+    if(kind==='flipH'||kind==='flipV')doc.clips[0]!.visual!.layout[kind]=true;
     else{const content=doc.clips[0]!.content;if(content.kind==='image')content.style=kind;}
   }});
   expect(test.view.queryByLabelText('選択した画像を移動')).toBeNull();
-  expect(test.view.container.textContent).toMatch(kind==='component'?/持ち込み部品/:kind.startsWith('flip')?/反転/:/そのまま/);
+  expect(test.view.container.textContent).toMatch(kind.startsWith('flip')?/反転/:/そのまま/);
 });
 
 // T20: 複数選択のまとめドラッグ。箱は基準の 1 件目に出し、動くのは選択全部。
@@ -779,4 +815,14 @@ it('does not claim an endpoint-only restriction while the preview has no measure
   act(()=>{test.resize(0,0);});
   expect(test.view.container.querySelector('.native-manipulation-note')!.textContent)
     .not.toContain('端点で動かす図形は1つだけ');
+});
+
+it('keeps adjustment layers out of spatial editing without asking for geometry',()=>{
+  const test=fixture(undefined,undefined,{element:'rect',configure:document=>{
+    const content=document.clips[0]!.content;
+    if(content.kind!=='shape')throw new Error('a graphics fixture is required');
+    content.adjustment={brightness:100,saturation:0,blur:4};
+  }});
+  expect(test.view.queryByLabelText('選択した図形を移動')).toBeNull();
+  expect(test.view.container.querySelector('.native-manipulation-note')).toBeNull();
 });

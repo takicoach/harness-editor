@@ -11,6 +11,14 @@ import { createSequenceProject } from './sequence/create';
 import { spawnCommand } from './spawnShell';
 
 vi.mock('./sequence/create', () => ({ createSequenceProject: vi.fn() }));
+vi.mock('./optionalNativeParts', () => ({
+  projectExportXmlAvailable: () => true,
+  projectExportPrprojAvailable: () => false,
+  startupPrprojExport: () => ({ state: 'missing' }),
+  projectImportCapabilities: () => ({ xml: false, prproj: false }),
+  projectImportPrprojAvailable: () => false,
+  loadProjectImportApi: () => { throw new HttpError(404, 'この版ではプロジェクトの読み込みは使えません'); },
+}));
 vi.mock('./spawnShell', async importOriginal => ({
   ...await importOriginal<typeof import('./spawnShell')>(),
   spawnCommand: vi.fn(() => { throw new Error('creation API must not launch an installation process'); }),
@@ -43,6 +51,13 @@ async function call(path:string,method='POST',headers:Record<string,string>={},p
 }
 
 describe('native-only project creation API',()=>{
+  it('読み込み部品が無い時は受け渡し先の編集ソフトの直接要求だけを 404 で断る', async () => {
+    expect((await call('/api/create-project-exchange?native=1')).status).toBe(404);
+    expect((await call('/api/project-import/sequences?native=1')).status).toBe(404);
+    expect((await call('/api/project-import/capabilities', 'GET')).body).toEqual({ prproj: false });
+    expect((await call('/api/config', 'GET')).body.projectImport).toEqual({ xml: false, prproj: false });
+    expect((await call('/api/create-project?native=1&name=new-project&video=take.mp4')).status).toBe(200);
+  });
   it.each(['/api/create-project','/api/create-project-link'])('retires %s legacy creation before reading input or probing a path',async endpoint=>{
     for(const suffix of ['','?native=0','?native=legacy']){
       const result=await call(endpoint+suffix);expect(result.status).toBe(410);expect(result.body.error).toMatch(/独自編集画面/);

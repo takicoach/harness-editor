@@ -21,6 +21,8 @@ export interface LegacyPreviewCatalog {
   assets: SequenceAsset[];
   bindings: LegacyAssetBindings;
   staticFiles: Record<string, string>;
+  /** 読めないため外した画像。下書きも保存する移行と同じく、その画像を作らない。 */
+  skippedImages?: { id: number; file: string }[];
 }
 export function legacyPreviewReferences(project: EditorProject): LegacyPreviewReferences {
   const files = (items: { id: number; file: string }[]) => items.map(({ id, file }) => ({ id, file })).sort((a, b) => a.id - b.id);
@@ -39,7 +41,8 @@ export function projectLegacyPreview(project: EditorProject, catalog: LegacyPrev
   if (!id || !Number.isSafeInteger(generation) || generation < 1) throw new SequenceError('INVALID_DOCUMENT', 'プレビューの描画世代が不正です');
   if (legacyPreviewResourceKey(legacyPreviewReferences(project)) !== legacyPreviewResourceKey(catalog.references))
     throw new SequenceError('REVISION_CONFLICT', '編集で追加した素材を準備してからプレビューを更新してください');
-  const result = migrateLegacySequence({ id, name, project, assets: catalog.assets, bindings: catalog.bindings, sourceFingerprint: catalog.sourceFingerprint, allowMissingMain: catalog.missingMain });
+  const result = migrateLegacySequence({ id, name, project, assets: catalog.assets, bindings: catalog.bindings, sourceFingerprint: catalog.sourceFingerprint, allowMissingMain: catalog.missingMain,
+    ...(catalog.skippedImages ? { skippedImages: catalog.skippedImages } : {}) });
   result.document.revision = generation;
   result.document.rendering = { telopBottomOffset: null, telopFontSize: null, ...result.document.rendering, staticFiles: { ...catalog.staticFiles } };
   return result;

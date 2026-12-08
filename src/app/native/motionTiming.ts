@@ -14,7 +14,8 @@ export function parseMotionTiming(text:string,positive=false):Rational {
 export const motionTimingValue=(value:Rational)=>value.num<0?`-${speedInputValue(rational(-value.num,value.den))}`:speedInputValue(value);
 const parts=(value:Rational)=>[BigInt(value.num),BigInt(value.den)] as const;
 export function firstMotionKey(clip:SequenceClip):Rational {
- const keys=clip.visual?.keyframes;if(!clip.insertOwnSpeed||!keys?.length)throw new Error('位置キーがある挿入動画を選んでください。');
+ const keys=[...clip.visual?.keyframes??[],...Object.values(clip.visual?.propertyKeyframes??{}).flat()];
+ if(!clip.insertOwnSpeed||!keys.length)throw new Error('位置キーがある挿入動画を選んでください。');
  return keys.reduce((first,key)=>compareTime(key.frame,first)<0?key.frame:first,keys[0]!.frame);
 }
 export function firstMotionKeySeconds(clip:SequenceClip,fps:Rational):Rational {

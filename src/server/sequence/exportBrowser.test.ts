@@ -83,3 +83,12 @@ it('a launch that completes after the stop has its browser closed before rejecti
   await expect(result).rejects.toBe(reason);
   expect(close).toHaveBeenCalledOnce();
 });
+
+it('passes the vsync switches on every attempt, after the unique marker', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const { calls, launch } = scriptedLaunch([new Error('first'), 'ok']);
+  await expect(launchExportBrowser({ executablePath: '/chrome', signal: new AbortController().signal, pauseMs: 0, launch })).resolves.toBe(browser);
+  expect(calls).toHaveLength(2);
+  for (const call of calls) expect(call.args?.slice(1)).toEqual(['--disable-gpu-vsync', '--disable-frame-rate-limit']);
+  expect(calls[0]!.args?.[0]).toMatch(/^--harness-export-launch=/);
+});

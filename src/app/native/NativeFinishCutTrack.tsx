@@ -1,3 +1,4 @@
+import type {RunEnd} from './useNativeSession';
 import {forwardRef,useEffect,useImperativeHandle,useLayoutEffect,useRef,useState,type PointerEvent,type RefObject} from 'react';
 import {CutTrack,type CutHandleId} from '../timeline/CutTrack';
 import type {CutRegion} from '../../core/types';
@@ -15,6 +16,8 @@ export interface NativeFinishCutTrackProps {
   liveOwner?:Partial<Record<'start'|'end',string>>;
   onSelectCut(entryId:string):void;
   onCommand(command:ResizeCutBoundaryCommand|{type:'batch';commands:RestoreCutCommand[]},expected:{documentId:string;revision:number}):Promise<boolean>;
+  /** 直近の命令が false で終わった時の終わり方。確定したが照合できなかった／確認でやめた時は、自分の失敗の文を出さない。 */
+  runEnd?():RunEnd;
   onRestoreSelection?(selected:boolean):void;
   /** 親の共通端スクロールループが毎フレーム読む。pointer は値ではなく生きた参照を渡す関数。 */
   onDragStateChange?(state:{dragging:boolean;pointer:()=>{x:number;y:number;moved:boolean}|null}):void;
@@ -106,7 +109,7 @@ export const NativeFinishCutTrack=forwardRef<NativeFinishCutTrackHandle,Props>(f
       target=finishCutTarget({...p,document:d},cut,edge,at);
       return await p.onCommand({type:'resize-cut-boundary',cut:cut.cut,edge,target},expected);
     }).catch(cause=>{if(mounted.current&&owner.current===token)setError(cause instanceof Error?cause.message:String(cause));return false;})
-      .then(ok=>{if(!ok&&mounted.current&&owner.current===token)setError(previous=>previous||'カット境界を変更できませんでした。範囲を確認して再試行してください。');return ok;})
+      .then(ok=>{if(!ok&&!latest.current.runEnd?.()&&mounted.current&&owner.current===token)setError(previous=>previous||'カット境界を変更できませんでした。範囲を確認して再試行してください。');return ok;})
       .finally(()=>{if(pending.current===operation)pending.current=null;if(mounted.current&&owner.current===token){setWorking(false);latest.current.onWorking?.(false);}});
     pending.current=operation;return operation;
   }

@@ -280,3 +280,25 @@ describe('BGM 重ね禁止（単一トラック）', () => {
     assertNoBgmOverlap(s1.bgm);
   });
 });
+
+it.each([0, 30, 120])('R-3: repeated adds at frame %s stay separate after resize, move and deletion', (head) => {
+  let state = st();
+  for (let n = 0; n < 3; n++) {
+    state = addBgm(state, `track-${n}.mp3`, head);
+    assertNoBgmOverlap(state.bgm);
+  }
+  expect(state.bgm.map(clip => [clip.originalStart, clip.originalEnd])).toEqual([
+    [head, head + 120], [head + 120, head + 240], [head + 240, head + 360],
+  ]);
+  state = resizeBgm(state, 1, head, head + 500);
+  assertNoBgmOverlap(state.bgm);
+  state = moveBgm(state, 2, head + 50);
+  assertNoBgmOverlap(state.bgm);
+  state = removeBgm(state, 2);
+  state = moveBgm(state, 3, head + 50);
+  expect(state.bgm.find(clip => clip.id === 3)?.originalStart).toBe(head + 120);
+  state = addBgm(state, 'replacement.mp3', head + 50);
+  expect(state.bgm).toHaveLength(3);
+  expect(state.nextBgmId).toBe(5);
+  assertNoBgmOverlap(state.bgm);
+});

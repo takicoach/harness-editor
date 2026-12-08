@@ -10,7 +10,7 @@ function props(){
  const document:SequenceDocument={schemaVersion:2,id:'doc',name:'doc',revision:0,fps:r(30),resolution:{width:320,height:180},sequenceEndFrame:60,background:'#000',tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'},
   assets:[{id:'original',kind:'media',file:'public/o.mp4',name:'原本',fingerprint:'a'.repeat(64),streams:[{index:2,kind:'video',codec:'h264',duration:r(100),frameRate:r(24),width:320,height:180},{index:3,kind:'video',codec:'h264',duration:r(100),frameRate:r(24),width:320,height:180}]}]};
  const clip={id:'c',name:'映像',trackId:'v',startFrame:0,durationFrames:60,clock:{offset:r(0),rate:r(1),duration:r(60)},content:{kind:'video' as const,assetId:'original',streamIndex:2,sourceIn:r(1),rate:r(2)}};
- return {document,clip,projectId:'p',sourceOffsetFrames:30,displayStartFrame:100,displayDuration:30,pixelsPerFrame:4,scrollLeft:400,viewportWidth:252};
+ return {document,clip,projectId:'p',sourceOffsetFrames:30,displayStartFrame:100,displayDuration:30,pixelsPerFrame:4,scrollLeft:400,viewportWidth:252,labelWidth:132};
 }
 function serve(){const fetch=vi.fn(async(input:string)=>{const times=new URL(input,'http://localhost').searchParams.get('times')!.split(',');
   return {ok:true,json:async()=>({version:1,frames:times.map((time,frame)=>({time,frame,data:`data:image/jpeg;base64,${frame}`})),failed:[]})};});vi.stubGlobal('fetch',fetch);return fetch;}

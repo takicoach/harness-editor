@@ -22,6 +22,8 @@ export interface BrowseRoot {
   key: string;
   label: string;
   path: string;
+  /** The desktop supplies a canonical path. Never resolve this anchor to a new target. */
+  userAdded?: true;
 }
 
 /** 1 フォルダあたりの返却上限。巨大フォルダで UI とサーバを詰まらせない。 */
@@ -54,7 +56,19 @@ export function browseRoots(
         { key: 'downloads', label: 'ダウンロード', path: join(home, 'Downloads') },
         { key: 'movies', label: 'ムービー', path: join(home, 'Movies') },
       ];
-  return candidates.filter((r) => exists(r.path));
+  let choices: unknown;
+  try { choices = JSON.parse(env.HARNESS_DESKTOP_MEDIA_ROOTS ?? '[]'); } catch { choices = []; }
+  const fixed = new Set(candidates.map(root => root.path));
+  const project = env.HARNESS_PROJECT_ROOT && resolve(env.HARNESS_PROJECT_ROOT);
+  const paths = Array.isArray(choices) ? [...new Set(choices)] : [];
+  const extra: BrowseRoot[] = paths.flatMap(path => {
+    if (typeof path !== 'string' || !isAbsolute(path) || resolve(path) !== path ||
+      dirname(path) === path || isContained(resolve(home), path) || fixed.has(path) ||
+      (project && (isContained(project, path) || isContained(path, project)))) return [];
+    return [{key:`added:${path}`, label:basename(path), path, userAdded:true}];
+  });
+  // Keep added entries visible even when their disk is disconnected, so they can be removed.
+  return [...candidates.filter(r => exists(r.path)), ...extra];
 }
 
 /** path がちょうど root か root 配下に収まるかを文字列で判定する。 */
@@ -69,36 +83,14 @@ function isContained(path: string, root: string): boolean {
  */
 export const resolveRealPath = (p: string): string => realpathSync.native(p);
 
-/**
- * 走査・取り込みの対象として許可されたパスかを検証し、realpath（ディスク上の形）を返す。
- *
- * 起点そのものと、その配下だけを許可する。判定は realpath 解決後に行うため、
- * `..` でも「起点内から外を指す symlink」でも脱出できない。起点も同じ解決で揃えて比べる。
- */
-export function assertBrowsablePath(
-  path: string,
-  roots: BrowseRoot[] = browseRoots(),
-  realpath: (p: string) => string = resolveRealPath,
-): string {
-  if (!isAbsolute(path)) {
-    throw new HttpError(400, `絶対パスを指定してください: ${path}`);
+const outsideBrowseRoots = (path: string) => new HttpError(403, `この場所は選べません。「フォルダから選ぶ」で、表示中の場所を選ぶか、場所を足してください: ${path}`);
+function browseFsError(error: unknown, path: string): HttpError {
+  if (error instanceof UnresponsiveFileError) return new HttpError(503, unresponsiveReadMessage(path));
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'EACCES' || code === 'EPERM') {
+    return new HttpError(403, `アクセスが許可されていません。macOS の「プライバシーとセキュリティ」でアクセスを許可してください: ${path}`, {reason:'browse-permission'});
   }
-  let real: string;
-  try {
-    real = realpath(resolve(path));
-  } catch {
-    throw new HttpError(404, `見つかりません: ${path}`);
-  }
-  for (const root of roots) {
-    let realRoot: string;
-    try {
-      realRoot = realpath(root.path);
-    } catch {
-      continue;
-    }
-    if (isContained(real, realRoot)) return real;
-  }
-  throw new HttpError(403, `この場所は選べません（外付け・デスクトップ・ダウンロード・ムービーの中から選んでください）: ${path}`);
+  return new HttpError(404, `見つかりません。フォルダやドライブの接続を確認してください: ${path}`);
 }
 
 /** フォルダ 1 階層の中身。 */
@@ -118,7 +110,7 @@ export interface BrowseListing {
 export function parentOf(dir: string, roots: BrowseRoot[], realpath: (p: string) => string = resolveRealPath): string | null {
   for (const root of roots) {
     try {
-      if (realpath(root.path) === dir) return null;
+      if ((root.userAdded ? root.path : realpath(root.path)) === dir) return null;
     } catch {
       // 解決できない起点は無視
     }
@@ -132,23 +124,40 @@ const BROWSE_UNRESPONSIVE_MS = 5000;
 type BrowseStat = { isDirectory(): boolean; isFile(): boolean; size: number };
 
 /**
- * 同期で確かめる assertBrowsablePath の前に呼ぶ。応答しないドライブのパスで同期の呼び出しに入ると、サーバー全体が止まる（2026-11-04 実測）。
- * 起点の外のパスには触れない（判定は assertBrowsablePath に任せる）。
+ * 起点内なら、実体の確認も待ち時間つきで行う。同期の realpath は応答しないドライブでサーバー全体を止める（2026-11-04 実測）。
+ * 起点の外のパスにはこの段階では触れない。
  */
 export async function assertPathResponds(
   path: string,
   roots: BrowseRoot[],
   deps: { realpath?: (p: string) => Promise<string>; limitMs?: number } = {},
-): Promise<void> {
+): Promise<string | undefined> {
   if (!isAbsolute(path)) return;
   const target = resolve(path);
   if (!roots.some((root) => isContained(target, root.path))) return;
   const check = deps.realpath ?? ((p: string) => realpathAsync(p));
   try {
-    await watchedFs('realpath', target, () => check(target), { limitMs: deps.limitMs ?? BROWSE_UNRESPONSIVE_MS });
+    return await watchedFs('realpath', target, () => check(target), { limitMs: deps.limitMs ?? BROWSE_UNRESPONSIVE_MS });
   } catch (error) {
-    if (error instanceof UnresponsiveFileError) throw new HttpError(503, unresponsiveReadMessage(target));
+    throw browseFsError(error, target);
   }
+}
+
+/**
+ * 許可された起点と、その配下の実体だけを受け付ける。リンクを解決してから照合するため、
+ * 起点の外に出られない。追加した起点は選択時の実パスを使い、別の場所を指すリンクに変わっても辿らない。
+ */
+export async function resolveBrowsablePath(path: string, roots: BrowseRoot[] = browseRoots()): Promise<string> {
+  if (!isAbsolute(path)) throw new HttpError(400, `絶対パスを指定してください: ${path}`);
+  const read = (target: string) => watchedFs('realpath', target, () => realpathAsync(target), {limitMs:BROWSE_UNRESPONSIVE_MS});
+  let real: string;
+  try { real = await assertPathResponds(path, roots) ?? await read(resolve(path)); }
+  catch (error) { throw error instanceof HttpError ? error : browseFsError(error, path); }
+  const fixed = roots.filter(root => !root.userAdded);
+  if (roots.some(root => root.userAdded && isContained(real, root.path))) return real;
+  const resolved = await Promise.allSettled(fixed.map(root => read(root.path)));
+  if (resolved.some(root => root.status === 'fulfilled' && isContained(real, root.value))) return real;
+  throw outsideBrowseRoots(path);
 }
 
 /**
@@ -171,13 +180,13 @@ export async function listDirectory(
   const info = deps.stat ?? ((p: string) => stat(p));
   const realpath = deps.realpath ?? resolveRealPath;
   const limitMs = deps.limitMs ?? BROWSE_UNRESPONSIVE_MS;
+  const added = roots.filter(root => root.userAdded && isContained(dir, root.path));
 
   let entries: string[];
   try {
     entries = await watchedFs('readdir', dir, async () => read(dir), { limitMs });
   } catch (error) {
-    if (error instanceof UnresponsiveFileError) throw new HttpError(503, unresponsiveReadMessage(dir));
-    throw new HttpError(404, `フォルダを開けませんでした（未接続か、権限がありません）: ${dir}`);
+    throw browseFsError(error, dir);
   }
   const dirs: BrowseListing['dirs'] = [];
   const files: BrowseListing['files'] = [];
@@ -192,7 +201,13 @@ export async function listDirectory(
     let st: BrowseStat;
     try {
       if (volumeStalled(full, limitMs)) continue;
-      st = await watchedFs('stat', full, async () => info(full), { limitMs });
+      let target = full;
+      if (added.length) {
+        const real = await watchedFs('realpath', full, () => realpathAsync(full), {limitMs});
+        if (!added.some(root => isContained(real, root.path))) continue;
+        target = real;
+      }
+      st = await watchedFs('stat', target, async () => info(target), { limitMs });
     } catch {
       continue; // 切れたリンク・権限なし・未マウント・応答しないドライブは飛ばす
     }

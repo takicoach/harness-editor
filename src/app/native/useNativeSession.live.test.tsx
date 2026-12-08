@@ -74,3 +74,22 @@ it('keeps reading same-session command updates during a field draft; only an ext
  h.view.rerender({blocked:false});
  await waitFor(()=>expect(h.view.result.current.state?.document.name).toBe('external'),{timeout:700});
 });
+
+it.each(['focus','online','visibilitychange'])('recovers a missed external save on %s without discarding unsaved edits',async event=>{
+ const h=setup(true);await waitFor(()=>expect(h.view.result.current.state).not.toBeNull());
+ const externalChange={savedRevision:1,contentHash:'external-hash',summary:'字幕を外部で変更'};
+ h.setStatus({...h.state,externalChange});
+ await act(async()=>{(event==='visibilitychange'?document:window).dispatchEvent(new Event(event));});
+ await waitFor(()=>expect(h.view.result.current.state?.externalChange).toEqual(externalChange),{timeout:700});
+ expect(h.view.result.current.state?.document).toEqual(h.state.document);
+ expect(h.view.result.current.state?.dirty).toBe(true);
+ expect(h.fetch.mock.calls.some(([url])=>url.includes('/session/reload'))).toBe(false);
+});
+
+it('does not show an external-change notice when a watch event confirms the same saved content',async()=>{
+ const h=setup();await waitFor(()=>expect(h.view.result.current.state).not.toBeNull());
+ await h.event('watch');
+ expect(h.view.result.current.state?.externalChange).toBeUndefined();
+ expect(h.view.result.current.state?.savedContentHash).toBe('old');
+ expect(h.fetch.mock.calls.some(([url])=>url.includes('/session/reload'))).toBe(false);
+});

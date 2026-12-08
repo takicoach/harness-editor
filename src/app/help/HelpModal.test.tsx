@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { HelpModal } from './HelpModal';
-import { HELP_TOPICS } from './helpTopics';
+import { AVAILABLE_HELP_TOPICS as HELP_TOPICS } from './availableHelpTopics';
 import { featureSeenKey, isNewGeneration, markFeatureSeen } from '../featureSeen';
 
 afterEach(() => {
@@ -20,6 +20,25 @@ afterEach(() => {
 });
 
 describe('HelpModal', () => {
+  it('素材の図鑑で track の追加メニューと常設のカーブを案内する',()=>{
+    const props={initialTopicId:'add-button',onClose:vi.fn(),onRestartTutorial:vi.fn()};
+    const {container,rerender}=render(<HelpModal {...props} trackLayout/>);
+    const description=()=>container.querySelector('.help-detail-pane .help-desc')?.textContent;
+    expect(description()).toContain('タイムラインの「追加」');
+    expect(description()).toContain('「調整」の「カーブ」');
+    rerender(<HelpModal {...props}/>);
+    expect(description()).toContain('プレビューの左に道具列');
+    expect(description()).toContain('「調整」の「見た目」を開くと「カーブ」');
+  });
+  it.each(['mcp','ai-tab'])('AI の図鑑 %s はどの配置でも入口を「AI に頼む」と案内する', id => {
+    const props={initialTopicId:id,onClose:vi.fn(),onRestartTutorial:vi.fn()};
+    const {container,rerender}=render(<HelpModal {...props} trackLayout />);
+    const description=()=>container.querySelector('.help-detail-pane .help-desc')?.textContent;
+    expect(description()).toContain('「AI に頼む」');
+    rerender(<HelpModal {...props} trackLayout={false} />);
+    expect(description()).toContain('「AI に頼む」');
+    expect(description()).not.toContain('AI で編集する');
+  });
   it('開くと全項目が一覧表示され、先頭項目が右ペインに選択されている', () => {
     render(<HelpModal onClose={vi.fn()} onRestartTutorial={vi.fn()} />);
     const dialog = screen.getByTestId('help-dialog');
@@ -236,4 +255,12 @@ it('opens the feedback entry from the bottom of the help dialog',()=>{
   expect(button.closest('footer')).toBeTruthy();
   fireEvent.click(button);
   expect(onFeedback).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['layout', /設定（レイアウト/],
+  ['render', /^書き出し$/],
+])('図鑑は指定された「%s」を最初に選ぶ', (id, title) => {
+  render(<HelpModal initialTopicId={id} onClose={vi.fn()} onRestartTutorial={vi.fn()} />);
+  expect(screen.getByTestId('help-dialog').querySelector('.help-detail-pane .help-cap')?.textContent).toMatch(title);
 });

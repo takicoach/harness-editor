@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { scriptText } from '../src/core/slides/fixtures';
 import { emptySlideDocument } from '../src/core/slides/model';
-import { restartFakeAi } from './aiTabHelpers';
 import { removeTempProject } from './helpers';
 import { createSlidesFixture, openSlides, slidesCommand, slidesShot } from './slidesHelpers';
 
@@ -14,8 +13,13 @@ for (const theme of ['light', 'dark'] as const) {
       await openSlides(page, project.id, theme);
       await page.getByRole('button', { name: 'AI の作業', exact: true }).click();
       const panel = page.getByRole('complementary', { name: 'AI の作業' });
-      await expect(panel.getByTestId('claude-terminal')).toBeVisible({ timeout: 15_000 });
-      await restartFakeAi(page);
+      const term = panel.getByTestId('claude-terminal');
+      await expect(term).toContainText('FAKE-CLAUDE READY', { timeout: 15_000 });
+      // 端末が起動していれば、開いた直後の試し打ちで「使える」になる。つながっていない状態は、AI を終わらせて端末が止まった状態で作る。
+      await term.click();
+      await page.keyboard.type('exit');
+      await page.keyboard.press('Enter'); // 偽の AI の stdin は行単位（Enter まで届かない）
+      await expect(page.getByRole('button', { name: '再起動する' })).toBeVisible({ timeout: 15_000 });
       await expect(panel.locator('.native-slides-ai-state')).toContainText('AI がつながっていません');
       await page.getByRole('navigation', { name: 'スライドの道具' }).getByRole('button', { name: '台本から作る' }).click();
       await page.getByRole('button', { name: '構成案を AI に頼む' }).click();

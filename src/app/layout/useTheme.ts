@@ -16,7 +16,12 @@ export function useTheme(): { theme: Theme; preference: ThemePreference; toggle:
   const [preference, setPreferenceState] = useState<ThemePreference>(() => { const s = readStored(); return s === 'dark' || s === 'light' ? s : 'system'; });
   const [theme, setTheme] = useState<Theme>(() => resolveInitialTheme(readStored(), systemPrefersDark()));
 
-  useLayoutEffect(() => { document.documentElement.setAttribute('data-theme', theme); }, [theme]);
+  useLayoutEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    // デスクトップ版は窓の下地（描画前・窓の端に見える色）もテーマに合わせる（F17）。ブラウザでは何もしない。
+    // 設定のテーマも渡す（Mac の背景の透過の素材の明暗を、「OS に合わせる」以外ではアプリの明暗に固定するため）。
+    try { window.harnessDesktop?.setWindowTheme?.(theme, preference); } catch { /* 下地が古い色のままになるだけ */ }
+  }, [theme, preference]);
 
   useEffect(() => {
     if (preference !== 'system' || typeof window.matchMedia !== 'function') return;

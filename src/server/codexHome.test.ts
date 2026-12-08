@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, lstatSync, readFileSync, renameSync, statSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, sep } from 'node:path';
-import { prepareCodexHome, codexRuntimeDir, FALLBACK_NOTE } from './codexHome';
+import { prepareCodexHome, codexRuntimeDir, FALLBACK_NOTE, CODEX_CLI_RULES, CODEX_PROMPT_NOTE, applyCodexCliFiles, writeCodexCliFiles } from './codexHome';
 
 /** editorDir と、偽のユーザーホーム（~/.codex/auth.json を持つ）を作る。 */
 function setup(withAuth: boolean): { editorDir: string; fakeHome: string; cleanup: () => void } {
@@ -397,5 +397,50 @@ describe('codexRuntimeDir（配布 ZIP に資格情報を含めないための�
       rmSync(editorDir, { recursive: true, force: true });
       rmSync(fakeHome, { recursive: true, force: true });
     }
+  });
+});
+
+describe('harness-editor コマンド用の設定（案内と規則）', () => {
+  it('AGENTS.md と規則を置く。中身が同じなら書き直さず、違えば書き直す', () => {
+    const home = mkdtempSync(join(tmpdir(), 'sme-codexhome-cli-'));
+    try {
+      expect(writeCodexCliFiles(home, '案内 1')).toBe(true);
+      const agents = join(home, 'AGENTS.md'), rules = join(home, 'rules', 'harness-editor.rules');
+      expect(readFileSync(agents, 'utf8')).toBe('案内 1\n');
+      expect(readFileSync(rules, 'utf8')).toBe(CODEX_CLI_RULES);
+      expect(CODEX_CLI_RULES).toBe('prefix_rule(pattern = ["harness-editor"], decision = "allow")\n');
+      // 書き直していないことを、書き込めない権限にしても成功することで確かめる。
+      chmodSync(agents, 0o400); chmodSync(rules, 0o400);
+      expect(writeCodexCliFiles(home, '案内 1')).toBe(true);
+      chmodSync(agents, 0o600);
+      expect(writeCodexCliFiles(home, '案内 2')).toBe(true);
+      expect(readFileSync(agents, 'utf8')).toBe('案内 2\n');
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('置けない場所では false を返し、投げない', () => {
+    const home = mkdtempSync(join(tmpdir(), 'sme-codexhome-cli-'));
+    try {
+      writeFileSync(join(home, 'rules'), 'フォルダではなくファイル');
+      expect(writeCodexCliFiles(home, '案内')).toBe(false);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+});
+
+describe('Codex の準備に案内と規則を足す（applyCodexCliFiles）', () => {
+  it('専用の設定フォルダを使えない時は、案内を起動の引数で渡し、確認が出ることを知らせる', () => {
+    const result = applyCodexCliFiles({ env: {}, notes: [FALLBACK_NOTE] }, '案内 "引用符" 入り');
+    expect(result.args).toEqual(['-c', 'developer_instructions="案内 \\"引用符\\" 入り"']);
+    expect(result.notes).toEqual([FALLBACK_NOTE, CODEX_PROMPT_NOTE]);
+    expect(result.env).toEqual({});
+  });
+  it('専用の設定フォルダに置けなかった時も同じ扱いにする', () => {
+    const home = mkdtempSync(join(tmpdir(), 'sme-codexhome-cli-'));
+    try {
+      writeFileSync(join(home, 'rules'), 'フォルダではなくファイル');
+      const result = applyCodexCliFiles({ env: { CODEX_HOME: home }, notes: [] }, '案内');
+      expect(result.args?.[0]).toBe('-c');
+      expect(result.notes).toEqual([CODEX_PROMPT_NOTE]);
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });

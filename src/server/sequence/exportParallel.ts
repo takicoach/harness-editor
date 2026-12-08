@@ -68,7 +68,7 @@ export interface ExportWorkerStats { worker: number; frames: number; blocks: num
   /** Captures of the first frame of each block, and of every frame (including those). */
   blockStart: Spent; capture: Spent;
   decode?: unknown }
-export interface ExportRenderStats { workers: ExportWorkerStats[];
+export interface ExportRenderStats { trackMatteSkipped?:true; workers: ExportWorkerStats[];
   /** The manager waiting for the next frame: time the encoder had no new input. */
   managerWaitMs: number }
 
@@ -184,6 +184,7 @@ export async function renderExportFrames(options: {
         stat.blocks++;
       }
       if (options.decodeStats) stat.decode = await handle.surface.decodeStats?.() ?? null;
+      if(await handle.surface.trackMatteSkipped?.())stats.trackMatteSkipped=true;
     } catch (error) { fail(error); }
     finally { await close(worker); }
   };

@@ -116,6 +116,30 @@ describe('新画面の追加指定', () => {
   });
 });
 
+describe('入口の選び（choices）', () => {
+  const CHOICE: TutorialStep = {
+    id: 'welcome', target: null, text: 'どの方法で始めますか？', nextLabel: 'はじめる', secondary: { label: 'あとで', action: 'close' },
+    choices: () => [{ label: '動画から始める' }, { label: 'Track から引き継ぐ', to: 'track-section' }],
+  };
+  it('2 つのボタンを出し、先頭は「次へ」と同じ進め方、あとの入口は choose に手順 ID を渡す。「あとで」と進捗は出さない', () => {
+    const tutorial = { ...api(CHOICE), choose: vi.fn() };
+    const view = render(<TutorialOverlay tutorial={tutorial} />);
+    fireEvent.click(view.getByRole('button', { name: 'Track から引き継ぐ' }));
+    expect(tutorial.choose).toHaveBeenCalledWith('track-section');
+    fireEvent.click(view.getByRole('button', { name: '動画から始める' }));
+    expect(tutorial.next).toHaveBeenCalledTimes(1);
+    expect(view.queryByRole('button', { name: 'あとで' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'はじめる' })).toBeNull();
+    expect(view.container.querySelector('.tut-progress')).toBeNull();
+  });
+  it('choices が undefined を返す時は今のとおり（「はじめる」「あとで」「n / m」）', () => {
+    const view = render(<TutorialOverlay tutorial={api({ ...CHOICE, choices: () => undefined })} />);
+    expect(view.getByRole('button', { name: 'はじめる' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'あとで' })).toBeTruthy();
+    expect(view.container.querySelector('.tut-progress')).not.toBeNull();
+  });
+});
+
 describe('吹き出しの中のリンク', () => {
   it('ブラウザ既定の青のままにせず、本文と同じ系統の色で下線を引く（ダークで読めなくなる）', () => {
     const css = readFileSync('src/app/styles.css', 'utf8');

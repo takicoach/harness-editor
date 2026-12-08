@@ -1,0 +1,103 @@
+/* 下端の帯（NativeStatusBar）。鋼の見本どおり角は立て、選択は一段明るい面＋太い文字。光る帯・色の塗りは使わない。
+   共通の button 規則（:where(.native-workspace) button… ＝ 0,0,1、ホバーは 0,2,1）には .native-status-bar を前に付けて勝つ。 */
+.native-status-bar { flex:none; display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3,12px); box-sizing:border-box; height:var(--sb-h,24px); padding:0 var(--sp-1,4px); border-top:1px solid var(--border); background:var(--bg-1); color:var(--fg-2); font-family:var(--font-ui); font-size:11.5px; line-height:1; position:relative; z-index:5; }
+.native-status-left, .native-status-right { display:flex; align-items:center; gap:2px; min-width:0; height:100%; }
+.native-status-left { flex:none; }
+/* 右側は窓に収まる分だけ見せる（NativeStatusBar の useStatusOverflow）。隠した項目は測れるように描いたまま見えなくする。 */
+.native-status-right { position:relative; flex:1 1 auto; justify-content:flex-end; }
+.native-status-item { position:relative; display:flex; align-items:center; height:100%; }
+.native-status-item[data-overflow=true] { position:absolute; top:0; right:0; visibility:hidden; pointer-events:none; }
+.native-status-overflow-host { display:flex; align-items:center; height:100%; }
+.native-status-bar .native-status-button, .native-status-bar .native-status-icon { display:inline-flex; align-items:center; gap:6px; box-sizing:border-box; height:calc(var(--sb-h,24px) - 2px); min-height:0; padding:0 var(--sp-2,8px); border:1px solid transparent; border-radius:0; background:transparent; color:var(--fg-1); font:inherit; font-weight:500; white-space:nowrap; cursor:pointer; }
+/* 設定の歯車（束 A O1 の入口）: 幅 24px の印だけのボタン。 */
+.native-status-bar .native-status-icon { justify-content:center; width:24px; padding:0; color:var(--fg-2); }
+.native-status-bar :is(.native-status-button,.native-status-icon):hover:not(:disabled) { background:var(--bg-2); border-color:var(--border); color:var(--fg-0); }
+.native-status-bar :is(.native-status-button,.native-status-icon):active:not(:disabled) { transform:none; }
+.native-status-bar .native-status-button[aria-expanded=true] { background:var(--sel-bg,var(--bg-3)); border-color:var(--border); color:var(--fg-0); font-weight:700; }
+.native-status-num { font-variant-numeric:tabular-nums; }
+/* スリープさせない: コーヒーの印。入（作業中だけ・ずっと）は文字色、切は補助色。 */
+.native-status-keep-awake .native-status-button { color:var(--fg-0); }
+.native-status-keep-awake.is-off .native-status-button { color:var(--fg-2); }
+/* 次に頼む AI（束 A O6）。 */
+.native-status-bar .native-ai-chip { gap:6px; }
+.native-ai-chip-name { color:var(--fg-0); }
+.native-ai-picker .native-menu-list { min-width:240px; }
+.native-ai-picker-install { color:var(--fg-1); font-weight:600; }
+/* 使用率の札（束 A O5）: 丸 8px＋各社名・棒 48×6px（地 --bg-3、中身は補助色 70%）・数字は等幅。80% 以上の数字は太字、90% 以上は棒だけ注意の色。 */
+.native-usage-chip { display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums; }
+.native-usage-name { color:var(--fg-1); }
+.native-usage-bar { display:inline-block; flex:none; width:var(--usage-bar,48px); height:6px; background:var(--bg-3); }
+.native-usage-bar.is-short { width:32px; }
+.native-usage-bar > span { display:block; height:100%; background:color-mix(in srgb, var(--fg-2) 70%, transparent); }
+.native-usage-bar[data-level=warn] > span, .native-status-meter-track[data-level=warn] > span { background:#c47a00; }
+.native-usage-numbers { color:var(--fg-1); }
+.native-usage-number[data-bold=true] { color:var(--fg-0); font-weight:700; }
+.native-usage-dot { color:var(--fg-3, var(--fg-2)); }
+/* 新しい版の札: 高さ 18px・角 3px・地は文字色 7%。 */
+.native-status-badge { display:inline-flex; align-items:center; gap:4px; height:18px; padding:0 6px; border-radius:3px; background:color-mix(in srgb, var(--fg-0) 7%, transparent); color:var(--fg-0); font-weight:600; font-variant-numeric:tabular-nums; }
+.native-status-ring { flex:none; }
+.native-status-menu:focus { outline:none; }
+.native-status-menu { position:absolute; right:0; bottom:calc(100% + 4px); z-index:40; display:flex; flex-direction:column; min-width:260px; padding:var(--sp-1,4px); background:var(--bg-1); border:1px solid var(--border-strong, var(--border)); box-shadow:var(--panel-shadow); }
+.native-status-bar .native-status-menu-item { display:flex; flex-direction:column; align-items:flex-start; gap:var(--sp-1,4px); min-height:0; padding:var(--sp-2,8px) var(--sp-2,8px); border:1px solid transparent; border-radius:0; background:transparent; color:var(--fg-1); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+.native-status-bar .native-status-menu-item:hover:not(:disabled) { background:var(--bg-2); border-color:transparent; }
+.native-status-bar .native-status-menu-item:active:not(:disabled) { transform:none; }
+.native-status-bar .native-status-menu-item strong { font-weight:500; color:var(--fg-0); }
+.native-status-bar .native-status-menu-item span { color:var(--fg-2); font-size:11.5px; font-weight:400; }
+.native-status-bar .native-status-menu-item[aria-checked=true] { background:var(--bg-3); }
+.native-status-bar .native-status-menu-item[aria-checked=true] strong { font-weight:700; }
+.native-status-update .native-status-menu { min-width:320px; padding:var(--sp-3,12px); }
+.native-status-card { display:flex; flex-direction:column; gap:var(--sp-2,8px); color:var(--fg-1); font-size:12px; line-height:1.5; }
+.native-status-card strong { color:var(--fg-0); font-size:13px; font-weight:700; }
+.native-status-card p { margin:0; color:var(--fg-2); }
+.native-status-card-actions { display:flex; gap:var(--sp-2,8px); margin-top:4px; }
+.native-status-bar .native-status-card-primary, .native-status-bar .native-status-card-secondary { display:inline-flex; align-items:center; gap:4px; min-height:0; height:26px; padding:0 var(--sp-2,8px); border:1px solid var(--border-strong, var(--border)); border-radius:0; font:inherit; font-size:12px; font-weight:600; text-decoration:none; cursor:pointer; }
+.native-status-bar .native-status-card-primary { background:var(--fg-0); color:var(--bg-0); border-color:var(--fg-0); }
+.native-status-bar .native-status-card-primary:hover { background:var(--fg-1); }
+.native-status-bar .native-status-card-secondary { background:transparent; color:var(--fg-1); }
+.native-status-bar .native-status-card-secondary:hover:not(:disabled) { background:var(--bg-2); border-color:var(--border-strong, var(--border)); }
+.native-status-bar .native-status-card-secondary:active:not(:disabled) { transform:none; }
+.native-status-bar .native-status-card-primary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.native-status-usage .native-status-menu { min-width:300px; padding:var(--sp-3,12px); }
+.native-status-meter { display:flex; flex-direction:column; gap:var(--sp-1,4px); }
+.native-status-meter-head { display:flex; justify-content:space-between; color:var(--fg-1); }
+.native-status-meter-track { height:6px; border:1px solid var(--border); background:var(--bg-0); }
+.native-status-meter-track > span { display:block; height:100%; background:var(--fg-1); }
+.native-status-meter small { color:var(--fg-2); font-size:11.5px; }
+.native-status-resources[data-active=true] .native-status-button { color:var(--fg-0); font-weight:700; }
+.native-status-resources .native-status-menu { min-width:340px; padding:var(--sp-3,12px); }
+.native-status-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.native-status-table th, .native-status-table td { padding:var(--sp-1,4px) 0; border-bottom:1px solid var(--border); text-align:right; font-weight:400; color:var(--fg-1); }
+.native-status-table th:first-child { text-align:left; }
+.native-status-table thead th { color:var(--fg-2); font-size:11.5px; }
+.native-status-table tfoot th, .native-status-table tfoot td { border-bottom:0; color:var(--fg-0); font-weight:700; }
+.native-status-table small { color:var(--fg-2); }
+.native-status-milestones .native-status-menu { min-width:320px; padding:var(--sp-3,12px); }
+.native-status-overflow .native-status-menu { min-width:320px; max-height:70vh; overflow:auto; padding:var(--sp-3,12px); }
+.native-status-overflow-list section + section { padding-top:var(--sp-2,8px); border-top:1px solid var(--border); }
+.native-status-overflow-list h4 { margin:0 0 4px; color:var(--fg-2); font-size:11.5px; font-weight:700; }
+.native-status-card-foot { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2,8px); color:var(--fg-2); font-size:11.5px; }
+.native-status-card-foot .native-status-card-secondary { gap:4px; }
+.native-status-steps { display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none; }
+.native-status-steps li { display:flex; align-items:flex-start; gap:var(--sp-2,8px); padding:var(--sp-1,4px) var(--sp-1,4px); border-bottom:1px solid var(--border); }
+.native-status-steps li:last-child { border-bottom:0; }
+.native-status-steps li > span:nth-child(2) { display:flex; flex-direction:column; gap:2px; }
+.native-status-steps strong { font-size:12px; font-weight:500; color:var(--fg-0); }
+.native-status-steps small { color:var(--fg-2); font-size:11.5px; }
+.native-status-steps li[data-done=true] strong { color:var(--fg-2); text-decoration:line-through; }
+/* 済んだ手順は四角を埋める（色ではなく塗りの有無で見分ける）。 */
+.native-status-check { display:inline-grid; place-items:center; flex:none; width:12px; height:12px; margin-top:2px; border:1px solid var(--fg-2); box-sizing:border-box; }
+.native-status-steps li[data-done=true] .native-status-check { background:var(--fg-1); border-color:var(--fg-1); color:var(--bg-1); }
+.native-status-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.native-status-error { padding:0 var(--sp-2,8px); color:var(--fg-0); }
+@media print { .native-status-bar { display:none; } }
+
+/* FPS メーター（NativeFpsMeter・設定の「FPS メーターを出す」）。右下の、下端の帯より上に置く小さな箱。
+   面・縁・文字は下端の帯と同じ鋼の外枠のトークン（--tone-chrome-*、明暗はトークンが替える）。タイムラインに重なるので
+   透過の入でも面は不透明（--tone-chrome-solid）。押せないので操作を邪魔しない。窓の中のメニュー（60）より下。 */
+.fpsm { position:fixed; right:8px; bottom:calc(var(--sb-h,24px) + 8px); z-index:55; display:flex; align-items:baseline; gap:10px; box-sizing:border-box;
+  padding:4px 8px; border:1px solid var(--tone-sep, var(--border)); border-radius:2px; background:var(--tone-chrome-solid, var(--bg-1)); color:var(--tone-chrome-fg2, var(--fg-2));
+  font-family:var(--font-ui); font-size:11.5px; line-height:1.2; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; user-select:none; }
+.fpsm-item { display:inline-flex; align-items:baseline; gap:3px; }
+.fpsm-num { display:inline-block; min-width:4ch; text-align:right; color:var(--tone-chrome-fg, var(--fg-0)); font-weight:600; }
+.fpsm-label, .fpsm-unit { color:inherit; }
+@media print { .fpsm { display:none; } }

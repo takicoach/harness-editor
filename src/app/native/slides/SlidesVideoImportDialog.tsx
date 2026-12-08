@@ -54,7 +54,7 @@ export function SlidesVideoImportDialog({ projectId, session, document, pageId, 
     <div className="native-slides-row">
       <button type="button" className="btn-primary" disabled={busy || !video || !ordered.length} onClick={() => void start()}>{ordered.length} ページを取り込む</button>
     </div>
-    {done && <p className="native-slides-export-status" data-phase="complete" role="status">動画案件「{name}」に {done.pages.length} ページの画像を届けました（スライドの版 {done.slides.revision}）。動画の画面を開くと、置き場所を選べます。</p>}
+    {done && <p className="native-slides-export-status" data-phase="complete" role="status">動画案件「{name}」に {done.pages.length} ページの画像を届けました（スライドの版 {done.slides.revision}）。動画の画面を開くと、配置先を選べます。</p>}
     {error && <p className="native-slides-dialog-error" role="alert">{error}</p>}
   </div>;
 }

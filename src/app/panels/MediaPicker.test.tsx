@@ -28,7 +28,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
-import { render, screen, cleanup, waitFor, act as reactAct } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent, act as reactAct } from '@testing-library/react';
 import type { BrowseListing } from '../browseApi';
 
 const browseFolder = vi.fn<(path?: string) => Promise<BrowseListing>>();
@@ -68,7 +68,45 @@ function pendingBrowse(): Array<(v: BrowseListing) => void> {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   browseFolder.mockReset();
+});
+
+it('adds a place through the Mac picker and removes it without restarting', async () => {
+  const extra = {key:'added', label:'撮影素材', path:'/outside/media', userAdded:true as const};
+  let added = false;
+  const chooseMediaRoot = vi.fn(async () => { added = true; return {path:extra.path}; });
+  const removeMediaRoot = vi.fn(async () => { added = false; });
+  vi.stubGlobal('harnessDesktop', {chooseMediaRoot, removeMediaRoot});
+  browseFolder.mockImplementation(async path => ({
+    ...rootsListing(), roots: added ? [ROOT, extra] : [ROOT], path: path ?? null,
+  }));
+  render(React.createElement(MediaPicker, {title:'素材を選ぶ', onPick:() => {}, onCancel:() => {}}));
+  fireEvent.click(screen.getByRole('button', {name:'＋ 場所を足す'}));
+  await screen.findByRole('button', {name:'撮影素材'});
+  expect(chooseMediaRoot).toHaveBeenCalledWith();
+  expect(browseFolder).toHaveBeenLastCalledWith(extra.path);
+  fireEvent.click(screen.getByRole('button', {name:'撮影素材を取り消す'}));
+  await waitFor(() => expect(screen.queryByRole('button', {name:'撮影素材'})).toBeNull());
+  expect(removeMediaRoot).toHaveBeenCalledWith(extra.key);
+});
+
+it('keeps a registered place visible and removable while it overlaps the project root', async () => {
+  const extra = {key:'added:/outside/media', label:'撮影素材', path:'/outside/media', reason:'今の保存先と重なるため使えません'};
+  let overlapping = true;
+  const unavailableMediaRoots = vi.fn(async () => overlapping ? [extra] : []);
+  const removeMediaRoot = vi.fn(async () => { overlapping = false; });
+  vi.stubGlobal('harnessDesktop', {unavailableMediaRoots, removeMediaRoot});
+  browseFolder.mockResolvedValue(rootsListing());
+  render(React.createElement(MediaPicker, {title:'素材を選ぶ', onPick:() => {}, onCancel:() => {}}));
+  await screen.findByText('今の保存先と重なるため使えません');
+  const button = screen.getByRole('button',{name:'撮影素材'}) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(browseFolder).not.toHaveBeenCalledWith(extra.path);
+  fireEvent.click(screen.getByRole('button',{name:'撮影素材を取り消す'}));
+  await waitFor(() => expect(screen.queryByRole('button',{name:'撮影素材'})).toBeNull());
+  expect(removeMediaRoot).toHaveBeenCalledWith(extra.key);
 });
 
 describe('MediaPicker — どの応答が新しいかを到着順で決めない（J-0）', () => {
@@ -169,4 +207,27 @@ describe('MediaPicker — どの応答が新しいかを到着順で決めない
     expect(document.querySelector('.mp-error'), '古い応答のエラーが新しい一覧を消している').toBeNull();
     expect(document.querySelectorAll('.mp-file').length).toBe(1);
   });
+});
+
+it('keeps keyboard focus in the picker and restores the opener after Escape',async()=>{
+  browseFolder.mockResolvedValue(rootsListing());
+  const onCancel=vi.fn();
+  const opener=<button type="button">素材を読み込む</button>;
+  const view=render(<>{opener}</>);
+  const trigger=screen.getByRole('button',{name:'素材を読み込む'});
+  trigger.focus();
+  view.rerender(<>{opener}<MediaPicker title="素材を参照して追加" onPick={()=>{}} onCancel={onCancel}/></>);
+  const picker=screen.getByRole('dialog',{name:'素材を参照して追加'});
+  expect(document.activeElement).toBe(picker);
+  const first=await screen.findByRole('button',{name:'.browse-root'});
+  const last=screen.getByRole('button',{name:'キャンセル'});
+  last.focus();
+  last.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+  expect(document.activeElement).toBe(first);
+  first.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true}));
+  expect(onCancel).not.toHaveBeenCalled();
+  first.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  view.rerender(<>{opener}</>);
+  expect(document.activeElement).toBe(trigger);
 });

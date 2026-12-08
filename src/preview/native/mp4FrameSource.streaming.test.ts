@@ -275,3 +275,14 @@ it('bounds a stalled speculative read once required and aborts its original requ
   await vi.advanceTimersByTimeAsync(DECODE_PROGRESS_TIMEOUT_MS);await rejected;
   expect(signal!.aborted).toBe(true);expect(instances[0]!.closes).toBe(1);expect(vi.getTimerCount()).toBe(0);
 });
+
+it('retains the preceding displayed frame inside the existing budget during reverse playback', async () => {
+  const value = source();
+  for (const index of [5, 4, 2, 1]) {
+    const result = await value.acquire(r(index, 30), false, undefined, true);
+    expect(result.identity.sample).toBe(index);
+    result.frame.close();
+    expect(value.retainedBytes).toBeLessThanOrEqual(32);
+  }
+  expect(instances).toHaveLength(2);
+});

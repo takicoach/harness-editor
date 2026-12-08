@@ -51,6 +51,7 @@ export function fitDecodedVideo(
   sampleAspectRatio: number,
   rotation: number,
   resolution: {width:number;height:number},
+  cover=false,
 ): {width:number;height:number} {
   // VideoFrame.displayWidth/Height may already include the bitstream SAR.
   // Use the actual cropped pixel region, then apply our inspected stream SAR
@@ -59,7 +60,7 @@ export function fitDecodedVideo(
   if(!visible||visible.width<=0||visible.height<=0)throw new Error('映像の表示領域を取得できません');
   const sourceWidth=visible.width*sampleAspectRatio,sourceHeight=visible.height;
   const quarterTurn=Math.abs(rotation)%180===90;
-  const fit=Math.min(resolution.width/(quarterTurn?sourceHeight:sourceWidth),resolution.height/(quarterTurn?sourceWidth:sourceHeight));
+  const fit=(cover?Math.max:Math.min)(resolution.width/(quarterTurn?sourceHeight:sourceWidth),resolution.height/(quarterTurn?sourceWidth:sourceHeight));
   return {width:sourceWidth*fit,height:sourceHeight*fit};
 }
 
@@ -68,11 +69,11 @@ export function fitDecodedVideo(
  * natural dimensions already reflect image orientation; do not rotate them again.
  */
 export function fitDecodedImage(
-  natural:{width:number;height:number},layout:{width:number;height:number},scale:number,
+  natural:{width:number;height:number},layout:{width:number;height:number},scale:number,cover=false,
 ):{width:number;height:number} {
   if(![natural.width,natural.height,layout.width,layout.height,scale].every(value=>Number.isFinite(value)&&value>0))
     throw new Error('画像の表示領域を取得できません');
-  const fit=Math.min(layout.width/natural.width,layout.height/natural.height)/scale;
+  const fit=(cover?Math.max:Math.min)(layout.width/natural.width,layout.height/natural.height)/scale;
   return {width:natural.width*fit,height:natural.height*fit};
 }
 
@@ -95,6 +96,8 @@ export interface RenderedSceneGeometry {
   documentId:string;revision:number;frame:number;
   resolution:{width:number;height:number};
   videos:RenderedVideoGeometry[];
+  trackMatteSkipped?:true;
+  stillLutUnavailable?:true;
   /** Only built-in plain images have a supported, measured placement contract. */
   images?:RenderedVisualGeometry[];
   /** Built-in free text and rectangle/ellipse shapes only. */

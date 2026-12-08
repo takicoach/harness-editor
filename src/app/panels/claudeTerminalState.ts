@@ -14,6 +14,8 @@ export type TermEvent =
   | { type: 'ws-exit'; code: number; reason?: 'auth' | null }
   | { type: 'ws-takeover' }
   | { type: 'restart' }
+  /** 「AI の準備」を閉じた・終えた後の読み直し（計画 B2c）。この後に status を送ると、読み直した状態で先へ進む。 */
+  | { type: 'recheck' }
   | { type: 'fail'; message: string };
 
 export function nextTerminalPhase(current: Phase, ev: TermEvent): Phase {
@@ -47,6 +49,10 @@ export function nextTerminalPhase(current: Phase, ev: TermEvent): Phase {
         current === 'connected'
         ? 'starting'
         : current;
+    case 'recheck':
+      // 導入・ログインの案内の段だけ確かめ直す（status は checking でしか効かないため、戻さないと案内が古いまま残る）。
+      // 起動中・接続中・導入中などは変えない: 動いている端末を止めない・導入の進み方は導入の知らせで決まるため。
+      return current === 'need-install' || current === 'install-failed' || current === 'need-login' ? 'checking' : current;
     case 'fail':
       return current === 'starting' || current === 'connected' ? 'failed' : current;
   }

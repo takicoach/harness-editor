@@ -1,5 +1,6 @@
 import {homedir} from 'node:os';
-import {parse,sep} from 'node:path';
+import {posix,sep,win32} from 'node:path';
+import {stripWindowsPathPrefix} from '../../shared/windowsPath';
 
 /**
  * ファイルを開く・読む処理の見張り（2026-10-06: 起動後に読み取りが open() で固まり、書き出し前の確認が返らなかった。
@@ -17,8 +18,12 @@ export const FS_REPORT_MS=15_000;
 export const UNRESPONSIVE_READ_MS=60_000;
 /** 書き出し前の確認が渡す待ちの上限。無ければ従来どおり待つ（記録だけ出す）。 */
 export interface ReadLimit {unresponsiveMs?:number}
-export type FsOperation='open'|'read'|'stat'|'lstat'|'readdir'|'realpath'|'readFile';
-const verbs:Record<FsOperation,string>={open:'開く',read:'読む',stat:'情報を得る',lstat:'情報を得る',readdir:'一覧する',realpath:'実際の場所を確かめる',readFile:'読む'};
+/**
+ * write はフォルダ作成・小さな記録の書き込み・名前の付け替え、remove は 1 件の削除。writeData は大きくなりうる中身の書き込み、
+ * removeTree はフォルダの丸ごと削除（どれも受け渡し先の編集ソフト書き出しの記録が使う）。
+ */
+export type FsOperation='open'|'close'|'read'|'stat'|'statfs'|'lstat'|'readdir'|'realpath'|'readFile'|'write'|'writeData'|'remove'|'removeTree';
+const verbs:Record<FsOperation,string>={open:'開く',close:'閉じる',read:'読む',stat:'情報を得る',statfs:'空き容量を調べる',lstat:'情報を得る',readdir:'一覧する',realpath:'実際の場所を確かめる',readFile:'読む',write:'書き込む',writeData:'書き込む',remove:'消す',removeTree:'消す'};
 
 export class UnresponsiveFileError extends Error{
   readonly code='ETIMEDOUT';
@@ -26,7 +31,14 @@ export class UnresponsiveFileError extends Error{
     super(`ファイルを${verbs[operation]}処理が応答しません`);this.name='UnresponsiveFileError';
   }
 }
-interface Pending {operation:FsOperation;path:string;startedAt:number}
+/** Optional export parts can see this error from a separate copy of the watcher. */
+export function isUnresponsiveFileError(error:unknown):error is UnresponsiveFileError{
+  return error instanceof Error&&error.name==='UnresponsiveFileError'&&'code' in error&&error.code==='ETIMEDOUT'&&
+    'operation' in error&&typeof error.operation==='string'&&Object.hasOwn(verbs,error.operation)&&
+    'path' in error&&typeof error.path==='string'&&'waitedMs' in error&&typeof error.waitedMs==='number';
+}
+interface Pending {operation:FsOperation;path:string;startedAt:number;timedOutAfter?:number}
+const waitedMs=(call:Pending,now:number)=>Math.max(now-call.startedAt,call.timedOutAfter??0);
 const pending=new Set<Pending>();
 const seconds=(ms:number)=>(ms/1000).toFixed(1);
 
@@ -35,12 +47,13 @@ export const fsWatchTesting={reportMs:FS_REPORT_MS,pending:()=>[...pending].map(
 
 export function watchedFs<T>(operation:FsOperation,path:string,call:()=>Promise<T>,options:{limitMs?:number;dispose?:(value:T)=>unknown}={}):Promise<T>{
   const {limitMs,dispose}=options,stuckAfter=limitMs??UNRESPONSIVE_READ_MS,now=Date.now();
-  for(const other of pending)if(other.operation===operation&&other.path===path&&now-other.startedAt>=stuckAfter)
-    return Promise.reject(new UnresponsiveFileError(operation,path,now-other.startedAt));
+  // Each close releases a different handle, even when two handles opened the same path.
+  for(const other of pending)if(operation!=='close'&&other.operation===operation&&other.path===path&&waitedMs(other,now)>=stuckAfter)
+    return Promise.reject(new UnresponsiveFileError(operation,path,waitedMs(other,now)));
   let work:Promise<T>;
   try{work=call();}catch(error){return Promise.reject(error);}
   const entry:Pending={operation,path,startedAt:now};pending.add(entry);
-  let reported=false,abandoned=false;
+  let reported=false;
   const report=setTimeout(()=>{
     reported=true;console.warn(`[sme] ファイルを${verbs[operation]}処理（${operation}）が ${seconds(Date.now()-entry.startedAt)} 秒戻りません:`,path);
   },fsWatchTesting.reportMs);
@@ -49,24 +62,34 @@ export function watchedFs<T>(operation:FsOperation,path:string,call:()=>Promise<
     pending.delete(entry);clearTimeout(report);
     if(reported)console.warn(`[sme] ファイルを${verbs[operation]}処理（${operation}）が ${seconds(Date.now()-entry.startedAt)} 秒後に戻りました:`,path);
   };
-  work.then(value=>{settle();if(abandoned&&dispose)void Promise.resolve().then(()=>dispose(value)).catch(()=>undefined);},settle);
+  work.then(value=>{settle();if(entry.timedOutAfter!==undefined&&dispose)void Promise.resolve().then(()=>dispose(value)).catch(()=>undefined);},settle);
   if(limitMs===undefined)return work;
   return new Promise<T>((resolve,reject)=>{
-    const timer=setTimeout(()=>{abandoned=true;reject(new UnresponsiveFileError(operation,path,limitMs));},limitMs);
-    work.then(value=>{if(abandoned)return;clearTimeout(timer);resolve(value);},error=>{if(abandoned)return;clearTimeout(timer);reject(error);});
+    const timer=setTimeout(()=>{
+      // The timer can run before Date.now() reflects a full interval. Keep the
+      // observed timeout until the underlying operation actually returns.
+      entry.timedOutAfter=limitMs;
+      reject(new UnresponsiveFileError(operation,path,limitMs));
+    },limitMs);
+    work.then(value=>{if(entry.timedOutAfter!==undefined)return;clearTimeout(timer);resolve(value);},
+      error=>{if(entry.timedOutAfter!==undefined)return;clearTimeout(timer);reject(error);});
   });
 }
 
 /** 同じ媒体とみなす単位。外付けは /Volumes/名前、それ以外はドライブの起点。 */
-function volumeOf(path:string):string{return /^\/Volumes\/[^/]+/.exec(path)?.[0]??parse(path).root;}
-const slowIsNormal:ReadonlySet<FsOperation>=new Set(['read','readFile']);
+export function volumeOf(path:string,platform=process.platform):string{
+  if(platform==='win32')return win32.parse(win32.normalize(stripWindowsPathPrefix(path))).root.toLowerCase();
+  return /^\/Volumes\/[^/]+/.exec(path)?.[0]??posix.parse(path).root;
+}
+const slowIsNormal:ReadonlySet<FsOperation>=new Set(['read','readFile','writeData','removeTree']);
 /**
  * このパスと同じ媒体で、afterMs を過ぎても戻らない問い合わせが残っているか。戻らない 1 件は作業用スレッドを 1 本ふさぐので、
- * 走査のように次々とパスを変えて問い合わせる処理は、同じパスだけを見る watchedFs の「積み重ねない」では止まれない。大きいファイルの読み込みは長くかかって当然なので数えない。
+ * 走査のように次々とパスを変えて問い合わせる処理は、同じパスだけを見る watchedFs の「積み重ねない」では止まれない。
+ * 大きいファイルの読み書きとフォルダの丸ごと削除は長くかかって当然なので数えない（止まりはフォルダ作成・小さな記録などの問い合わせで見分ける）。
  */
 export function volumeStalled(path:string,afterMs:number):boolean{
   const volume=volumeOf(path),now=Date.now();
-  for(const other of pending)if(!slowIsNormal.has(other.operation)&&now-other.startedAt>=afterMs&&volumeOf(other.path)===volume)return true;
+  for(const other of pending)if(!slowIsNormal.has(other.operation)&&waitedMs(other,now)>=afterMs&&volumeOf(other.path)===volume)return true;
   return false;
 }
 

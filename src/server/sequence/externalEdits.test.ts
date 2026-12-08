@@ -1,4 +1,15 @@
-import {afterEach,expect,it} from 'vitest';
+import {afterEach,expect,it,vi} from 'vitest';
+
+// unreadable が真を返す場所の情報の読み取り（lstatSync）を EIO で失敗させる。existsSync は本物と同じく false を返す。
+const fsControl=vi.hoisted(()=>({unreadable:undefined as ((path:string)=>boolean)|undefined}));
+vi.mock('node:fs',async original=>{
+ const actual=await original<typeof import('node:fs')>();
+ const eio=(path:unknown)=>fsControl.unreadable?.(String(path))===true;
+ const lstatSync=((...args:Parameters<typeof actual.lstatSync>)=>{
+  if(eio(args[0]))throw Object.assign(new Error('EIO: i/o error, lstat'),{code:'EIO'});return actual.lstatSync(...args);}) as typeof actual.lstatSync;
+ const existsSync=((path:Parameters<typeof actual.existsSync>[0])=>eio(path)?false:actual.existsSync(path)) as typeof actual.existsSync;
+ return {...actual,lstatSync,existsSync,default:{...actual,lstatSync,existsSync}};
+});
 import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,7 +18,7 @@ import {SequenceService} from './service';
 import {applyExternalEdit,listExternalEdits,observeExternalEdits} from './externalEdits';
 import type {SequenceDocument} from '../../core/sequence/model';
 const folders:string[]=[];
-afterEach(()=>{for(const path of folders.splice(0))rmSync(path,{recursive:true,force:true});});
+afterEach(()=>{fsControl.unreadable=undefined;for(const path of folders.splice(0))rmSync(path,{recursive:true,force:true});});
 function setup(){
  const path=mkdtempSync(join(tmpdir(),'external-edit-'));folders.push(path);
  const document:SequenceDocument={schemaVersion:2,id:'case',name:'before',revision:0,fps:{num:30,den:1},resolution:{width:640,height:360},sequenceEndFrame:0,background:'#000',assets:[],tracks:[],clips:[],transitions:[],transcripts:[],ducking:{enabled:false,strength:'mid'}};
@@ -48,4 +59,38 @@ it('verifies an offline AI manifest and never labels an unapplied proposal as sa
  expect(listExternalEdits(h.path)).toHaveLength(1);expect(listExternalEdits(h.path)[0]).toMatchObject({kind:'ai',status:'saved'});
  writeFileSync(join(h.path,'.harness/external-edit.json'),JSON.stringify({...manifest,operationId:'proposal',before:manifest.after,after:{savedRevision:2,contentHash:'f'.repeat(64)}}));
  expect(listExternalEdits(h.path).find(record=>record.operationId==='proposal')?.status).toBe('pending');
+});
+
+it('accepts an old development marker in the document submitted by the external-edit API',()=>{
+ const h=setup();
+ const note={id:'marker',text:'確認',frame:0,createdAt:'2026-11-21T00:00:00.000Z',updatedAt:'2026-11-21T00:00:00.000Z',
+   status:'open' as const,version:1,resolution:'frame-only' as const,origin:'marker'};
+ const request={...h.input,document:{...h.input.document,editNotes:[note]}};
+ const record=applyExternalEdit(h.path,request,()=>h.service.assertExternalWritable(h.path));
+ expect(record.status).toBe('saved');
+ expect(applyExternalEdit(h.path,request,()=>{})).toEqual(record);
+ const document=h.store.load()!.document;
+ expect(document.markerNoteIds).toEqual(['marker']);
+ expect(document.editNotes?.[0]).not.toHaveProperty('origin');
+});
+it('the first external edit on a project without history keeps the prior saved document as the starting version',async()=>{
+ const {listVersions,readVersionDocument}=await import('./versions');
+ const h=setup(),prior=h.store.load()!;
+ expect(applyExternalEdit(h.path,h.input,()=>h.service.assertExternalWritable(h.path)).status).toBe('saved');
+ const entries=listVersions(h.path);
+ expect(entries.map(entry=>entry.kind)).toEqual(['ai','start']);
+ expect(entries[1]!.contentHash).toBe(prior.contentHash);
+ expect(readVersionDocument(h.path,entries[1]!.id).name).toBe('before');
+ expect(entries[0]!.counts.other).toBeGreaterThan(0);
+});
+
+it('baseline が読めない（無い以外の失敗）時は、無いとみなして書き直さず止まり、読めるようになれば外部の変更を記録する',()=>{
+ const h=setup(),baseline=join(h.path,'.harness/external-edits/baseline.json'),before=readFileSync(baseline,'utf8');
+ const raw=JSON.parse(readFileSync(h.store.file,'utf8'));raw.document.name='unknown';writeFileSync(h.store.file,JSON.stringify(raw));
+ fsControl.unreadable=path=>path===baseline;
+ expect(()=>observeExternalEdits(h.path,h.store.load()!)).toThrow(/EIO/);
+ fsControl.unreadable=undefined;
+ expect(readFileSync(baseline,'utf8')).toBe(before);
+ observeExternalEdits(h.path,h.store.load()!);
+ expect(listExternalEdits(h.path)).toEqual([expect.objectContaining({kind:'external',status:'saved'})]);
 });

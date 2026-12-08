@@ -2,6 +2,9 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,within} from '@testing-library/react';
 import {NativeInspector} from './NativeInspector';
+import {TrackNumberFields} from './NativeInspectorFields';
+import {DEFAULT_COLOR_GRADE} from '../../core/colorGrade';
+import {labDocument,throughServer} from './editing/__fixtures__/lab';
 import {DEFAULT_MAIN_LAYOUT} from '../../core/mainLayout';
 import {DEFAULT_TEXT_APPEARANCE,type ClipContent,type SequenceDocument} from '../../core/sequence/model';
 import type {NativeCommand} from './api';
@@ -284,4 +287,95 @@ it('描いた群が 1 つ（未選択）なら「すべて畳む」導線を出�
     bypassLut={false} onBypass={()=>{}} onCommand={async()=>true} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true}/>);
   expect(view.queryByRole('button',{name:'すべて畳む'})).toBeNull();
   expect(view.queryByRole('button',{name:'すべて開く'})).toBeNull();
+});
+
+it('resets only the selected clip color grade in a reversible edit',async()=>{
+  const doc=videoPairDocument();doc.clips.pop();
+  const visual=doc.clips[0]!.visual!;
+  visual.opacity=.6;
+  visual.colorGrade={...DEFAULT_COLOR_GRADE,brightness:35,curves:{red:[{x:0,y:3},{x:100,y:95}]}};
+  let current=doc;
+  const execute=vi.fn(async(command:NativeCommand)=>{
+    if(command.type==='undo'||command.type==='redo')throw new Error('expected an edit command');
+    const result=throughServer(current,command);
+    expect(result.restoredByOneUndo).toBe(true); current=result.after;return true;
+  });
+  const props={projectId:'fixture',document:doc,readDocument:()=>current,frame:0,onSeek:()=>{},selected:['clip'],disabled:false,
+    groupOpen:{'video:look':true},bypassLut:false,onBypass:()=>{},onCommand:execute,onUploadLut:()=>{},onPrepareTextStyles:async()=>true};
+  const view=render(<TrackNumberFields.Provider value={true}><NativeInspector {...props}/></TrackNumberFields.Provider>);
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'色補正を初期化'}));});
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(current.clips[0]!.visual).toMatchObject({opacity:.6,layout:visual.layout});
+  expect(current.clips[0]!.visual).not.toHaveProperty('colorGrade');
+  view.rerender(<TrackNumberFields.Provider value={true}><NativeInspector {...props} document={current}/></TrackNumberFields.Provider>);
+  expect(view.getByRole('button',{name:'色補正を初期化'})).toHaveProperty('disabled',true);
+});
+
+it('resets EQ and the limiter together, keeping loudness correction and speech treatment',async()=>{
+  const doc=labDocument(),audio=doc.clips.find(clip=>clip.id==='a-a')!;
+  if(audio.content.kind!=='audio')throw new Error('audio fixture required');
+  audio.content.audioEffects={eq:{bassDb:4,trebleDb:-2},ceilingDb:-3,normalizationDb:5,enhanceSpeech:true,treatmentRole:'speech'};
+  let current=doc;
+  const execute=vi.fn(async(command:NativeCommand)=>{
+    if(command.type==='undo'||command.type==='redo')throw new Error('expected an edit command');
+    const result=throughServer(current,command);
+    expect(result.restoredByOneUndo).toBe(true);current=result.after;return true;
+  });
+  const props={projectId:'lab',document:doc,readDocument:()=>current,frame:0,onSeek:()=>{},selected:['a-a'],disabled:false,
+    bypassLut:false,onBypass:()=>{},onCommand:execute,onUploadLut:()=>{},onPrepareTextStyles:async()=>true};
+  const view=render(<TrackNumberFields.Provider value={true}><NativeInspector {...props}/></TrackNumberFields.Provider>);
+  const summary=await view.findByText('音の効果');
+  (summary.parentElement as HTMLDetailsElement).open=true;
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'低音・高音と上限を初期化'}));});
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(current.clips.find(clip=>clip.id==='a-a')?.content).toMatchObject({audioEffects:{normalizationDb:5,enhanceSpeech:true,treatmentRole:'speech'}});
+  const after=current.clips.find(clip=>clip.id==='a-a')?.content;
+  expect(after?.kind==='audio'&&after.audioEffects).toEqual({normalizationDb:5,enhanceSpeech:true,treatmentRole:'speech'});
+  view.rerender(<TrackNumberFields.Provider value={true}><NativeInspector {...props} document={current}/></TrackNumberFields.Provider>);
+  expect(view.getByRole('button',{name:'低音・高音と上限を初期化'})).toHaveProperty('disabled',true);
+});
+
+it('selects a .cube on an image through the shared color panel',async()=>{
+  const doc=documentWith({kind:'image',assetId:'still',style:'plain'});
+  doc.assets=[{id:'still',kind:'image',name:'art.png',file:'art.png',fingerprint:'art',streams:[]},
+    {id:'cube',kind:'lut',name:'colors.cube',file:'colors.cube',fingerprint:'colors',streams:[]}];
+  let current=doc;
+  const view=render(<NativeInspector projectId="fixture" document={current} readDocument={()=>current} frame={0}
+    selected={['clip']} disabled={false} groupOpen={{'image:look':true}} bypassLut={false} onBypass={()=>{}}
+    onSeek={()=>{}} onUploadLut={()=>{}} onPrepareTextStyles={async()=>true} onCommand={async command=>{
+      if(command.type==='undo'||command.type==='redo')throw Error('expected update');
+      current=throughServer(current,command).after;return true;
+    }}/>);
+  expect(await view.findByText('カーブ',{selector:'summary'})).toBeTruthy();
+  expect(view.getByText('カーブと LUT で画像の色を整えます。')).toBeTruthy();
+  expect(view.getByRole('button',{name:'設定をコピー'})).toHaveProperty('disabled',false);
+  await act(async()=>{fireEvent.change(view.getByLabelText('LUT'),{target:{value:'cube'}});});
+  expect(current.clips[0]?.visual?.lut).toEqual({assetId:'cube',intensity:1});
+});
+
+it('resets the basic grade and curves on an image while keeping its LUT and edge',async()=>{
+  const doc=documentWith({kind:'image',assetId:'still',style:'plain'});
+  doc.assets=[{id:'still',kind:'image',name:'art.png',file:'art.png',fingerprint:'art',streams:[]},
+    {id:'cube',kind:'lut',name:'colors.cube',file:'colors.cube',fingerprint:'colors',streams:[]}];
+  const visual=doc.clips[0]!.visual!;
+  visual.look={grade:{...DEFAULT_COLOR_GRADE,brightness:25},edge:{width:2,color:'#ffffff'}};
+  visual.colorGrade={...DEFAULT_COLOR_GRADE,curves:{red:[{x:0,y:10},{x:100,y:85}]}};
+  visual.lut={assetId:'cube',intensity:.5};
+  let current=doc;
+  const view=render(<TrackNumberFields.Provider value={true}>
+    <NativeInspector projectId="fixture" document={doc} readDocument={()=>current} frame={0} selected={['clip']}
+      disabled={false} groupOpen={{'image:look':true}} bypassLut={false} onBypass={()=>{}} onSeek={()=>{}}
+      onUploadLut={()=>{}} onPrepareTextStyles={async()=>true} onCommand={async command=>{
+        if(command.type==='undo'||command.type==='redo')throw Error('expected update');
+        const result=throughServer(current,command);
+        expect(result.restoredByOneUndo).toBe(true);
+        current=result.after;
+        return true;
+      }}/>
+  </TrackNumberFields.Provider>);
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'色補正を初期化'}));});
+  const reset=current.clips[0]!.visual;
+  expect(reset?.colorGrade).toBeUndefined();
+  expect(reset?.look).toEqual({edge:visual.look.edge});
+  expect(reset?.lut).toEqual(visual.lut);
 });

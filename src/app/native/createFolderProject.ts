@@ -9,12 +9,12 @@ import {createWithDurations,handOverImportSeconds} from './importSeconds';
 const UNTOUCHED_REVISION = 0;
 /**
  * 複数の動画からの作成に失敗した時、作ったばかりの空の作品をゴミ箱へ移す（一覧に空の作品だけが残らないように）。
- * クリップ・素材が無く、版が作成時のまま（誰も編集していない）と確かめられた時だけ。確かめられない・移せない時は残す。
+ * クリップと利用者の素材が無く（作った時点で入るテロップスタイルの部品は数えない）、版が作成時のまま（誰も編集していない）と確かめられた時だけ。確かめられない・移せない時は残す。
  */
 async function dropUntouchedProject(id: string): Promise<void> {
   try {
     const document = await savedNativeDocument(id);
-    if (document && document.clips.length === 0 && document.assets.length === 0 && document.revision === UNTOUCHED_REVISION) await deleteProjectRequest(id);
+    if (document && document.clips.length === 0 && document.assets.every(asset => asset.kind === 'component') && document.revision === UNTOUCHED_REVISION) await deleteProjectRequest(id);
   } catch { /* 残す */ }
 }
 

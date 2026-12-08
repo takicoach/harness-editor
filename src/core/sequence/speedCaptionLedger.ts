@@ -1,14 +1,14 @@
+import {speedProjectionForBasisState,type DocumentSpeedProjection} from './speedBasisProjection';
 import {isLegacyCaptionPolicy,normalizeLegacyCaptionContinuations} from './legacyCaptionContinuations';
 import {timingReservedIds} from './speedTimingBasis';
-import {variableSpeedProjection} from './speedVariableProjection';
-import {topologyProjection,independentAudioMap} from './speedTopologyProjection';
+import {independentAudioMap} from './speedTopologyProjection';
 import {sha256} from '@noble/hashes/sha2.js';
 import {validateNativeSpeedMetadata} from './speedMetadata';
 import {DEFAULT_MAIN_LAYOUT} from '../mainLayout';
 import {SequenceError} from './errors';
+import {ownershipIdsInUse} from './rippleOwnershipContext';
 import {isMediaContent,sourceTimeAt,type SequenceClip,type SequenceDocument,type SpeedCaptionLedger,type SpeedCaptionPart,type SpeedClockBasis,type SpeedCaptionBaseline} from './model';
-import {roundSpeedTime} from './speedTimeMap';
-import {buildNativeSpeedProjection,type NativeSpeedProjection,type SpeedProjectionPart} from './speedProjection';
+import {type NativeSpeedProjection} from './speedProjection';
 import {addTime,compareTime,divideTime,isRational,multiplyTime,rational,subtractTime,type Rational} from './time';
 
 function fail(message:string,ids:string[]=[]):never {throw new SequenceError('INVALID_DOCUMENT',message,ids);}
@@ -20,6 +20,9 @@ function sort(v:unknown):unknown {
   if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,x])=>[k,sort(x)]));
   return v;
 }
+/** 字幕の記録（template）が持てる任意の欄。表示はここから作り直すので、利用者がクリップに付ける編集の組・ラベル色・有効の切も
+ * 記録に持つ（持たないと作り直した表示と合わず断られる。2026-11-29）。値の検査は作り直した表示のクリップの検査が受け持つ。 */
+const TEMPLATE_OPTIONAL=['visual','linkGroupId','legacyCaptionContinuity','editGroupId','labelColor','enabled'];
 function object(v:unknown,required:string[],optional:string[]=[]):Record<string,unknown>{
   if(!v||typeof v!=='object'||Array.isArray(v))return fail('字幕intentの形式が不正です');
   const r=v as Record<string,unknown>;
@@ -34,83 +37,9 @@ function clock(v:unknown):asserts v is SpeedClockBasis {const c=object(v,['offse
 /** v2 split pieces retain their original projection owner, including overlap caps.
  * The pure map sees the uncut span; only displayed fragment endpoints are sliced.
  */
-export interface DocumentSpeedProjection extends NativeSpeedProjection {
-  evaluationDelta?(ownerId:string):number;
-  phase(ownerId:string):Rational; rootStart(ownerId:string):number; rootSpan(ownerId:string):Rational; offset(ownerId:string):Rational;
-  rootPoint(ownerId:string,offset:Rational):number; rootInverse(ownerId:string,frame:number):Rational;
-}
+export type {DocumentSpeedProjection} from './speedBasisProjection';
 export function speedProjectionForDocument(doc:SequenceDocument):DocumentSpeedProjection {
-  if(!doc.speed)return fail('速度の保存基準がありません');
-  const mains=doc.clips.filter(c=>c.speed?.kind==='main').sort((a,b)=>(a.speed!.kind==='main'?a.speed!.order:0)-(b.speed!.kind==='main'?b.speed!.order:0));
-  const hasSplitRates=mains.some(c=>{const s=c.speed!;if(s.kind!=='main'||!s.evaluationOwnerId)return false;const root=mains.find(x=>x.id===s.evaluationOwnerId)?.speed;return root?.kind==='main'&&compareTime(s.override??doc.speed!.globalRate,root.override??doc.speed!.globalRate)!==0;});
-  if(hasSplitRates&&doc.speed.projectionPolicy==='split-rate-v1')return variableSpeedProjection(doc);
-  if(!mains.length||mains.some(c=>c.speed?.kind==='main'&&c.speed.structuralPlacement!==undefined))return topologyProjection(doc);
-  type Piece={clip:SequenceClip;offset:Rational;span:Rational};
-  const groups:Array<{root:SequenceClip;pieces:Piece[];span:Rational}>=[],byId=new Map<string,{group:number;piece:Piece}>();
-  for(const clip of mains){
-    const s=clip.speed!;if(s.kind!=='main')return fail('主映像が不正です');
-    const owner=s.evaluationOwnerId??clip.id;
-    let group=groups.at(-1);
-    if(!group||group.root.id!==owner){
-      if(owner!==clip.id)return fail('元投影の先頭所有者がありません',[clip.id,owner]);
-      group={root:clip,pieces:[],span:rational(0)};groups.push(group);
-    }else{
-      if(s.runHead!==undefined||s.overlapBefore!==undefined)return fail('分割途中に未対応の丸め区間または転換があります',[clip.id]);
-      const root=group.root.speed!;if(root.kind!=='main')return fail('元投影が不正です');
-      if(compareTime(s.override??doc.speed.globalRate,root.override??doc.speed.globalRate)!==0)return fail('元時計を共有する分割片の異なる速度は再結合が必要です',[group.root.id,clip.id]);
-    }
-    const piece={clip,offset:s.projectionOffset??group.span,span:s.span};group.pieces.push(piece);byId.set(clip.id,{group:groups.length-1,piece});group.span=addTime(group.span,s.span);
-  }
-  const map=buildNativeSpeedProjection({family:doc.speed.family,globalRate:doc.speed.globalRate,originFrame:doc.speed.originFrame,tailOffsetFrames:0,
-    clips:groups.map(g=>{const s=g.root.speed!;if(s.kind!=='main')return fail('主映像が不正です');return {ownerId:g.root.id,span:s.projectionExtent??g.span,...(s.override===undefined?{}:{override:s.override}),...(s.runHead?{runHead:s.runHead}:{}),...(s.overlapBefore?{overlapBefore:s.overlapBefore}:{})};})});
-  const get=(id:string)=>{const found=byId.get(id);if(!found)return fail('投影片がありません',[id]);return {...found,root:groups[found.group]!.root.id};};
-  // Explicit trim windows may extend past the original cell. Evaluate the same
-  // exact phase formula; do not change the cell's overlap cap or later prefixes.
-  const phases=new Map<string,Rational>();let phase=rational(0);
-  for(const g of groups){const s=g.root.speed!;if(s.kind!=='main')return fail('主映像が不正です');if(s.runHead)phase=s.runHead.phase;phases.set(g.root.id,phase);phase=addTime(phase,s.projectionExtent??g.span);}
-  const safe=(v:number)=>{if(!Number.isSafeInteger(v)||v<0)return fail('trim後の表示窓を保存できません');return v;};
-  const extent=(root:string)=>{const g=groups.find(g=>g.root.id===root)!,s=g.root.speed!;return s.kind==='main'?(s.projectionExtent??g.span):g.span;};
-  const rootPoint=(ownerId:string,offset:Rational)=>{
-    const {root}=get(ownerId),at=map.entries.find(e=>e.ownerId===root)!.startFrame,r=map.rate(root),ph=phases.get(root)!;
-    if(compareTime(offset,rational(0))>=0&&compareTime(offset,extent(root))<=0)return map.point({ownerId:root,kind:'clip',offset});
-    return safe(at+(map.mode==='absolute'?roundSpeedTime(divideTime(addTime(ph,offset),r))-roundSpeedTime(divideTime(ph,r)):roundSpeedTime(divideTime(offset,r))));
-  };
-  const rootInverse=(ownerId:string,frame:number)=>{
-    const {root}=get(ownerId),e=map.entries.find(e=>e.ownerId===root)!,r=map.rate(root),ph=phases.get(root)!;
-    if(frame>=e.startFrame&&frame<=e.endFrame)return map.inverse(root,frame);
-    if(!Number.isSafeInteger(frame))return fail('trim境界が不正です');
-    return map.mode==='absolute'?subtractTime(multiplyTime(rational(frame-e.startFrame+roundSpeedTime(divideTime(ph,r))),r),ph):multiplyTime(rational(frame-e.startFrame),r);
-  };
-  const entries=groups.flatMap((g,i)=>g.pieces.map((p,j)=>{
-    const start=rootPoint(g.root.id,p.offset),end=rootPoint(g.root.id,addTime(p.offset,p.span)),whole=map.entries[i]!;
-    return {ownerId:p.clip.id,startFrame:start,endFrame:end,gapStartFrame:j===0?whole.gapStartFrame:start,gapEndFrame:j===0?whole.gapEndFrame:start,overlapBeforeFrames:j===0?whole.overlapBeforeFrames:0};
-  }));
-  const mainEndFrame=entries.at(-1)!.endFrame,sequenceEndFrame=safe(mainEndFrame+doc.speed.sequenceEndBasis.offsetFrames);
-  const point=(ownerId:string,offset:Rational,kind:SpeedProjectionPart)=>{
-    const {root,piece}=get(ownerId);
-    if(kind==='clip'){
-      if(!isRational(offset)||compareTime(offset,rational(0))<0||compareTime(offset,piece.span)>0)return fail('時刻が分割片の範囲外です',[ownerId]);
-      return rootPoint(root,addTime(piece.offset,offset));
-    }
-    if(kind==='gap-before'&&ownerId!==root)return fail('分割片の途中に空白はありません',[ownerId]);
-    if(kind==='after-main'&&ownerId!==mains.at(-1)?.id)return fail('分割片の途中に末尾はありません',[ownerId]);
-    if(kind==='after-main'){if(doc.speed!.sequenceEndBasis.offsetFrames<=0||compareTime(offset,rational(0))<0||compareTime(offset,rational(doc.speed!.sequenceEndBasis.offsetFrames))>0)return fail('時刻が末尾の範囲外です');return safe(mainEndFrame+roundSpeedTime(offset));}
-    return map.point({ownerId:root,kind,offset});
-  };
-  return {...map,entries,mainEndFrame,sequenceEndFrame,phase:id=>phases.get(get(id).root)!,rootStart:id=>map.entries.find(e=>e.ownerId===get(id).root)!.startFrame,rootSpan:id=>extent(get(id).root),offset:id=>get(id).piece.offset,rootPoint,rootInverse,point:p=>point(p.ownerId,p.offset,p.kind),rate:id=>map.rate(get(id).root),
-    inverse(ownerId,frame,kind='clip'){
-      const {root,piece}=get(ownerId);
-      if(kind!=='clip'){
-        if(kind==='gap-before'&&ownerId!==root)return fail('分割片の途中に空白はありません',[ownerId]);
-        if(kind==='after-main'&&ownerId!==mains.at(-1)?.id)return fail('分割片の途中に末尾はありません',[ownerId]);
-        if(kind==='after-main'){if(doc.speed!.sequenceEndBasis.offsetFrames<=0||!Number.isSafeInteger(frame)||frame<mainEndFrame||frame>sequenceEndFrame)return fail('時刻が末尾の範囲外です');return rational(frame-mainEndFrame);}
-        return map.inverse(root,frame,kind);
-      }
-      const entry=entries.find(e=>e.ownerId===ownerId)!;
-      if(!Number.isSafeInteger(frame)||frame<entry.startFrame||frame>entry.endFrame)return fail('切断点が分割片の範囲外です',[ownerId]);
-      if(frame===entry.startFrame)return rational(0);if(frame===entry.endFrame)return piece.span;
-      return subtractTime(rootInverse(root,frame),piece.offset);
-    }};
+ return speedProjectionForBasisState(doc);
 }
 export function captionLedgers(doc:SequenceDocument):SpeedCaptionLedger[]{return doc.clips.flatMap(c=>c.speed?.captions??[]);}
 /** Follow final ordinary fragment IDs, not arbitrary clips claiming the same group. */
@@ -128,6 +57,36 @@ export function rebindCaptionContinuations(ledger:SpeedCaptionLedger,previous:Sp
 }
 export function speedReservedIds(doc:SequenceDocument):string[]{return [...captionLedgers(doc).flatMap(l=>[l.captionId,...l.parts.flatMap(p=>[p.partId,p.reservedRenderId,...(p.continuationGroupId?[p.continuationGroupId]:[])])]),...doc.clips.flatMap(c=>timingReservedIds(c.speed?.operationBasis?.timing))];}
 export const captionInputDigest=(value:unknown):string=>Array.from(sha256(new TextEncoder().encode(JSON.stringify(sort(value)))),b=>b.toString(16).padStart(2,'0')).join('');
+/** JSON omits these as object values and writes them as null inside arrays. */
+const omittedInJson=(value:unknown):boolean=>value===undefined||typeof value==='function'||typeof value==='symbol';
+const writtenKeys=(value:Record<string,unknown>):string[]=>Object.keys(value).filter(key=>!omittedInJson(value[key])).sort();
+const rationalLeaf=(value:unknown):boolean=>isRational(value)&&Object.keys(value).length===2;
+/**
+ * The answer of `captionInputDigest(a)===captionInputDigest(b)` for JSON data, without hashing.
+ * Shared references are equal without being walked, so a candidate that copies only what it
+ * changes is compared in the size of its changes. Leaves and mismatched shapes use the same text.
+ */
+export function sameCaptionInput(a:unknown,b:unknown):boolean {
+  if(a===b)return true;
+  if(Array.isArray(a)&&Array.isArray(b)){
+    if(a.length!==b.length)return false;
+    for(let index=0;index<a.length;index++){
+      const left=omittedInJson(a[index])?null:a[index];
+      const right=omittedInJson(b[index])?null:b[index];
+      if(!sameCaptionInput(left,right))return false;
+    }
+    return true;
+  }
+  const records=a!==null&&b!==null&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b);
+  if(records&&!rationalLeaf(a)&&!rationalLeaf(b)){
+    const left=a as Record<string,unknown>,right=b as Record<string,unknown>;
+    const leftKeys=writtenKeys(left),rightKeys=writtenKeys(right);
+    if(leftKeys.length!==rightKeys.length)return false;
+    for(let index=0;index<leftKeys.length;index++)if(leftKeys[index]!==rightKeys[index])return false;
+    return leftKeys.every(key=>sameCaptionInput(left[key],right[key]));
+  }
+  return JSON.stringify(sort(a))===JSON.stringify(sort(b));
+}
 /** Computed once per operation, never cached across mutable document versions. */
 export function captionProjectionInput(doc:SequenceDocument):SpeedCaptionBaseline['input'] {
   if(!doc.speed)return fail('速度の保存基準がありません');
@@ -138,7 +97,26 @@ export function captionProjectionInput(doc:SequenceDocument):SpeedCaptionBaselin
 export function captionDocumentDigest(doc:SequenceDocument):string {return captionInputDigest(captionProjectionInput(doc));}
 /** Only explicit upgrade/structural edits can adopt a new baseline. */
 function baselineCarrier(doc:SequenceDocument):SequenceClip|undefined{return doc.clips.find(c=>c.speed?.kind==='main'&&c.speed.order===0)??doc.clips.filter(c=>c.speed?.kind==='independent-audio').sort((a,b)=>a.id<b.id?-1:1)[0];}
-export function refreshCaptionBaselines(doc:SequenceDocument):void {
+export function refreshCaptionBaselines(doc:SequenceDocument,preserveTrackIds:readonly string[]=[],preserveCaptionIds:readonly string[]=[]):void {
+  if(preserveTrackIds.length){
+    const preserved=new Set(preserveTrackIds),carrier=baselineCarrier(doc);
+    const kept=doc.clips.flatMap(c=>(c.speed?.captions??[]).filter(l=>preserved.has(c.trackId)||preserveCaptionIds.includes(l.captionId))),keptSet=new Set(kept);
+    const ledgers=captionLedgers(doc),changed=ledgers.filter(l=>!keptSet.has(l));
+    const referenced=new Set(kept.map(l=>l.baselineProjection.snapshotKey));
+    const snapshots=[...new Map(doc.clips.flatMap(c=>c.speed?.captionBaselines??[]).filter(s=>referenced.has(s.key)).map(s=>[s.key,s])).values()];
+    if(changed.length){
+      const input=captionProjectionInput(doc),key=captionInputDigest(input),projection=speedProjectionForDocument(doc);
+      if(!snapshots.some(s=>s.key===key))snapshots.push({key,input});
+      for(const ledger of changed)ledger.baselineProjection={snapshotKey:key,inputKey:captionProjectionKey(doc,ledger,key),parts:ledger.parts.map(p=>({partId:p.partId,...captionPartWindow(doc,p,projection)}))};
+    }
+    if(carrier&&preserved.has(carrier.trackId)){
+      if(!equal(carrier.speed!.captionBaselines,snapshots.length?snapshots:undefined))throw new SequenceError('PROTECTED_DEPENDENCY','時間編集しない段の字幕基準の更新が必要です',[carrier.id]);
+    }else{
+      for(const c of doc.clips)if(c.speed&&!preserved.has(c.trackId))delete c.speed.captionBaselines;
+      if(snapshots.length){if(!carrier?.speed)return fail('字幕baselineの所有者がありません');carrier.speed.captionBaselines=snapshots;}
+    }
+    return;
+  }
   for(const c of doc.clips)if(c.speed)delete c.speed.captionBaselines;
   const ledgers=captionLedgers(doc);if(!ledgers.length)return;
   const input=captionProjectionInput(doc),key=captionInputDigest(input),projection=speedProjectionForDocument(doc);
@@ -296,7 +274,7 @@ export function validateSpeedCaptions(doc:SequenceDocument):void {
     });
     if(isForeign(ledger.captionId)||ledger.parts.some(p=>isForeign(p.reservedRenderId))||ledgers.some(other=>other!==ledger&&ownRender.has(other.captionId)))fail('字幕の論理IDまたは予約IDが別要素と衝突しています');
     logical.add(ledger.captionId);time(ledger.sourceOrigin);clock(ledger.clock);if(ledger.keyframeClock)clock(ledger.keyframeClock);
-    const t=object(ledger.template,['trackId','name','content'],['visual','linkGroupId','legacyCaptionContinuity']);
+    const t=object(ledger.template,['trackId','name','content'],TEMPLATE_OPTIONAL);
     if(t.legacyCaptionContinuity!==undefined&&!isLegacyCaptionPolicy(t.legacyCaptionContinuity))fail('旧字幕の時計証拠が不正です');
     if((t.content as {kind?:string})?.kind!=='telop')fail('この字幕intentにはテロップが必要です');
     if(ledger.keyframeClock&&!t.visual)fail('字幕の専用時計に対応する映像設定がありません');
@@ -310,7 +288,7 @@ export function validateSpeedCaptions(doc:SequenceDocument):void {
       object(part,['partId','providerId','intentStart','intentEnd','reservedRenderId'],['continuationGroupId','presentation']);
       if(!id(part.partId)||!id(part.providerId)||!id(part.reservedRenderId)||parts.has(part.partId)||objectIds.has(part.partId)||render.has(part.reservedRenderId)||occupied.has(part.reservedRenderId)|| (part.continuationGroupId!==undefined&&!id(part.continuationGroupId)))fail('字幕の予約IDが衝突しています');
       if(part.presentation!==undefined){
-        const presentation=object(part.presentation,['template']),t=object(presentation.template,['trackId','name','content'],['visual','linkGroupId','legacyCaptionContinuity']);
+        const presentation=object(part.presentation,['template']),t=object(presentation.template,['trackId','name','content'],TEMPLATE_OPTIONAL);
         if(t.legacyCaptionContinuity!==undefined&&!isLegacyCaptionPolicy(t.legacyCaptionContinuity))fail('旧字幕partの時計証拠が不正です');
         if((t.content as {kind?:string})?.kind!=='telop'||t.trackId!==ledger.template.trackId||t.linkGroupId!==ledger.template.linkGroupId)fail('字幕partの表示所有関係が不正です');
         if(ledger.keyframeClock&&!t.visual)fail('字幕partの専用時計に映像設定がありません');
@@ -351,7 +329,8 @@ export function adoptSpeedSourceCaptions(doc:SequenceDocument,clipIds:readonly s
   if(doc.speed?.version!==2)fail('字幕採取にはv2速度基準が必要です');
   normalizeLegacyCaptionContinuations(doc,new Set(clipIds));
   const used=new Set([...doc.clips.flatMap(c=>[c.id,c.linkGroupId,c.continuationGroupId].filter((x):x is string=>typeof x==='string')),...doc.assets.map(c=>c.id),...doc.tracks.map(c=>c.id),...doc.transitions.map(c=>c.id),...speedReservedIds(doc)]);let serial=0;
-  const fresh=()=>{let value:string;do{value=`caption-part-${++serial}`;}while(used.has(value));used.add(value);return value;};
+  const ownershipIds=ownershipIdsInUse(doc);
+  const fresh=()=>{let value:string;do{value=`caption-part-${++serial}`;}while(used.has(value)||ownershipIds?.has(value));used.add(value);ownershipIds?.issueMaterial(value);return value;};
   for(const clip of doc.clips.filter(c=>clipIds.includes(c.id))){
     const anchor=clip.anchor;if(anchor?.kind!=='source')continue;
     const provider=doc.clips.find(c=>c.id===anchor.clipOccurrenceId);if(!provider?.speed)continue;

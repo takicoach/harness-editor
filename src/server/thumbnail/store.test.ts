@@ -69,10 +69,10 @@ describe('ThumbnailStore', () => {
     store.save({ expectedSavedRevision: null, executionId: 'a', document: thumbnailFixture() });
     expect(existsSync(store.lockFile)).toBe(false);
     const other = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), nonce: 'other' });
-    (store as unknown as { releaseLock(n: string): void }).releaseLock('mine');
+    (store as unknown as { lock: { release(n: string): void } }).lock.release('mine');
     expect(existsSync(store.lockFile)).toBe(false);
     writeFileSync(store.lockFile, other);
-    (store as unknown as { releaseLock(n: string): void }).releaseLock('mine');
+    (store as unknown as { lock: { release(n: string): void } }).lock.release('mine');
     expect(readFileSync(store.lockFile, 'utf8')).toBe(other);
   });
   it('壊れたファイルは改名して保全し、控えから復旧できる', () => {

@@ -1,7 +1,8 @@
 import type { CSSProperties } from 'react';
 import type { PlannedVisual } from '../../core/sequence/scenePlan';
 import type { VisualLook } from '../../core/sequence/model';
-import { animStyleAt, DEFAULT_FADE } from '../../core/elementAnim';
+import { coverObjectPosition } from '../../core/sequence/frameFill';
+import { animStyleAt, DEFAULT_FADE, NO_ANIM } from '../../core/elementAnim';
 import { colorGradeMatrixValues, isIdentityColorGrade } from '../../core/colorGrade';
 
 export function lookFilterNeeded(look: VisualLook | undefined): boolean {
@@ -26,26 +27,30 @@ function LookFilter({ id, look }: { id: string; look: VisualLook }) {
 }
 
 /** Built-in image styles for native projects without an imported legacy component. */
-export function NativeImage({visual,src}:{visual:PlannedVisual;src:string}) {
+export function NativeImage({visual,src,gradeInSource=false}:{visual:PlannedVisual;src:string;gradeInSource?:boolean}) {
   const {clip,transform:t,effectFrame,effectDuration}=visual;
   if(clip.content.kind!=='image')return null;
-  const type=clip.content.style??'plain',plain=type==='plain',photo=type==='photo';
-  const fallback=plain?{kind:'none' as const,frames:0}:DEFAULT_FADE;
+  const cover=clip.visual?.frameFill===true;
+  const type=cover?'plain':clip.content.style??'plain',plain=type==='plain',photo=type==='photo';
+  const fallback=plain?NO_ANIM:DEFAULT_FADE;
   const anim=animStyleAt(effectFrame,effectDuration,clip.visual?.enter??fallback,clip.visual?.exit??fallback);
   const fill:CSSProperties={position:'absolute',inset:0};
   // An identity filter prevents Chromium's tiny-image blur over video canvases.
   // Unlike translateZ, it keeps resized bitmap edges independent of frame history.
-  const base:CSSProperties=plain||photo?{width:'100%',height:'100%',objectFit:plain?'contain':'cover',filter:plain?'opacity(1)':undefined,transform:photo?`scale(${1+.05*Math.max(0,Math.min(1,effectFrame/effectDuration))})`:undefined}
+  const base:CSSProperties=plain||photo?{width:'100%',height:'100%',objectFit:plain&&!cover?'contain':'cover',
+    ...(cover?{objectPosition:`${coverObjectPosition(t).x}% ${coverObjectPosition(t).y}%`}:{}),filter:plain?'opacity(1)':undefined,transform:photo?`scale(${1+.05*Math.max(0,Math.min(1,effectFrame/effectDuration))})`:undefined}
     :{maxWidth:'78%',maxHeight:'52%',objectFit:'contain',borderRadius:28,border:'3px solid #D4B97A',boxShadow:'0 12px 40px rgba(20,46,35,.35)',backgroundColor:'#ffffff'};
   // サムネで足した任意項目。無ければ従来の DOM のまま（基準画像で固定）。
-  const look=clip.visual?.look,filterId=`native-look-${clip.id}`,svg=lookFilterNeeded(look);
+  const originalLook=clip.visual?.look;
+  const look=gradeInSource && originalLook?.grade ? {...originalLook,grade:undefined} : originalLook;
+  const filterId=`native-look-${clip.id}`,svg=lookFilterNeeded(look);
   const lookFilter=look?[svg?`url(#${filterId})`:'',look.blur&&!svg?`blur(${look.blur}px)`:''].filter(Boolean).join(' '):'';
   const image:CSSProperties=look?{...base,filter:lookFilter||base.filter,...(look.flipX?{transform:[base.transform,'scaleX(-1)'].filter(Boolean).join(' ')}:{})}:base;
   const shadow=look?.shadow;
   return <div style={{...fill,transform:anim.transform,zIndex:0,...(shadow?{filter:`drop-shadow(${shadow.x}px ${shadow.y}px ${shadow.blur}px ${shadow.color})`}:{})}}>
     {look&&svg&&<LookFilter id={filterId} look={look}/>}
     {type==='overlay'&&<div style={{...fill,backgroundColor:'rgba(0,0,0,.7)',opacity:anim.opacity,zIndex:50}}/>}
-    <div style={{position:'absolute',top:plain?`${(1+t.y-t.scale)*50}%`:0,left:plain?`${(1+t.x-t.scale)*50}%`:0,
+    <div style={{position:'absolute',top:plain?`${(1+(cover?0:t.y)-t.scale)*50}%`:0,left:plain?`${(1+(cover?0:t.x)-t.scale)*50}%`:0,
       width:plain?`${t.scale*100}%`:'100%',height:plain?`${t.scale*100}%`:'100%',
       transform:plain?`rotate(${t.rotation}deg)`:`translate(${t.x*50}%, ${t.y*50}%) rotate(${t.rotation}deg) scale(${t.scale})`,
       transformOrigin:'50% 50%',opacity:anim.opacity*t.opacity,zIndex:50,display:photo||plain?'block':'flex',justifyContent:'center',alignItems:'flex-start',paddingTop:photo||plain?0:100,boxSizing:'border-box'}}>

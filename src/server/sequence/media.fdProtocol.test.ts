@@ -84,12 +84,12 @@ describe('fd: を読めない古い ffprobe',()=>{
     mkdirSync(allowed);mkdirSync(dir);new SequenceStore(dir).save({document:buildEmptyDocument('case',()=>'doc'),expectedSavedRevision:null,executionId:'seed'});
     copyFileSync(samples.first,join(allowed,'link.mp4'));copyFileSync(samples.second60,join(allowed,'copy.mp4'));use(f);
     const b=new ImportBatches(),a=createEditorImportAdapter(base,b,()=>[{key:'allowed',label:'許可',path:allowed}]);
-    const link=a.start({projectId:'case',operationId:'op-link',paths:[join(allowed,'link.mp4')],placement:'append-main'});await b.idle(dir,link.batchId);
+    const link=await a.start({projectId:'case',operationId:'op-link',paths:[join(allowed,'link.mp4')],placement:'append-main'});await b.idle(dir,link.batchId);
     expect(b.get(dir,link.batchId).items[0]).toMatchObject({phase:'failed',error:REFUSAL});
     expect(a.runs('case',link.batchId)[0]!.items[0]).toMatchObject({phase:'failed',error:'この素材を読み込めませんでした'});
     expect(f.calls().some(call=>call.includes(allowed))).toBe(false);
     const before=f.calls().length;
-    const copied=a.start({projectId:'case',operationId:'op-copy',paths:[join(allowed,'copy.mp4')],placement:'append-main',mode:'copy'});await b.idle(dir,copied.batchId);
+    const copied=await a.start({projectId:'case',operationId:'op-copy',paths:[join(allowed,'copy.mp4')],placement:'append-main',mode:'copy'});await b.idle(dir,copied.batchId);
     expect(b.get(dir,copied.batchId).items[0]).toMatchObject({phase:'ready',durationSeconds:2});
     // コピーは一覧を調べず、案件へ写した素材をパスで調べる（古い ffprobe でも今まで通り）。
     expect(f.calls().slice(before).some(call=>call.includes('-protocols'))).toBe(false);

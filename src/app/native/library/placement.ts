@@ -1,6 +1,7 @@
 import type {SequenceAsset,SequenceClip,SequenceDocument,SequenceTrack} from '../../../core/sequence/model';
 import {clipEnd} from '../../../core/sequence/model';
 import type {SequenceCommand} from '../../../core/sequence/commands';
+import {MOTION_TRACK_NAME} from '../../../core/sequence/commandTypes';
 import {ceilTime,multiplyTime,rational,timeNumber} from '../../../core/sequence/time';
 import {DEFAULT_MAIN_LAYOUT} from '../../../core/mainLayout';
 import {DEFAULT_MAIN_AUDIO} from '../../../core/mainAudio';
@@ -9,7 +10,7 @@ import type {LibraryCatalog,LibraryMedia,LibraryTemplate} from './libraryApi';
 
 export type LibraryTarget={kind:'template';item:LibraryTemplate}|{kind:'media';item:LibraryMedia};
 export type PlacementResult={commands:SequenceCommand[];selectId:string}|{error:string};
-export const MOTION_TRACK_NAME='素材置場（モーション）';
+export {MOTION_TRACK_NAME} from '../../../core/sequence/commandTypes';
 const defaultId=()=>crypto.randomUUID();
 
 export function findLibraryTarget(catalog:LibraryCatalog,key:string):LibraryTarget|null{
@@ -17,19 +18,26 @@ export function findLibraryTarget(catalog:LibraryCatalog,key:string):LibraryTarg
   const m=catalog.media.find(x=>x.key===key);return m?{kind:'media',item:m}:null;
 }
 
+/** 素材を置く時の尺（フレーム）。置く段の種類が音声なら音声の流れ、そうでなければ映像の流れから出す。buildMediaPlacement と、ロック中の段からの逃がし先の空き判定が同じ値を使う。 */
+export function mediaPlacementDuration(doc:SequenceDocument,asset:SequenceAsset,targetKind?:SequenceTrack['kind']):number{
+  const video=asset.streams.find(s=>s.kind==='video'),audio=asset.streams.find(s=>s.kind==='audio');
+  const audioOnly=!video&&asset.kind!=='image'||targetKind==='audio',source=audioOnly?audio:video;
+  return source?ceilTime(multiplyTime(source.duration,doc.fps)):Math.round(timeNumber(doc.fps)*5);
+}
+
 /** 媒体・画像を置く共通部分。NativeWorkspace.insertAsset の段選びとクリップ形そのもの（挙動不変）。 */
 export function buildMediaPlacement(doc:SequenceDocument,asset:SequenceAsset,at:number,targetTrackId?:string,
-  options:{role?:'music'|'effect';gainDb?:number;loop?:boolean}={},newId:()=>string=defaultId):PlacementResult{
-  const {role}=options;
+  options:{role?:'music'|'effect';gainDb?:number;loop?:boolean;/** 読み替え先が無い時も、元の音声段への配置意図を保つ。 */targetKind?:SequenceTrack['kind'];/** 落とした段でも空いた段でも、ロック中の段は使わない（第 3 段 c）。 */locked?:ReadonlySet<string>}={},newId:()=>string=defaultId):PlacementResult{
+  const {role}=options,locked=options.locked??new Set<string>();
   const video=asset.streams.find(s=>s.kind==='video'),audio=asset.streams.find(s=>s.kind==='audio');
-  const target=doc.tracks.find(t=>t.id===targetTrackId),audioOnly=!video&&asset.kind!=='image'||target?.kind==='audio';
+  const target=doc.tracks.find(t=>t.id===targetTrackId),audioOnly=!video&&asset.kind!=='image'||(options.targetKind??target?.kind)==='audio';
   if(target&&hasSceneFade(doc,target.id))return {error:'場面フェードのトラックです。映像または音声のトラックを選んでください。'};
   if(audioOnly&&!audio)return {error:'音声がない素材です。映像トラックへ配置してください。'};
-  const source=audioOnly?audio:video,duration=source?ceilTime(multiplyTime(source.duration,doc.fps)):Math.round(timeNumber(doc.fps)*5);
+  const duration=mediaPlacementDuration(doc,asset,options.targetKind??target?.kind);
   const operations:SequenceCommand[]=[],occupied=(track:SequenceTrack)=>doc.clips.some(c=>c.trackId===track.id&&c.startFrame<at+duration&&clipEnd(c)>at);
   const getTrack=(kind:'visual'|'audio',preferred?:SequenceTrack)=>{
-    if(preferred&&preferred.kind===kind)return preferred.id;
-    const available=doc.tracks.find((t,i)=>t.kind===kind&&!occupied(t)&&(kind==='audio'||!hasSceneFade(doc,t.id)&&i<sceneFadeInsertionIndex(doc)));if(available)return available.id;
+    if(preferred&&preferred.kind===kind&&!locked.has(preferred.id))return preferred.id;
+    const available=doc.tracks.find((t,i)=>t.kind===kind&&!locked.has(t.id)&&!occupied(t)&&(kind==='audio'||!hasSceneFade(doc,t.id)&&i<sceneFadeInsertionIndex(doc)));if(available)return available.id;
     const track:SequenceTrack={id:newId(),kind,enabled:true,name:`${kind==='visual'?'映像':'音声'}${doc.tracks.filter(t=>t.kind===kind).length+1}`};
     operations.push({type:'add-track',track,...(kind==='visual'?{index:sceneFadeInsertionIndex(doc)}:{})});return track.id;
   };
@@ -46,19 +54,24 @@ export function buildMediaPlacement(doc:SequenceDocument,asset:SequenceAsset,at:
   return {commands:operations,selectId:clips[0]!.id};
 }
 
-const free=(doc:SequenceDocument,trackId:string,at:number,duration:number)=>!doc.clips.some(c=>c.trackId===trackId&&c.startFrame<at+duration&&clipEnd(c)>at);
+export const free=(doc:SequenceDocument,trackId:string,at:number,duration:number)=>!doc.clips.some(c=>c.trackId===trackId&&c.startFrame<at+duration&&clipEnd(c)>at);
 const visualOk=(doc:SequenceDocument,t:SequenceTrack,at:number,d:number)=>
   t.kind==='visual'&&t.enabled&&!hasSceneFade(doc,t.id)&&doc.tracks.indexOf(t)<sceneFadeInsertionIndex(doc)&&free(doc,t.id,at,d);
 
+/** モーションを置ける既存段。配置と下見で同じ空き判定を使い、無ければ新規段に委ねる。尺は prepare 前からカタログで確定している。 */
+export function libraryTemplateTrack(doc:SequenceDocument,item:LibraryTemplate,at:number,trackId?:string,locked:ReadonlySet<string>=new Set()):string|undefined{
+  const duration=Math.max(1,Math.round(item.durationSec*timeNumber(doc.fps))),dropped=doc.tracks.find(t=>t.id===trackId);
+  return dropped&&!locked.has(dropped.id)&&visualOk(doc,dropped,at,duration)?dropped.id
+    :doc.tracks.find(t=>t.name===MOTION_TRACK_NAME&&!locked.has(t.id)&&visualOk(doc,t,at,duration))?.id;
+}
+
 /** 素材置場の項目を置く編集操作を組み立てる。文書は変えない。media の asset は同じ batch で登録されるため引数で受ける。 */
-export function buildLibraryPlacement(doc:SequenceDocument,asset:SequenceAsset,target:LibraryTarget,at:number,trackId?:string,newId:()=>string=defaultId):PlacementResult{
+export function buildLibraryPlacement(doc:SequenceDocument,asset:SequenceAsset,target:LibraryTarget,at:number,trackId?:string,newId:()=>string=defaultId,locked:ReadonlySet<string>=new Set(),targetKind?:SequenceTrack['kind']):PlacementResult{
   if(target.kind==='template'){
     const item=target.item;
     if(asset.kind!=='component'||!asset.textStyleCatalog?.entries.some(e=>e.id===item.template))return {error:'このモーションは部品の一覧にありません'};
     const duration=Math.max(1,Math.round(item.durationSec*timeNumber(doc.fps))),commands:SequenceCommand[]=[];
-    const dropped=doc.tracks.find(t=>t.id===trackId);
-    let track=dropped&&visualOk(doc,dropped,at,duration)?dropped.id
-      :doc.tracks.find(t=>t.name===MOTION_TRACK_NAME&&visualOk(doc,t,at,duration))?.id;
+    let track=libraryTemplateTrack(doc,item,at,trackId,locked);
     if(!track){const t:SequenceTrack={id:newId(),kind:'visual',enabled:true,name:MOTION_TRACK_NAME};commands.push({type:'add-track',track:t,index:sceneFadeInsertionIndex(doc)});track=t.id;}
     const id=newId();
     commands.push({type:'insert',clips:[{id,trackId:track,name:item.name,startFrame:at,durationFrames:duration,
@@ -69,5 +82,5 @@ export function buildLibraryPlacement(doc:SequenceDocument,asset:SequenceAsset,t
   }
   const kind=target.item.kind,role=kind==='se'?'effect' as const:kind==='bgm'?'music' as const:undefined;
   const gainDb=target.item.gainDb??(role==='effect'?-10:role==='music'?-15:undefined);
-  return buildMediaPlacement(doc,asset,at,trackId,{...(role?{role,loop:role==='music'}:{}),...(gainDb!==undefined?{gainDb}:{})},newId);
+  return buildMediaPlacement(doc,asset,at,trackId,{...(role?{role,loop:role==='music'}:{}),...(gainDb!==undefined?{gainDb}:{}),locked,...(targetKind?{targetKind}:{})},newId);
 }

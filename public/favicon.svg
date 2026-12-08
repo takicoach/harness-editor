@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0e2f1b"/>
-  <rect x="12" y="16" width="40" height="8" rx="4" fill="#5ce65c"/>
-  <rect x="12" y="28" width="16" height="8" rx="4" fill="#5ce65c"/>
-  <rect x="36" y="28" width="16" height="8" rx="4" fill="#5ce65c"/>
-  <rect x="12" y="40" width="40" height="8" rx="4" fill="#8ff09a"/>
-  <rect x="30.5" y="10" width="3" height="44" rx="1.5" fill="#eafff0"/>
+  <defs><linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6ebcb"/><stop offset=".5" stop-color="#c9b580"/><stop offset="1" stop-color="#fffdf4"/></linearGradient></defs>
+  <rect width="64" height="64" rx="14" fill="#141517"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#fff" stroke-opacity=".22"/>
+  <rect x="12" y="16" width="40" height="8" rx="4" fill="url(#gold)"/>
+  <rect x="12" y="28" width="16" height="8" rx="4" fill="url(#gold)"/>
+  <rect x="36" y="28" width="16" height="8" rx="4" fill="url(#gold)"/>
+  <rect x="12" y="40" width="40" height="8" rx="4" fill="#8e7f5c"/>
+  <rect x="30.5" y="10" width="3" height="44" rx="1.5" fill="#fff"/>
 </svg>

@@ -2,9 +2,9 @@
 .home-board-notice {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3,12px);
   margin: 0 0 12px;
-  padding: 9px 12px;
+  padding: var(--sp-2,8px) var(--sp-3,12px);
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--fg-1);
@@ -16,9 +16,9 @@
 
 .home-card-agent {
   display: grid;
-  gap: 5px;
+  gap: var(--sp-1,4px);
   margin-top: 9px;
-  padding: 8px;
+  padding: var(--sp-2,8px);
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--bg-1);
@@ -28,7 +28,7 @@
 .home-card-agent > div {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--sp-1,4px);
   align-items: baseline;
 }
 
@@ -69,5 +69,5 @@
 .home-card-review-link:focus-visible { outline: 2px solid var(--fg-0); outline-offset: 2px; }
 
 @media (max-width: 800px) {
-  .home-agent-guide { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .home-agent-guide { align-items: flex-start; flex-direction: column; gap: var(--sp-1,4px); }
 }

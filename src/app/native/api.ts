@@ -5,6 +5,7 @@ import type {TransferProgress} from '../components/TaskProgress';
 import {imageUploadPrefix} from '../../shared/imageUploadFrame';
 import type {ImportBatchView,ImportPlacement} from '../../shared/importBatches';
 import type {ProjectDocument} from '../../shared/projectDocuments';
+import type { EmptySequenceChoice } from '../../shared/emptySequenceFormat';
 
 /** signal が止まったら送信を中断する（取り込みの束の取り消し）。断られた理由の code（IMPORT_CLOSED など）も返す。 */
 function uploadWithProgress<T>(url:string,file:Blob,onProgress:(progress:TransferProgress)=>void,signal?:AbortSignal):Promise<T>{
@@ -26,16 +27,33 @@ export function nativeCommandErrorMessage(error:unknown):string {
   return error instanceof Error?error.message:'変更を保存できませんでした。内容を確認して、もう一度入力してください。';
 }
 export class NativeApiError extends Error { constructor(message: string, readonly status: number, readonly code?:string, readonly targets:readonly string[] = []) { super(code==='TIME_OVERFLOW'?nativeCommandErrorMessage({code}):message); } }
-export async function nativeRequest<T>(projectId: string, route: string, body?: unknown, signal?: AbortSignal, params?: Record<string, string>, headers?:Record<string,string>): Promise<T> {
+/** `onResponse` は応答ヘッダが届いた時点（本文の受信前）に呼ぶ。操作→描画の計測が Server-Timing を読むためで、処理は変えない。 */
+export async function nativeRequest<T>(projectId: string, route: string, body?: unknown, signal?: AbortSignal, params?: Record<string, string>, headers?:Record<string,string>, onResponse?:(response:Response)=>void): Promise<T> {
   const response = await fetch(`/api/sequence${route}?${new URLSearchParams({ ...params, id: projectId })}`, {
     ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json',...headers }, body: JSON.stringify(body) }), signal,
   });
+  onResponse?.(response);
   const result = await response.json();
   if (!response.ok) throw new NativeApiError(result.error ?? '編集データを読み込めません', response.status, result.code, Array.isArray(result.targets)?result.targets.filter((id:unknown)=>typeof id==='string'):[]);
   return result as T;
 }
+export async function fetchSequenceStill(projectId: string, body: {sessionId:string;revision:number;frame:number;bypass:boolean},
+  signal: AbortSignal): Promise<Blob> {
+  const response = await fetch('/api/sequence/still?' + new URLSearchParams({id:projectId}), {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal,
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new NativeApiError(detail.error ?? 'フレームを書き出せませんでした', response.status);
+  }
+  return response.blob();
+}
+
 export type NativeCommand = SequenceCommand | { type: 'undo' } | { type: 'redo' };
 export type NativeSession = SequenceSessionState;
+/** /command の応答。`omitDocument` を付けた要求には document の代わりに contentHash が返る（第3弾。再送の応答は全文）。 */
+export type NativeCommandResponse = (NativeSession | (Omit<NativeSession, 'document'> & { document?: undefined; contentHash: string }))
+  & { executionId: string; appliedRevision: number; changed: boolean; replayed: boolean };
 /** Confirmed workflow milestones, not an estimate of disk bytes or time remaining. */
 export async function saveNativeSequence(projectId:string,body:unknown,onProgress:(percent:number)=>void):Promise<NativeSession>{
   onProgress(30);
@@ -55,8 +73,8 @@ export async function createNativeProject(name:string,source:File|string,onProgr
   const response=await fetch(`/api/${linked?'create-project-link':'create-project'}?${query}`,{method:'POST',...(linked&&expectedFingerprint?{headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedFingerprint})}:{body:linked?undefined:source})});
   const result=await response.json();if(!response.ok)throw new NativeApiError(result.error??'動画を作成できません',response.status);return result;
 }
-export async function createNativeEmptyProject(name:string):Promise<{id:string}>{
-  const response=await fetch(`/api/create-project-empty?${new URLSearchParams({name,native:'1'})}`,{method:'POST'});
+export async function createNativeEmptyProject(name:string,format?:EmptySequenceChoice):Promise<{id:string}>{
+  const response=await fetch(`/api/create-project-empty?${new URLSearchParams({name,native:'1',...format})}`,{method:'POST'});
   const result=await response.json();if(!response.ok)throw new NativeApiError(result.error??'空のプロジェクトを作成できません',response.status);return result;
 }
 /** Ordered manifest followed by the File objects, without reading their bytes into app memory. */
@@ -77,9 +95,23 @@ export async function createNativeImageProject(name:string,images:readonly File[
 }
 /** 保存済みの文書だけを読む（編集のセッションは作らない）。 */
 export async function savedNativeDocument(projectId:string):Promise<SequenceDocument|null>{return (await nativeRequest<{document:SequenceDocument|null}>(projectId,'')).document;}
+/**
+ * 編集のセッションを開く。新形式の文書が無い案件（移行の案内を出す）は null。
+ * 以前は保存済みの文書を GET で丸ごと読んでから /session でもう一度丸ごと読んでいた（案件を開くたびに文書を 2 回受け取る）。
+ * /session に missingOk を付けると、文書が無い時だけ { document: null } が返る（server/sequence/api.ts）ので、1 回で済ませる（2026-11-18）。
+ */
 export async function openNativeSequence(projectId: string, signal?: AbortSignal): Promise<NativeSession | null> {
-  const saved = await nativeRequest<{ document: SequenceDocument | null }>(projectId, '', undefined, signal);
-  return saved.document ? nativeRequest<NativeSession>(projectId, '/session', {}, signal) : null;
+  const opened = await nativeRequest<NativeSession | { document: null }>(projectId, '/session', { missingOk: true }, signal);
+  return opened.document ? opened as NativeSession : null;
+}
+/**
+ * 形式が変わる保存で、変わる前の状態が残る写しの名前（確認の窓に見せる）。まだ決まらない・聞けない・答えが遅い時は null。
+ */
+export async function fetchFormat3CopyName(projectId: string): Promise<string | null> {
+  try {
+    const result = await nativeRequest<{ name?: unknown }>(projectId, '/format3-copy-name', undefined, AbortSignal.timeout(1000));
+    return typeof result.name === 'string' && /^project\.v2\.before-format3[\w.-]*\.json$/.test(result.name) ? result.name : null;
+  } catch { return null; }
 }
 export async function uploadNativeAsset(projectId: string, file: File,onProgress?:(progress:TransferProgress)=>void,role?:'music'|'effect'): Promise<SequenceAsset> {
   const query=new URLSearchParams({id:projectId,name:file.name,...(role?{role}:{})});

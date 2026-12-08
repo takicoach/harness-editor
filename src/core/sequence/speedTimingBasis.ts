@@ -81,7 +81,7 @@ export function validateSpeedTiming(doc:SequenceDocument,t:SpeedTimingBasis):voi
  for(const record of t.clips){object(record,['logicalId','snapshotKey','original','parts']);if(typeof record.logicalId!=='string'||!record.logicalId)fail('色面の論理IDが不正です');const p=history.get(record.snapshotKey);if(!p)return fail('色面baselineがありません');used.add(record.snapshotKey);
   if(record.original?.content?.kind!=='scene-fade'||Object.hasOwn(record.original,'speed')||!Array.isArray(record.parts)||!record.parts.length)return fail('色面baselineの種類またはpartが不正です');
   object(record.original,['id','trackId','name','startFrame','durationFrames','clock','content'],['visual','anchor','linkGroupId','continuationGroupId']);
-  const plain={...doc,speed:undefined,insertOwnSpeed:undefined,transitions:[],clips:[structuredClone(record.original)]};validateSequenceDocument(plain);
+  const plain={...doc,...(doc.rippleCompletion?{schemaVersion:2 as const,rippleCompletion:undefined,cutArchive:undefined}:{}),speed:undefined,insertOwnSpeed:undefined,transitions:[],clips:[structuredClone(record.original)]};validateSequenceDocument(plain);
   let cursor=record.original.startFrame;
   for(const part of record.parts){object(part,['renderId','start','end']);if(typeof part.renderId!=='string'||!part.renderId||ids.has(part.renderId)||currentIds.has(part.renderId)||occupied.has(part.renderId))return fail('色面の予約IDが衝突しています',[part.renderId]);ids.add(part.renderId);
    const start=value(p,part.start),end=value(p,part.end);if(start!==cursor||end<=start||part.start.kind!==part.end.kind||part.start.kind!=='fixed'&&part.end.kind!=='fixed'&&part.start.ownerId!==part.end.ownerId)return fail('色面baselineの区間が一致しません',[part.renderId]);cursor=end;
@@ -100,7 +100,8 @@ export function validateSpeedTiming(doc:SequenceDocument,t:SpeedTimingBasis):voi
 // Ordinary rebuild supplies actual ownership, never continuation/name heuristics.
 type Fragment={clip:SequenceClip;original:SequenceClip;slice:{from:number;to:number;start:number}};
 const rebuiltFragments=new WeakMap<SequenceDocument,ReadonlyMap<string,readonly Fragment[]>>();
-export function rememberTimingFragments(doc:SequenceDocument,fragments:ReadonlyMap<string,readonly Fragment[]>):void{rebuiltFragments.set(doc,fragments);}
+const protectedTimingTracks=new WeakMap<SequenceDocument,readonly string[]>();
+export function rememberTimingFragments(doc:SequenceDocument,fragments:ReadonlyMap<string,readonly Fragment[]>,preserveTrackIds:readonly string[]=[]):void{rebuiltFragments.set(doc,fragments);protectedTimingTracks.set(doc,preserveTrackIds);}
 function sliceRecord(record:SpeedTimingClip,parts:SpeedTimingClip['parts'],baseline:DocumentSpeedProjection):SpeedTimingClip {
  const start=value(baseline,parts[0]!.start),end=value(baseline,parts.at(-1)!.end),original=structuredClone(record.original);
  const clock=(c:EffectClock):EffectClock=>({...c,offset:addTime(c.offset,multiplyTime(rational(start-original.startFrame),c.rate))});
@@ -118,6 +119,7 @@ function copyPresentation(original:SequenceClip,actual:SequenceClip):SequenceCli
  * their old historical input and intent. No speed command calls this function. */
 export function rebindSpeedTiming(before:SequenceDocument,next:SequenceDocument,old:SpeedTimingBasis,fresh:()=>string):SpeedTimingBasis|undefined {
  const t:SpeedTimingBasis={baselines:structuredClone(old.baselines),clips:[],fades:[]},history=historical(before,old),beforeLive=materializeSpeedTiming(before,old),fragments=rebuiltFragments.get(next);
+ const preserved=new Set(protectedTimingTracks.get(next));
  const actions=new Map<string,{kind:'keep'}|{kind:'presentation';clip:SequenceClip}|{kind:'replace'}>();
  const replacements:SpeedTimingClip[]=[];const accounted=new Set<string>();
  for(const [id,parts] of beforeLive.groups){const previous=beforeLive.clips.find(c=>c.id===id)!,record=old.clips.find(c=>c.parts.some(p=>p.renderId===parts[0]))!;
@@ -125,6 +127,7 @@ export function rebindSpeedTiming(before:SequenceDocument,next:SequenceDocument,
   let mappingUnchanged=false;
   try{const sub=sliceRecord(record,record.parts.filter(p=>parts.includes(p.renderId)),history.get(record.snapshotKey)!);const material=materializeSpeedTiming(next,{...old,clips:[sub],fades:[]});mappingUnchanged=material.clips.length===1&&material.clips[0]!.startFrame===previous.startFrame&&material.clips[0]!.durationFrames===previous.durationFrames&&same(material.clips[0]!.clock,previous.clock)&&same(material.clips[0]!.visual?.keyframeClock,previous.visual?.keyframeClock);}catch{mappingUnchanged=false;}
   const a=actual[0],sameTime=actual.length===1&&a!.id===id&&a!.startFrame===previous.startFrame&&a!.durationFrames===previous.durationFrames&&same(a!.clock,previous.clock)&&same(a!.visual?.keyframeClock,previous.visual?.keyframeClock);
+  if(preserved.has(previous.trackId)&&(!mappingUnchanged||!sameTime))throw new SequenceError('PROTECTED_DEPENDENCY','時間編集しない段の色面時刻基準の更新が必要です',[id]);
   if(mappingUnchanged&&sameTime){for(const part of parts)actions.set(part,same(presentation(a!),presentation(previous))?{kind:'keep'}:{kind:'presentation',clip:a!});}
   else{for(const part of parts)actions.set(part,{kind:'replace'});for(const c of actual){const captured=captureTimingClip(next,c,t,fresh);captured.logicalId=record.logicalId;replacements.push(captured);}}
  }
@@ -140,6 +143,7 @@ export function rebindSpeedTiming(before:SequenceDocument,next:SequenceDocument,
  const p=speedProjectionForDocument(next);
  for(const tr of next.transitions)if(!tr.inClipId){const previous=old.fades.find(f=>f.original.id===tr.id),oldActual=before.transitions.find(f=>f.id===tr.id);let unchanged=false;
   if(previous&&same(oldActual,tr)){try{unchanged=value(p,previous.start)===tr.startFrame&&value(p,previous.end)===tr.startFrame+tr.durationFrames;}catch{unchanged=false;}}
+  if(preserved.has(tr.trackId)&&!unchanged)throw new SequenceError('PROTECTED_DEPENDENCY','時間編集しない段のフェード時刻基準の更新が必要です',[tr.id]);
   t.fades.push(unchanged?structuredClone(previous!):{snapshotKey:snapshot(next,t),original:structuredClone(tr),...region(p,tr.startFrame,tr.startFrame+tr.durationFrames,tr.outClipId)});
  }
  const referenced=new Set([...t.clips,...t.fades].map(c=>c.snapshotKey));t.baselines=t.baselines.filter(s=>referenced.has(s.key));

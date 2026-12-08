@@ -1,6 +1,6 @@
 import { cpSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { test } from '@playwright/test';
 
 /** dev サーバーの SME_PROJECT_ROOT（playwright.config.ts が指すフィクスチャ root）。 */
 export const FIXTURES_ROOT = join(import.meta.dirname, '..', 'src/server/__fixtures__');
@@ -9,10 +9,10 @@ export const FIXTURES_ROOT = join(import.meta.dirname, '..', 'src/server/__fixtu
  * 一時プロジェクトの複製元。**実行中に誰も書き換えない** pristine スナップショット
  * （tests/globalSetup.ts が HEAD から作る）。
  *
- * 共有フィクスチャ `sample-project` をそのまま複製元にすると、smoke.spec.ts /
- * heavy-job-confirm.spec.ts の afterEach（`git checkout -- ` / `git clean -fdx`）と
- * 重なった複製が**壊れたコピー**になる（実測: コピーを開いたエディタが
- * 「[telopData.ts] telopData 配列が見つかりません」で止まる）。
+ * 共有フィクスチャ `sample-project` は実行中に書き換わることがある（2026-10-15 に退役した旧 smoke.spec.ts /
+ * heavy-job-confirm.spec.ts は afterEach で `git checkout -- ` / `git clean -fdx` を掛けていた。実測: 重なった
+ * 複製を開いたエディタが「[telopData.ts] telopData 配列が見つかりません」で止まった）。複製元は今も固定の
+ * スナップショットに保つ。
  */
 export const PRISTINE_SAMPLE_PROJECT = join(
   import.meta.dirname,
@@ -64,27 +64,13 @@ export function removeTempProject(dir: string): void {
   }
 }
 
-/** エディタを起動して指定プロジェクト（既定は共有 sample-project）を開くまでの共通セットアップ。 */
-export async function openEditor(page: Page, projectId = 'sample-project'): Promise<void> {
-  await page.goto('/');
-  // ホームはサイドバー非表示（UIリフレッシュ 2026-07-10）のため、カードから開く。
-  const item = page.locator('.home-card', { hasText: projectId });
-  await expect(item).toBeVisible({ timeout: 15_000 });
-  await item.click();
-  // Remotion Player がマウントされるまで待つ
-  await expect(page.locator('.pv-stage .__remotion-player')).toBeVisible({ timeout: 20_000 });
-}
-
 /**
  * 「テストごとに専用コピーを作り、終わったら消し切る」定型を spec ファイルへ登録し、
  * 現在のテストの projectId を返すゲッターを渡す。
  *
  * 共有 `sample-project` を**読むだけ**の spec でも、共有のままでは安全ではない:
- * smoke.spec.ts / heavy-job-confirm.spec.ts の afterEach が同じディレクトリへ
- * `git checkout -- <dir>` と `git clean -fdx <dir>` を掛けており、別 worker が
- * その最中にプロジェクトを開くと生成物（cutData.ts 等）が一瞬消えた状態を読む。
- * 実測: フルスイートで per-segment-layout.spec.ts の `openEditor` が
- * `.pv-stage .__remotion-player` を 20 秒待っても得られず赤（回ごとに別ファイルが当たる）。
+ * 共有 fixture を書き換える spec（2026-10-15 に退役した旧 smoke.spec.ts 等）と並列に走ると、
+ * 生成物（cutData.ts 等）が一瞬消えた状態を読む（実測: フルスイートで回ごとに別ファイルが赤）。
  * 対象をずらせば原理的に起こらない。
  */
 export function useTempProject(prefix: string): () => string {
@@ -94,54 +80,9 @@ export function useTempProject(prefix: string): () => string {
   });
   test.afterEach(async ({ page }) => {
     // 先にページを閉じる。開いたままだと削除中のプロジェクトへ再取得が飛び、
-    // サーバーが out/ を作り直して ENOTEMPTY になる（render-button.spec.ts と同じ規約）。
+    // サーバーが out/ を作り直して ENOTEMPTY になる。
     await page.close();
     removeTempProject(current.dir);
   });
   return () => current.id;
-}
-
-/**
- * canvas 要素の getImageData を走査し、非透明（alpha>0）ピクセルの比率を返す（0..1）。
- * 「構造として存在する（DOM に canvas がある）」と「実際に何か描かれている」は別物なので、
- * 波形・図解等の「存在検査」に使う。空の canvas なら常に 0 を返す。
- */
-export async function canvasOpaquePixelRatio(locator: Locator): Promise<number> {
-  return locator.evaluate((el: HTMLCanvasElement) => {
-    const ctx = el.getContext('2d');
-    if (ctx === null || el.width === 0 || el.height === 0) return 0;
-    const { data } = ctx.getImageData(0, 0, el.width, el.height);
-    let opaque = 0;
-    const total = data.length / 4;
-    for (let i = 3; i < data.length; i += 4) {
-      if ((data[i] ?? 0) > 0) opaque++;
-    }
-    return total === 0 ? 0 : opaque / total;
-  });
-}
-
-/**
- * 書き出しジョブを「実際に登録が済むまで待ってから」破棄する。
- *
- * 書き出しの実行中表示は POST の応答を待たずに出る（楽観的 running）ので、テストが
- * 終わる時点でまだ**サーバにジョブが登録されていない**ことがある。その瞬間に投げた
- * DELETE は 404 で捨てられ、直後に登録されたジョブは誰にも止められないまま走り続けて
- * out/ を作り直す＝次のランに残骸を残す（H-1 で製品側（useRenderJob）を直したのと
- * 同型の競合が、テストの後片付け側に残っていた）。
- * 404 の間だけ短く送り直す（登録が済めば 200 か「ジョブ無し」で確定する）。
- */
-export async function cancelRenderJob(
-  request: APIRequestContext,
-  projectId: string,
-  budgetMs = 1000,
-): Promise<void> {
-  const deadline = Date.now() + budgetMs;
-  for (;;) {
-    const res = await request
-      .delete(`/api/render?id=${encodeURIComponent(projectId)}`)
-      .catch(() => null);
-    if (res !== null && res.status() !== 404) return;
-    if (Date.now() >= deadline) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
 }

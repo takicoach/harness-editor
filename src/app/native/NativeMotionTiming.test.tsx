@@ -39,6 +39,15 @@ it('changes motion pace around the first point without editing linked media or l
  expect(clip.content).toEqual(before.clips[0]!.content);expect(clip.durationFrames).toBe(120);expect(h.doc.clips[1]).toEqual(before.clips[1]);expect(h.doc.sequenceEndFrame).toBe(180);
  expect(h.commands).toEqual([{type:'rebase-native-insert-own-keyframe-clock',clipId:'v0',clock:{offset:r(-45),rate:r(2),duration:r(120)}}]);
 });
+it('retimes a clip that has independent clock points and no legacy keys',async()=>{
+ const doc=fixture(),visual=doc.clips[0]!.visual!;
+ visual.propertyKeyframes={opacity:visual.keyframes};visual.keyframes=[];
+ const h=harness(doc);
+ expect(h.view.getByLabelText('最初の点（クリップ内秒）')).toHaveProperty('value','1');
+ expect(await input(h,'動きの速さ（倍）','2')).toBe(true);
+ expect(h.doc.clips[0]!.visual!.keyframeClock?.rate).toEqual(r(2));
+ expect(sampleVisualTransform(h.doc.clips[0]!,105).opacity).toBeCloseTo(.5);
+});
 it('sets a signed first-point position exactly, then resets through one Undoable command',async()=>{
  const h=harness();expect(await input(h,'最初の点（クリップ内秒）','-1/3')).toBe(true);
  expect(h.view.getByLabelText('最初の点（クリップ内秒）')).toHaveProperty('value','-1/3');expect(h.doc.clips[0]!.visual!.keyframeClock!.offset).toEqual(r(25));

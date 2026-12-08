@@ -1,5 +1,5 @@
 import type {Rational} from '../../core/sequence/time';
-import {FRAME_THUMB_HEIGHT} from '../../shared/filmstripHeight';
+import {FRAME_REQUEST_MAX_TIMES,FRAME_THUMB_HEIGHT} from '../../shared/filmstripHeight';
 
 /** 設計 §2-1: コマ絵はサーバが切り出す。ブラウザは <video> を作らず、同時 2 本までで取りに行く（6本の接続を使い切らない）。
  * 確定値は事前の測定で決めた。高さはサーバが受ける値と同じ所（src/shared/filmstripHeight.ts）から出す。 */
@@ -41,11 +41,16 @@ function pump(){
     // resetThumbs の前に出た要求は、後の勘定を狂わせない。
     void task.run().finally(()=>{if(mine!==generation)return;active--;pump();});}
 }
-/** 欠けている時刻だけを1要求で取りに行き、手元のキャッシュに入れる。取り消すと待ち行列から外れ、送信中ならサーバ側の切り出しも止まる。
+/** 欠けている時刻だけを取りに行き、手元のキャッシュに入れる。1 要求はサーバが受ける数（FRAME_REQUEST_MAX_TIMES）までで、越える分は
+ * 次の要求に分ける（タイムラインのタイルが広い描く範囲を覆う時）。取り消すと待ち行列から外れ、送信中ならサーバ側の切り出しも止まる。
  * busy: 応答の失敗に混雑で落ちたコマがあった（画面は 503 と同じく取り直す）。 */
 export function loadThumbs(source:ThumbSource,times:readonly Rational[],signal:AbortSignal):Promise<{busy:boolean}>{
   const owner=thumbOwner(source),missing=[...new Map(times.map(time=>[thumbTimeKey(time),time] as const)).values()].filter(time=>!cachedThumb(owner,thumbTimeKey(time)));
   if(!missing.length)return Promise.resolve({busy:false});
+  const chunks=Array.from({length:Math.ceil(missing.length/FRAME_REQUEST_MAX_TIMES)},(_,i)=>missing.slice(i*FRAME_REQUEST_MAX_TIMES,(i+1)*FRAME_REQUEST_MAX_TIMES));
+  return Promise.all(chunks.map(chunk=>loadChunk(source,owner,chunk,signal))).then(results=>({busy:results.some(result=>result.busy)}));
+}
+function loadChunk(source:ThumbSource,owner:string,missing:readonly Rational[],signal:AbortSignal):Promise<{busy:boolean}>{
   return new Promise((resolve,reject)=>{
     const task:Task={run:async()=>{
       signal.removeEventListener('abort',abort);

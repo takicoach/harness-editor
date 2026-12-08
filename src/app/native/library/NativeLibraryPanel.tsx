@@ -10,12 +10,14 @@ interface Card{key:string;kind:Exclude<Filter,'all'>;name:string;use:string;desc
 export interface NativeLibraryPanelProps{
   listing:LibraryListing|null;loading:boolean;playingKey:string|null;
   disabled?:boolean;busyKeys?:readonly string[];
+  /** 見るだけ（ホームの縦タブの素材置場）。置く操作は出さず、カードの名前を読み上げる。 */
+  browseOnly?:boolean;
   onAudition(key:string):void;onPlace(key:string):void;onReload():void;
 }
 const seconds=(value:number)=>`${value.toFixed(1)}秒`;
 
 /** 素材置場の一覧。絞り込み・検索・カード格子。配置と試聴は親が行う。 */
-export function NativeLibraryPanel({listing,loading,playingKey,disabled=false,busyKeys=[],onAudition,onPlace,onReload}:NativeLibraryPanelProps){
+export function NativeLibraryPanel({listing,loading,playingKey,disabled=false,busyKeys=[],browseOnly=false,onAudition,onPlace,onReload}:NativeLibraryPanelProps){
   const [filter,setFilter]=useState<Filter>('all'),[query,setQuery]=useState('');
   const ok=listing?.ok?listing:null;
   const cards=useMemo<Card[]>(()=>{
@@ -44,7 +46,7 @@ export function NativeLibraryPanel({listing,loading,playingKey,disabled=false,bu
         const gone=missing.has(card.key),placing=busyKeys.includes(card.key),playing=playingKey===card.key;
         const audible=card.kind==='se'||card.kind==='bgm';
         return <div key={card.key} className="native-lib-card" data-library-key={card.key} data-kind={card.kind} data-missing={gone?'true':undefined} data-busy={placing?'true':undefined} title={card.use||card.desc||undefined}>
-          <button type="button" className="native-lib-place" draggable={!gone} onDragStart={event=>{if(gone){event.preventDefault();return;}event.dataTransfer.setData('application/x-harness-library-item',card.key);}} disabled={gone||disabled||placing} aria-label={`${card.name}を再生位置に置く`} onClick={()=>onPlace(card.key)}>
+          <button type="button" className="native-lib-place" draggable={!gone&&!browseOnly} onDragStart={event=>{if(gone||browseOnly){event.preventDefault();return;}event.dataTransfer.setData('application/x-harness-library-item',card.key);}} disabled={gone||disabled||placing} aria-label={browseOnly?card.name:`${card.name}を再生位置に置く`} data-browse-only={browseOnly?'true':undefined} onClick={()=>{if(!browseOnly)onPlace(card.key);}}>
             {(card.kind==='template'||card.kind==='image')&&(card.hasPreview
               ?<img className="native-lib-thumb" src={libraryFileUrl(card.key,'preview')} alt="" loading="lazy" draggable={false}/>
               :<span className="native-lib-thumb native-lib-thumb-empty" aria-hidden="true"/>)}
