@@ -43,7 +43,7 @@ On Windows the equivalents are `setup.bat` and `start.bat`, but Windows is unver
 - Reframe to vertical or square ("縦・正方形に作り替え"): creates a separate project with a different aspect ratio
 - Edit notes (`N` in the finish tab): mark "fix this here" while playing, then hand them all to Claude Code / Codex in the AI tab (free from 0.9.0)
 - Version history, a search box (⌘K on Home, ⌘P in a project), and customizable keys
-- Claude Code / Codex can be installed and signed in from the app. Tools the app installed are checked once a day and updated automatically; tools you installed yourself are left alone.
+- Claude Code / Codex can be installed and signed in from the app. Tools the app installed are checked once a day and updated automatically (skipped while that AI's terminal is running, and applied at a later check after you close it); tools you installed yourself are left alone.
 - MP4 export with the built-in renderer
 
 ## Free vs Pro
