@@ -81,6 +81,8 @@ npm test            # unit / server tests
 npm run test:e2e    # Playwright UI smoke tests
 ```
 
+`test:e2e` starts a dev server with fixture projects. If another editor (for example the `npm start` above) is already running on port 2109, the tests connect to it instead, so stop it first. If you cannot stop it, use `npm run test:e2e:isolated`, which runs on a separate port (5199).
+
 ## License
 
 MIT License (see [LICENSE](LICENSE)). Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
