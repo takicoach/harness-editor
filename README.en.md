@@ -48,7 +48,7 @@ On Windows the equivalents are `setup.bat` and `start.bat`, but Windows is unver
 
 ## Free vs Pro
 
-The editor itself is free. **Harness Editor Pro** is sold on Brain, a Japanese marketplace (the page is in Japanese): [Harness Editor Pro](https://brain-market.com/u/takicoach/a/bzIDM0YjMgoTZsNWa0JXY). It contains:
+The editor itself is free. **Harness Editor Pro** is on the way: [join the waitlist](https://video-harness.app/en/#waitlist) on the website to hear first. It adds:
 
 - Assets: captions, templates, BGM
 - Automation: editing skills, instruction patterns, decision criteria
