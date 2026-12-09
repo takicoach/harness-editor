@@ -7,12 +7,13 @@
 This repository is the source of the free Harness Editor **0.9.0**. Cut, captions, track editing, color, audio and export happen in one screen.
 
 - Free. MIT license. Editing and video export have no watermark and no limits on count or length.
-- Mac (Apple silicon). Windows is still unverified in 0.9.0.
-- Runs locally. Your footage and audio are not sent anywhere. Only when you use the AI tab is your request sent to the AI service you use (Claude Code or Codex, under your own account).
+- Mac app for Apple silicon; Intel Macs can run it from source. Windows is still unverified in 0.9.0.
+- The app's screens are in Japanese.
+- Runs locally. Your footage and audio are not uploaded. The AI tab runs the AI you installed (Claude Code or Codex) under your own account; when you use it, the following go to that AI's provider: your requests and the automatic greeting (with the project name), caption/script/slide text the AI reads, and frames cut from your video when you ask for a thumbnail.
 
 ## Download (Mac app)
 
-Get the `.zip` from the **[download page](https://takicoach.github.io/harness-editor-download/)**. The app is signed and notarized by Apple.
+Get the `.zip` from the **[download page](https://takicoach.github.io/harness-editor-download/)**. The app is signed and notarized by Apple, so macOS treats it as an app Apple has checked.
 
 1. Double-click the `.zip` to unzip it.
 2. Move the app to your Applications folder.
@@ -25,7 +26,7 @@ Up to 0.8.5 the Mac app was a `.pkg` installer.
 For Intel Macs, or if you prefer the source:
 
 1. Download this repository as a ZIP and unzip it (or `git clone`).
-2. Double-click `setup.command` (first time only, takes a few minutes).
+2. Double-click `setup.command` (first time, and again after updating to a new version; takes a few minutes).
 3. Double-click `start.command`. Your browser opens.
 
 On Windows the equivalents are `setup.bat` and `start.bat`, but Windows is unverified in 0.9.0.
@@ -40,7 +41,7 @@ On Windows the equivalents are `setup.bat` and `start.bat`, but Windows is unver
 - Noise reduction and loudness normalization, run locally
 - Local transcription with Whisper (no API key)
 - Reframe to vertical or square ("縦・正方形に作り替え"): creates a separate project with a different aspect ratio
-- Edit notes (`N`): mark "fix this here" while playing, then hand them all to Claude Code / Codex in the AI tab (free from 0.9.0)
+- Edit notes (`N` in the finish tab): mark "fix this here" while playing, then hand them all to Claude Code / Codex in the AI tab (free from 0.9.0)
 - Version history, a search box (⌘K on Home, ⌘P in a project), and customizable keys
 - Claude Code / Codex can be installed and signed in from the app. Tools the app installed are checked once a day and updated automatically; tools you installed yourself are left alone.
 - MP4 export with the built-in renderer
@@ -51,7 +52,7 @@ The editor itself is free. **Harness Editor Pro** is sold on Brain, a Japanese m
 
 - Assets: captions, templates, BGM
 - Automation: editing skills, instruction patterns, decision criteria
-- Pro handoff: export to and import from Premiere Pro
+- Pro handoff: export to and import from Premiere Pro (`.prproj` support is in development)
 
 Pro content is not included in this repository.
 
@@ -62,6 +63,10 @@ The Premiere Pro integration is unofficial. Not an official Adobe (Premiere Pro)
 - `.prproj` support and 3D are in development.
 - Plugins we build next are also planned to be released for free. More paid plugins are planned as well.
 - A smartphone version is planned.
+
+## Security note
+
+The editor reads and runs the data files and components (`.ts` / `.tsx`) of the projects you open. Only put projects you made yourself or got from a source you trust in the projects folder. The local server (`localhost:2109`) has no authentication and is for local use only; it rejects other hosts and origins, but avoid running it on shared machines you do not trust.
 
 ## Developers
 
