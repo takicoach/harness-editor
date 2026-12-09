@@ -9,7 +9,7 @@ This repository is the source of the free Harness Editor **0.9.0**. Cut, caption
 - Free. MIT license. Editing and video export have no watermark and no limits on count or length.
 - Mac app for Apple silicon; Intel Macs can run it from source. Windows is still unverified in 0.9.0.
 - The app's screens are in Japanese.
-- Runs locally. Your footage and audio are not uploaded. The AI tab runs the AI you installed (Claude Code or Codex; Antigravity also works if you install it yourself) under your own account; when you use it, the following go to that AI's provider: your requests and the automatic greeting (with the project name), caption/script/slide text the AI reads, and frames cut from your video when you ask for a thumbnail.
+- Runs locally. The editor itself (cutting, captions, export and so on) does not send your footage or audio anywhere. The AI tab runs the AI you installed (Claude Code or Codex; Antigravity also works if you install it yourself) under your own account; when you use it, the following go to that AI's provider: your requests and the automatic greeting (with the project name), caption/script/slide text the AI reads, and frames cut from your video when you ask for a thumbnail. What the AI itself can read and write directly follows that AI's own permission settings (the editor starts the AI with your projects folder as its working folder).
 
 ## Download (Mac app)
 
