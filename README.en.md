@@ -51,7 +51,7 @@ On Windows the equivalents are `setup.bat` and `start.bat`, but Windows is unver
 The editor itself is free. **Harness Editor Pro** is on the way: [join the waitlist](https://video-harness.app/en/#waitlist) on the website to hear first. It adds:
 
 - Assets: captions, templates, BGM
-- Automation: editing skills, instruction patterns, decision criteria
+- Automation: editing skills, prompt templates, decision criteria
 - Pro handoff: export to and import from Premiere Pro (`.prproj` support is in development)
 
 Pro content is not included in this repository.
