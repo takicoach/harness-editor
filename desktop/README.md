@@ -1,6 +1,6 @@
 # Harness Editor — Mac アプリ
 
-既存のブラウザー版を維持した、独立したElectron起動・配布層です。OSS 0.7 には Mac アプリのソースを含めます。ビルドと動作確認の対象は **Apple Silicon Mac** です。**Windows 版のデスクトップアプリは未検証**で、同梱・動作を保証しません。Windows のブラウザー版も実機確認は未実施です。公開OSSと製品版はそれぞれのチェックアウトからビルドしてください。製品版の同梱素材をOSSへコピーしないでください。
+既存のブラウザー版を維持した、独立したElectron起動・配布層です。OSS 0.7 以降は Mac アプリのソースを含めます。ビルドと動作確認の対象は **Apple Silicon Mac** です。**Windows 版のデスクトップアプリは未検証**で、同梱・動作を保証しません。Windows のブラウザー版も実機確認は未実施です。公開OSSと製品版はそれぞれのチェックアウトからビルドしてください。製品版の同梱素材をOSSへコピーしないでください。
 
 ## 開発・ビルド
 
@@ -34,7 +34,7 @@ npm --prefix desktop run smoke
 
 ## 今後の配布・拡張
 
-- Developer ID署名・公証と、開発ツールを持たない別Macでの確認
+- 開発ツールを持たない別Macでの確認（Developer ID 署名・Apple 公証は、配布ページの 0.9.0 で対応済み。このリポジトリの build はこれまでどおり簡易署名（ad-hoc））
   - 公証のため Hardened Runtime を有効にする時は、音声入力のマイクに `com.apple.security.device.audio-input` の entitlement が要る（Info.plist の `NSMicrophoneUsageDescription` は build.mjs で設定済み）
 - Intel Mac対応、自動更新、アプリ内の依存セットアップ案内
 - Hyperframes: MP4素材の生成・取り込みから始め、元HTML/パラメーターの保存と再出力へ拡張。初版には同梱していません。
